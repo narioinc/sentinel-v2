@@ -27,6 +27,27 @@ public static class ControlPlaneEndpoints
             return Results.Created($"/api/v1/admin/apps/{created.AppId}", created);
         }).WithName("RegisterApplication");
 
+        // Cross-Application Unified Audit Trail & System Health Dashboard (Platform Admin Only)
+        var adminObsGroup = app.MapGroup("/api/v1/admin")
+            .RequireAuthorization("PlatformAdminOnly");
+
+        adminObsGroup.MapGet("/audit-trail", async (
+            string? appId,
+            string? category,
+            string? outcome,
+            string? search,
+            int? limit,
+            IAuthzStore store,
+            CancellationToken ct) =>
+            Results.Ok(await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct)))
+            .WithName("QueryGlobalAuditTrail");
+
+        adminObsGroup.MapGet("/health/components", async (
+            Platform.Authz.Infrastructure.Health.SystemHealthService healthService,
+            CancellationToken ct) =>
+            Results.Ok(await healthService.CollectHealthAsync(ct)))
+            .WithName("GetSystemHealthDashboard");
+
         // 2. Per-Application Policy Versioning, Rollback & AI Authoring
         var appGroup = app.MapGroup("/api/v1/apps/{appId}")
             .RequireAuthorization()
@@ -80,6 +101,17 @@ public static class ControlPlaneEndpoints
             CancellationToken ct) =>
             Results.Ok(await lifecycle.ListActivationHistoryAsync(appId, ct)))
             .WithName("ListPolicyActivationHistory");
+
+        appGroup.MapGet("/audit-trail", async (
+            string appId,
+            string? category,
+            string? outcome,
+            string? search,
+            int? limit,
+            IAuthzStore store,
+            CancellationToken ct) =>
+            Results.Ok(await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct)))
+            .WithName("QueryAppAuditTrail");
 
         // 3. Stateless Plain-English to Cedar Policy Generator (Never persists or activates!)
         appGroup.MapPost("/policies/generate", async (

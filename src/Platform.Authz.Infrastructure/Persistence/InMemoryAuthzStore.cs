@@ -336,4 +336,123 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
         }
         return Task.FromResult(new AppMetrics24hDto(total, allowed, denied));
     }
+
+    public Task<AuditTrailResponseDto> QueryAuditTrailAsync(
+        string? appId = null,
+        string? category = null,
+        string? outcome = null,
+        string? search = null,
+        int limit = 200,
+        CancellationToken ct = default)
+    {
+        var events = new List<AuditTrailEventDto>();
+
+        if (string.IsNullOrWhiteSpace(category) || category.Equals("All", StringComparison.OrdinalIgnoreCase) || category.Equals("PolicyChange", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var act in _activations)
+            {
+                if (!string.IsNullOrWhiteSpace(appId) && !string.Equals(act.AppId, appId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                events.Add(new AuditTrailEventDto(
+                    EventId: $"pol-{act.ActivationId}",
+                    TimestampUtc: act.ActedAtUtc,
+                    AppId: act.AppId,
+                    Category: "PolicyChange",
+                    EventType: act.ActionType,
+                    ActorOrPrincipal: act.ActedBy,
+                    Action: act.ActionType,
+                    Resource: $"PolicyBundle v{act.FromVersion} -> v{act.ToVersion}",
+                    PolicyVersion: act.ToVersion,
+                    Outcome: "Success",
+                    Summary: $"{act.ActionType}: v{act.FromVersion} → v{act.ToVersion} ({act.Reason})",
+                    DeterminingPolicies: [],
+                    DurationMs: null));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(category) || category.Equals("All", StringComparison.OrdinalIgnoreCase) || category.Equals("PolicyEvaluation", StringComparison.OrdinalIgnoreCase))
+        {
+            int idx = 0;
+            foreach (var eval in _audits)
+            {
+                idx++;
+                if (!string.IsNullOrWhiteSpace(appId) && !string.Equals(eval.AppId, appId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                events.Add(new AuditTrailEventDto(
+                    EventId: $"eval-{idx}-{eval.TimestampUtc.ToUnixTimeMilliseconds()}",
+                    TimestampUtc: eval.TimestampUtc,
+                    AppId: eval.AppId,
+                    Category: "PolicyEvaluation",
+                    EventType: "Evaluate",
+                    ActorOrPrincipal: eval.PrincipalUid,
+                    Action: eval.Action,
+                    Resource: eval.ResourceUid,
+                    PolicyVersion: eval.PolicyVersion,
+                    Outcome: eval.Allowed ? "Allow" : "Deny",
+                    Summary: $"{eval.PrincipalUid} → {eval.Action} on {eval.ResourceUid} ({(eval.Allowed ? "ALLOW" : "DENY")})",
+                    DeterminingPolicies: eval.DeterminingPolicies,
+                    DurationMs: Math.Round(eval.DurationMs, 3)));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(category) || category.Equals("All", StringComparison.OrdinalIgnoreCase) || category.Equals("RoleGrant", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var g in _grants.Values)
+            {
+                if (!string.IsNullOrWhiteSpace(appId) && !string.Equals(g.AppId, appId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                events.Add(new AuditTrailEventDto(
+                    EventId: $"role-{g.GrantId}",
+                    TimestampUtc: g.UpdatedAtUtc,
+                    AppId: g.AppId,
+                    Category: "RoleGrant",
+                    EventType: $"{g.GrantType}Role ({g.Status})",
+                    ActorOrPrincipal: g.GrantedBy,
+                    Action: $"Grant {g.RoleId}",
+                    Resource: $"{g.PrincipalType}::\"{g.PrincipalId}\"",
+                    PolicyVersion: null,
+                    Outcome: g.Status == "Revoked" ? "Revoked" : "Success",
+                    Summary: $"{g.GrantType} role '{g.RoleId}' for {g.PrincipalType}::{g.PrincipalId} [{g.Status}]{(g.Reason is not null ? $" — {g.Reason}" : "")}",
+                    DeterminingPolicies: [],
+                    DurationMs: null));
+            }
+        }
+
+        IEnumerable<AuditTrailEventDto> filtered = events;
+        if (!string.IsNullOrWhiteSpace(outcome) && !outcome.Equals("All", StringComparison.OrdinalIgnoreCase))
+            filtered = filtered.Where(e => e.Outcome.Equals(outcome, StringComparison.OrdinalIgnoreCase));
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            filtered = filtered.Where(e =>
+                e.ActorOrPrincipal.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                e.Summary.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                (e.Action?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (e.Resource?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                e.DeterminingPolicies.Any(p => p.Contains(term, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        var ordered = filtered
+            .OrderByDescending(e => e.TimestampUtc)
+            .Take(Math.Clamp(limit, 1, 1000))
+            .ToList();
+
+        var evalItems = ordered.Where(e => e.Category == "PolicyEvaluation").ToList();
+        var avgMs = evalItems.Count > 0 ? Math.Round(evalItems.Average(e => e.DurationMs ?? 0), 3) : 0;
+
+        var summary = new AuditTrailSummaryDto(
+            TotalEvents: ordered.Count,
+            PolicyChangeCount: ordered.Count(e => e.Category == "PolicyChange"),
+            PolicyEvaluationCount: evalItems.Count,
+            RoleGrantCount: ordered.Count(e => e.Category == "RoleGrant"),
+            AllowedEvaluations: evalItems.Count(e => e.Outcome == "Allow"),
+            DeniedEvaluations: evalItems.Count(e => e.Outcome == "Deny"),
+            AvgEvaluationDurationMs: avgMs);
+
+        return Task.FromResult(new AuditTrailResponseDto(summary, ordered));
+    }
+
+    public Task<(bool Healthy, double LatencyMs, string Detail)> PingAsync(CancellationToken ct = default) =>
+        Task.FromResult((true, 0.05, $"InMemoryAuthzStore active ({_apps.Count} apps, {_versions.Count} policy versions)"));
 }

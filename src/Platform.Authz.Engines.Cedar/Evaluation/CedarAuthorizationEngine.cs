@@ -150,6 +150,17 @@ public sealed class CedarAuthorizationEngine(
         }
 
         sw.Stop();
+        auditSink.Enqueue(new AuditDecisionRecord(
+            timeProvider.GetUtcNow(),
+            appId,
+            bundle.Version,
+            principalUid.ToString(),
+            $"Permissions({allowedPermissions.Count}/{candidates.Count})",
+            resourceUid.ToString(),
+            allowedPermissions.Count > 0,
+            allowedPermissions,
+            sw.Elapsed.TotalMilliseconds));
+
         return new PermissionsResponse(
             Principal: principalUid.ToString(),
             Resource: resourceUid.ToString(),
@@ -259,6 +270,20 @@ public sealed class CedarAuthorizationEngine(
         var tree = _treeBuilder.BuildTree(authReq, bundle, slice.Entities, evalCtx, finalAllowed, matchedForbids > 0);
 
         sw.Stop();
+        if (!isDraft)
+        {
+            auditSink.Enqueue(new AuditDecisionRecord(
+                timeProvider.GetUtcNow(),
+                appId,
+                bundle.Version,
+                principalUid.ToString(),
+                $"Explain:{request.Action}",
+                resourceUid.ToString(),
+                finalAllowed,
+                determiningIds,
+                sw.Elapsed.TotalMilliseconds));
+        }
+
         return new ExplainResponse(
             Allowed: finalAllowed,
             Decision: finalAllowed ? "Allow" : "Deny",

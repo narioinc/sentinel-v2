@@ -10,8 +10,12 @@ import {
   KeyRound,
   AlertTriangle,
   Layers,
-  Lock
+  Lock,
+  Activity,
+  ClipboardList
 } from "lucide-react";
+import { GlobalAuditTrailView } from "./components/GlobalAuditTrailView";
+import { SystemHealthDashboardView } from "./components/SystemHealthDashboardView";
 import {
   registerCedarLanguage,
   AppSummaryDto,
@@ -42,6 +46,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
+  const [section, setSection] = useState<"apps" | "audit" | "health">("apps");
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"versions" | "principals">("versions");
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
@@ -175,6 +180,32 @@ export const App: React.FC = () => {
           <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700/60">
             <Lock className="w-3 h-3" /> Internal Platform Administration
           </span>
+          <nav className="flex items-center gap-1 ml-4 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
+            <button
+              onClick={() => setSection("apps")}
+              className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
+                section === "apps" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" /> Applications
+            </button>
+            <button
+              onClick={() => setSection("audit")}
+              className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
+                section === "audit" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" /> Global Audit Trail
+            </button>
+            <button
+              onClick={() => setSection("health")}
+              className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
+                section === "health" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5 text-emerald-400" /> System Health
+            </button>
+          </nav>
         </div>
         <button
           onClick={() => setRegisterModalOpen(true)}
@@ -184,6 +215,11 @@ export const App: React.FC = () => {
         </button>
       </header>
 
+      {section === "audit" ? (
+        <GlobalAuditTrailView apps={apps} apiFetch={apiFetch} />
+      ) : section === "health" ? (
+        <SystemHealthDashboardView apiFetch={apiFetch} />
+      ) : (
       <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
         <aside className="col-span-3 bg-white p-4 space-y-3 overflow-y-auto">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -506,6 +542,7 @@ export const App: React.FC = () => {
           )}
         </main>
       </div>
+      )}
 
       {rollbackModalOpen && selectedDetail && activeDetail && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">

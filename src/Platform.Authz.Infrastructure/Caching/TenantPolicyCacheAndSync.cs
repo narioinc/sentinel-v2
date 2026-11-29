@@ -17,6 +17,8 @@ public sealed class TenantPolicyCache(
     private readonly ConcurrentDictionary<string, long> _activeVersions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string AppId, long Version), CompiledTenantPolicyBundle> _compiledBundles = new();
 
+    public int CompiledBundleCount => _compiledBundles.Count;
+
     public async Task WarmupAllActiveBundlesAsync(CancellationToken ct = default)
     {
         var apps = await store.ListAppsAsync(ct);

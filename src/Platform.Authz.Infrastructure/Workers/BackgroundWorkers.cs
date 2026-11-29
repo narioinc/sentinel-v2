@@ -8,6 +8,7 @@ namespace Platform.Authz.Infrastructure.Audit;
 
 public sealed class ChannelAuditSink : IAuditSink
 {
+    private long _totalEnqueued;
     private readonly Channel<AuditDecisionRecord> _channel = Channel.CreateBounded<AuditDecisionRecord>(
         new BoundedChannelOptions(20_000)
         {
@@ -17,8 +18,14 @@ public sealed class ChannelAuditSink : IAuditSink
         });
 
     public ChannelReader<AuditDecisionRecord> Reader => _channel.Reader;
+    public int PendingCount => _channel.Reader.Count;
+    public long TotalEnqueued => Interlocked.Read(ref _totalEnqueued);
 
-    public void Enqueue(AuditDecisionRecord record) => _channel.Writer.TryWrite(record);
+    public void Enqueue(AuditDecisionRecord record)
+    {
+        Interlocked.Increment(ref _totalEnqueued);
+        _channel.Writer.TryWrite(record);
+    }
 }
 
 public sealed class AuditFlushWorker(

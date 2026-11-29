@@ -545,6 +545,145 @@ public sealed class PostgresAuthzStore(
         return new AppMetrics24hDto(row.Total, row.Allowed, row.Denied);
     }
 
+    public async Task<AuditTrailResponseDto> QueryAuditTrailAsync(
+        string? appId = null,
+        string? category = null,
+        string? outcome = null,
+        string? search = null,
+        int limit = 200,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var events = new List<AuditTrailEventDto>();
+        var clamped = Math.Clamp(limit, 1, 1000);
+
+        if (string.IsNullOrWhiteSpace(category) || category.Equals("All", StringComparison.OrdinalIgnoreCase) || category.Equals("PolicyChange", StringComparison.OrdinalIgnoreCase))
+        {
+            var changes = await conn.QueryAsync<PolicyActivationRecord>(
+                """
+                SELECT activation_id AS ActivationId, app_id AS AppId, from_version AS FromVersion,
+                       to_version AS ToVersion, action_type AS ActionType, reason AS Reason,
+                       acted_by AS ActedBy, acted_at_utc AS ActedAtUtc
+                FROM policy_activation_history
+                WHERE (@AppId IS NULL OR app_id = @AppId)
+                ORDER BY acted_at_utc DESC
+                LIMIT @Limit;
+                """,
+                new { AppId = appId, Limit = clamped });
+
+            foreach (var act in changes)
+            {
+                events.Add(new AuditTrailEventDto(
+                    $"pol-{act.ActivationId}", act.ActedAtUtc, act.AppId, "PolicyChange", act.ActionType,
+                    act.ActedBy, act.ActionType, $"PolicyBundle v{act.FromVersion} -> v{act.ToVersion}",
+                    act.ToVersion, "Success",
+                    $"{act.ActionType}: v{act.FromVersion} → v{act.ToVersion} ({act.Reason})",
+                    [], null));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(category) || category.Equals("All", StringComparison.OrdinalIgnoreCase) || category.Equals("PolicyEvaluation", StringComparison.OrdinalIgnoreCase))
+        {
+            var evals = await conn.QueryAsync<AuditEvalRow>(
+                """
+                SELECT audit_id AS AuditId, timestamp_utc AS TimestampUtc, app_id AS AppId,
+                       policy_version AS PolicyVersion, principal_uid AS PrincipalUid,
+                       action_name AS ActionName, resource_uid AS ResourceUid, allowed AS Allowed,
+                       determining_policies::text AS PoliciesJson, duration_ms AS DurationMs
+                FROM audit_decisions
+                WHERE (@AppId IS NULL OR app_id = @AppId)
+                ORDER BY timestamp_utc DESC
+                LIMIT @Limit;
+                """,
+                new { AppId = appId, Limit = clamped });
+
+            foreach (var e in evals)
+            {
+                var pols = JsonSerializer.Deserialize<List<string>>(e.PoliciesJson) ?? [];
+                events.Add(new AuditTrailEventDto(
+                    $"eval-{e.AuditId}", e.TimestampUtc, e.AppId, "PolicyEvaluation", "Evaluate",
+                    e.PrincipalUid, e.ActionName, e.ResourceUid, e.PolicyVersion,
+                    e.Allowed ? "Allow" : "Deny",
+                    $"{e.PrincipalUid} → {e.ActionName} on {e.ResourceUid} ({(e.Allowed ? "ALLOW" : "DENY")})",
+                    pols, Math.Round(e.DurationMs, 3)));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(category) || category.Equals("All", StringComparison.OrdinalIgnoreCase) || category.Equals("RoleGrant", StringComparison.OrdinalIgnoreCase))
+        {
+            var grants = await conn.QueryAsync<PrincipalRoleGrant>(
+                """
+                SELECT grant_id AS GrantId, app_id AS AppId, principal_type AS PrincipalType,
+                       principal_id AS PrincipalId, role_id AS RoleId, grant_type AS GrantType,
+                       status AS Status, valid_from_utc AS ValidFromUtc, expires_at_utc AS ExpiresAtUtc,
+                       reason AS Reason, granted_by AS GrantedBy, updated_at_utc AS UpdatedAtUtc
+                FROM principal_role_grants
+                WHERE (@AppId IS NULL OR app_id = @AppId)
+                ORDER BY updated_at_utc DESC
+                LIMIT @Limit;
+                """,
+                new { AppId = appId, Limit = clamped });
+
+            foreach (var g in grants)
+            {
+                events.Add(new AuditTrailEventDto(
+                    $"role-{g.GrantId}", g.UpdatedAtUtc, g.AppId, "RoleGrant", $"{g.GrantType}Role ({g.Status})",
+                    g.GrantedBy, $"Grant {g.RoleId}", $"{g.PrincipalType}::\"{g.PrincipalId}\"",
+                    null, g.Status == "Revoked" ? "Revoked" : "Success",
+                    $"{g.GrantType} role '{g.RoleId}' for {g.PrincipalType}::{g.PrincipalId} [{g.Status}]",
+                    [], null));
+            }
+        }
+
+        IEnumerable<AuditTrailEventDto> filtered = events;
+        if (!string.IsNullOrWhiteSpace(outcome) && !outcome.Equals("All", StringComparison.OrdinalIgnoreCase))
+            filtered = filtered.Where(e => e.Outcome.Equals(outcome, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            filtered = filtered.Where(e =>
+                e.ActorOrPrincipal.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                e.Summary.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                (e.Action?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (e.Resource?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+
+        var ordered = filtered.OrderByDescending(e => e.TimestampUtc).Take(clamped).ToList();
+        var evalItems = ordered.Where(e => e.Category == "PolicyEvaluation").ToList();
+        var summary = new AuditTrailSummaryDto(
+            ordered.Count,
+            ordered.Count(e => e.Category == "PolicyChange"),
+            evalItems.Count,
+            ordered.Count(e => e.Category == "RoleGrant"),
+            evalItems.Count(e => e.Outcome == "Allow"),
+            evalItems.Count(e => e.Outcome == "Deny"),
+            evalItems.Count > 0 ? Math.Round(evalItems.Average(e => e.DurationMs ?? 0), 3) : 0);
+
+        return new AuditTrailResponseDto(summary, ordered);
+    }
+
+    public async Task<(bool Healthy, double LatencyMs, string Detail)> PingAsync(CancellationToken ct = default)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+            await conn.ExecuteScalarAsync<int>("SELECT 1;");
+            sw.Stop();
+            return (true, Math.Round(sw.Elapsed.TotalMilliseconds, 2), "PostgreSQL RW/RO connection pool healthy");
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            return (false, Math.Round(sw.Elapsed.TotalMilliseconds, 2), $"PostgreSQL unreachable: {ex.Message}");
+        }
+    }
+
+    private sealed record AuditEvalRow(
+        long AuditId, DateTimeOffset TimestampUtc, string AppId, long PolicyVersion,
+        string PrincipalUid, string ActionName, string ResourceUid, bool Allowed,
+        string PoliciesJson, double DurationMs);
+
     private sealed record AppRow(
         string AppId, string Namespace, string DisplayName, string? Description,
         string EngineType, long ActiveVersion, long LatestVersion,

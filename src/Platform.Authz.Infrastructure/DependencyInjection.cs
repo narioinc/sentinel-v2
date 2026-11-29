@@ -111,9 +111,10 @@ public static class DependencyInjection
 
         services.AddSingleton<INaturalLanguageCedarGenerator, NaturalLanguageCedarGenerator>();
 
-        // 5. Application Orchestration Services
+        // 5. Application Orchestration & System Health Services
         services.AddSingleton<PolicyLifecycleService>();
         services.AddSingleton<PrincipalManagementService>();
+        services.AddSingleton<Health.SystemHealthService>();
 
         if (registerBackgroundSyncWorkers)
         {

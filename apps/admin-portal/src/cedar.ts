@@ -65,6 +65,59 @@ export interface RoleGrantDto {
   updatedAtUtc: string;
 }
 
+export interface AuditTrailEventDto {
+  eventId: string;
+  timestampUtc: string;
+  appId: string;
+  category: "PolicyChange" | "PolicyEvaluation" | "RoleGrant";
+  eventType: string;
+  actorOrPrincipal: string;
+  action?: string;
+  resource?: string;
+  policyVersion?: number;
+  outcome: string;
+  summary: string;
+  determiningPolicies: string[];
+  durationMs?: number;
+}
+
+export interface AuditTrailSummaryDto {
+  totalEvents: number;
+  policyChangeCount: number;
+  policyEvaluationCount: number;
+  roleGrantCount: number;
+  allowedEvaluations: number;
+  deniedEvaluations: number;
+  avgEvaluationDurationMs: number;
+}
+
+export interface AuditTrailResponseDto {
+  summary: AuditTrailSummaryDto;
+  events: AuditTrailEventDto[];
+}
+
+export interface ComponentHealthDto {
+  name: string;
+  category: string;
+  status: "Healthy" | "Degraded" | "Disabled" | "Unhealthy";
+  latencyMs: number;
+  summary: string;
+  metadata: Record<string, string>;
+}
+
+export interface SystemHealthDashboardDto {
+  overallStatus: "Healthy" | "Degraded" | "Unhealthy";
+  serverRole: string;
+  runtimeVersion: string;
+  cedarLanguageVersion: string;
+  checkedAtUtc: string;
+  uptimeSeconds: number;
+  workingSetMb: number;
+  registeredAppsCount: number;
+  compiledBundlesCount: number;
+  components: ComponentHealthDto[];
+}
+
 export function registerCedarLanguage(monaco: any): void {
   if (monaco.languages.getLanguages().some((l: any) => l.id === "cedar")) {
     return;

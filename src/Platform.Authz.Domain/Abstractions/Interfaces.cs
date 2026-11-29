@@ -91,6 +91,14 @@ public interface IAuthzStore
     // Metrics & Audit
     Task AppendAuditBatchAsync(IReadOnlyList<AuditDecisionRecord> records, CancellationToken ct = default);
     Task<AppMetrics24hDto> GetAppMetrics24hAsync(string appId, DateTimeOffset sinceUtc, CancellationToken ct = default);
+    Task<AuditTrailResponseDto> QueryAuditTrailAsync(
+        string? appId = null,
+        string? category = null,
+        string? outcome = null,
+        string? search = null,
+        int limit = 200,
+        CancellationToken ct = default);
+    Task<(bool Healthy, double LatencyMs, string Detail)> PingAsync(CancellationToken ct = default);
 }
 
 public interface IPolicySyncNotifier

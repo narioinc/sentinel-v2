@@ -83,5 +83,22 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         var genBody = await genResp.Content.ReadFromJsonAsync<GenerateCedarResponse>();
         Assert.False(genBody!.Persisted);
         Assert.True(genBody.CompilerValidated);
+
+        // 5. Cross-Application Audit Trail captures BOTH policy changes (Publish) AND evaluation calls (/can)
+        await Task.Delay(150); // allow async audit channel worker to flush batch
+        var auditTrail = await adminClient.GetFromJsonAsync<AuditTrailResponseDto>("/api/v1/admin/audit-trail");
+        Assert.NotNull(auditTrail);
+        Assert.True(auditTrail!.Summary.PolicyChangeCount >= 4);
+        Assert.True(auditTrail.Summary.PolicyEvaluationCount >= 1);
+        Assert.Contains(auditTrail.Events, e => e.Category == "PolicyChange" && e.AppId == "app_brand_dam");
+        Assert.Contains(auditTrail.Events, e => e.Category == "PolicyEvaluation" && e.AppId == "app_media_vault" && e.Outcome == "Allow");
+
+        // 6. System Health Dashboard probes Cedar engine, DB, Cache, Kafka, AI, and Audit Pipeline
+        var healthDashboard = await adminClient.GetFromJsonAsync<SystemHealthDashboardDto>("/api/v1/admin/health/components");
+        Assert.NotNull(healthDashboard);
+        Assert.Equal("Healthy", healthDashboard!.OverallStatus);
+        Assert.NotEmpty(healthDashboard.CedarLanguageVersion);
+        Assert.Contains(healthDashboard.Components, c => c.Category == "Engine" && c.Status == "Healthy");
+        Assert.Contains(healthDashboard.Components, c => c.Category == "Database" && c.Status == "Healthy");
     }
 }
