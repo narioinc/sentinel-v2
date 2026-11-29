@@ -43,18 +43,20 @@ const config: Config = {
       title: 'Sentinel RBAC v3',
       items: [
         {
-          type: 'docSidebar',
-          sidebarId: 'docsSidebar',
+          to: '/',
+          label: 'Overview',
           position: 'left',
-          label: 'Documentation',
+          activeBaseRegex: '^/$',
         },
         {
-          to: '/developers/quickstart',
+          type: 'docSidebar',
+          sidebarId: 'developerSidebar',
           label: 'Developer Guide',
           position: 'left',
         },
         {
-          to: '/administrators/architecture-and-clustering',
+          type: 'docSidebar',
+          sidebarId: 'adminSidebar',
           label: 'Cloud Admin Guide',
           position: 'left',
         },

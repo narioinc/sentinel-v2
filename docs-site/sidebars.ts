@@ -1,8 +1,8 @@
 import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
 
 const sidebars: SidebarsConfig = {
-  docsSidebar: [
-    'intro',
+  introSidebar: ['intro'],
+  developerSidebar: [
     {
       type: 'category',
       label: 'Developer Integration Guide',
@@ -17,6 +17,8 @@ const sidebars: SidebarsConfig = {
         'developers/multi-tenant-app-policies',
       ],
     },
+  ],
+  adminSidebar: [
     {
       type: 'category',
       label: 'Cloud & Platform Administrator Guide',
