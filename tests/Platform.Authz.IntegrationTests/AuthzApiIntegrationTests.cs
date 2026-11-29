@@ -100,5 +100,68 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         Assert.NotEmpty(healthDashboard.CedarLanguageVersion);
         Assert.Contains(healthDashboard.Components, c => c.Category == "Engine" && c.Status == "Healthy");
         Assert.Contains(healthDashboard.Components, c => c.Category == "Database" && c.Status == "Healthy");
+
+        // 7. Multi-Tenant App Policies (N:1 policy sharing, Fail-Closed unregistered tenant, App-Level _app role/entity visibility)
+        var damPolicies = await adminClient.GetFromJsonAsync<List<AppPolicySummaryDto>>("/api/v1/apps/app_brand_dam/policies");
+        Assert.NotNull(damPolicies);
+        Assert.Contains(damPolicies!, p => p.PolicyId == "default" && p.AssignedTenantCount >= 2);
+        Assert.Contains(damPolicies, p => p.PolicyId == "enterprise-readonly" && p.AssignedTenantCount >= 1);
+
+        // 7a. Unregistered tenant MUST be DENIED (fail-closed)
+        var unknownTenantResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/authorize/can",
+            new CanRequest(
+                Principal: new PrincipalCheckInputDto("User", "alice"),
+                Action: "View",
+                Resource: new ResourceCheckInputDto("Asset", "hero-banner-q4"),
+                TenantId: "tenant_unregistered_999"));
+        Assert.Equal(HttpStatusCode.OK, unknownTenantResp.StatusCode);
+        var unknownTenantBody = await unknownTenantResp.Content.ReadFromJsonAsync<CanResponse>();
+        Assert.False(unknownTenantBody!.Allowed);
+        Assert.Equal("Deny", unknownTenantBody.Decision);
+        Assert.Equal("tenant_unregistered_999", unknownTenantBody.TenantId);
+
+        // 7b. App-level ("_app") role ("Editor" for alice) + entity ("hero-banner-q4") are visible across all tenants:
+        // tenant_acme & tenant_globex share "default" policy (Edit ALLOWED), while tenant_bigbank uses "enterprise-readonly" (View ALLOWED, Edit DENIED)
+        var acmeEditResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/authorize/can",
+            new CanRequest(new PrincipalCheckInputDto("User", "alice"), "EditMetadata", new ResourceCheckInputDto("Asset", "hero-banner-q4"), TenantId: "tenant_acme"));
+        var acmeEdit = await acmeEditResp.Content.ReadFromJsonAsync<CanResponse>();
+        Assert.True(acmeEdit!.Allowed);
+        Assert.Equal("default", acmeEdit.PolicyId);
+
+        var globexEditResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/authorize/can",
+            new CanRequest(new PrincipalCheckInputDto("User", "alice"), "EditMetadata", new ResourceCheckInputDto("Asset", "hero-banner-q4"), TenantId: "tenant_globex"));
+        var globexEdit = await globexEditResp.Content.ReadFromJsonAsync<CanResponse>();
+        Assert.True(globexEdit!.Allowed);
+        Assert.Equal("default", globexEdit.PolicyId);
+
+        var bigBankViewResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/authorize/can",
+            new CanRequest(new PrincipalCheckInputDto("User", "alice"), "View", new ResourceCheckInputDto("Asset", "hero-banner-q4"), TenantId: "tenant_bigbank"));
+        var bigBankView = await bigBankViewResp.Content.ReadFromJsonAsync<CanResponse>();
+        Assert.True(bigBankView!.Allowed);
+        Assert.Equal("enterprise-readonly", bigBankView.PolicyId);
+
+        var bigBankEditResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/authorize/can",
+            new CanRequest(new PrincipalCheckInputDto("User", "alice"), "EditMetadata", new ResourceCheckInputDto("Asset", "hero-banner-q4"), TenantId: "tenant_bigbank"));
+        var bigBankEdit = await bigBankEditResp.Content.ReadFromJsonAsync<CanResponse>();
+        Assert.False(bigBankEdit!.Allowed);
+        Assert.Equal("enterprise-readonly", bigBankEdit.PolicyId);
+
+        // 7c. Reassigning tenant_globex to "enterprise-readonly" immediately denies Edit on tenant_globex while tenant_acme stays allowed
+        var reassignResp = await adminClient.PutAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/tenants/tenant_globex/policy",
+            new AssignTenantPolicyRequest("enterprise-readonly"));
+        Assert.Equal(HttpStatusCode.OK, reassignResp.StatusCode);
+
+        var globexAfterResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/authorize/can",
+            new CanRequest(new PrincipalCheckInputDto("User", "alice"), "EditMetadata", new ResourceCheckInputDto("Asset", "hero-banner-q4"), TenantId: "tenant_globex"));
+        var globexAfter = await globexAfterResp.Content.ReadFromJsonAsync<CanResponse>();
+        Assert.False(globexAfter!.Allowed);
+        Assert.Equal("enterprise-readonly", globexAfter.PolicyId);
     }
 }

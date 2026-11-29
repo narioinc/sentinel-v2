@@ -33,13 +33,14 @@ public static class ControlPlaneEndpoints
 
         adminObsGroup.MapGet("/audit-trail", async (
             string? appId,
+            string? tenantId,
             string? category,
             string? outcome,
             string? search,
             int? limit,
             IAuthzStore store,
             CancellationToken ct) =>
-            Results.Ok(await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct)))
+            Results.Ok(await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct, tenantId)))
             .WithName("QueryGlobalAuditTrail");
 
         adminObsGroup.MapGet("/health/components", async (
@@ -104,14 +105,105 @@ public static class ControlPlaneEndpoints
 
         appGroup.MapGet("/audit-trail", async (
             string appId,
+            string? tenantId,
             string? category,
             string? outcome,
             string? search,
             int? limit,
             IAuthzStore store,
             CancellationToken ct) =>
-            Results.Ok(await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct)))
+            Results.Ok(await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct, tenantId)))
             .WithName("QueryAppAuditTrail");
+
+        // 2b. Named Policy Profiles (1..N per App) & App Sub-Tenants (N:1 Policy Assignment)
+        appGroup.MapGet("/policies", async (
+            string appId,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+            Results.Ok(await lifecycle.ListPoliciesAsync(appId, ct)))
+            .WithName("ListAppPolicies");
+
+        appGroup.MapPost("/policies", async (
+            string appId,
+            CreateAppPolicyRequest req,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+        {
+            var created = await lifecycle.CreatePolicyAsync(appId, req, ct);
+            return Results.Created($"/api/v1/apps/{appId}/policies/{created.PolicyId}", created);
+        }).WithName("CreateAppPolicy");
+
+        appGroup.MapPost("/policies/{policyId}/bundles", async (
+            string appId,
+            string policyId,
+            PublishPolicyBundleRequest req,
+            ClaimsPrincipal user,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+        {
+            var actor = user.Identity?.Name ?? "app-developer";
+            var res = await lifecycle.PublishBundleAsync(appId, req, actor, ct, policyId);
+            return Results.Created($"/api/v1/apps/{appId}/policies/{policyId}/versions/{res.AssignedVersion}", res);
+        }).WithName("PublishNamedPolicyBundle");
+
+        appGroup.MapGet("/policies/{policyId}/versions", async (
+            string appId,
+            string policyId,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+            Results.Ok(await lifecycle.ListVersionsAsync(appId, ct, policyId)))
+            .WithName("ListNamedPolicyVersions");
+
+        appGroup.MapGet("/policies/{policyId}/versions/{version:long}", async (
+            string appId,
+            string policyId,
+            long version,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+            Results.Ok(await lifecycle.GetVersionDetailAsync(appId, version, ct, policyId)))
+            .WithName("GetNamedPolicyVersionDetail");
+
+        appGroup.MapPost("/policies/{policyId}/versions/{version:long}/activate", async (
+            string appId,
+            string policyId,
+            long version,
+            ActivateVersionRequest req,
+            ClaimsPrincipal user,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+        {
+            var actor = user.Identity?.Name ?? "platform-admin";
+            var res = await lifecycle.ActivateExistingVersionAsync(appId, version, req, actor, ct, policyId);
+            return Results.Ok(res);
+        })
+        .RequireAuthorization("PlatformAdminOnly")
+        .WithName("ActivateOrRollbackNamedPolicyVersion");
+
+        appGroup.MapGet("/tenants", async (
+            string appId,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+            Results.Ok(await lifecycle.ListTenantsAsync(appId, ct)))
+            .WithName("ListAppTenants");
+
+        appGroup.MapPost("/tenants", async (
+            string appId,
+            RegisterAppTenantRequest req,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+        {
+            var created = await lifecycle.RegisterOrUpdateTenantAsync(appId, req, ct);
+            return Results.Created($"/api/v1/apps/{appId}/tenants/{created.TenantId}", created);
+        }).WithName("RegisterAppTenant");
+
+        appGroup.MapPut("/tenants/{tenantId}/policy", async (
+            string appId,
+            string tenantId,
+            AssignTenantPolicyRequest req,
+            PolicyLifecycleService lifecycle,
+            CancellationToken ct) =>
+            Results.Ok(await lifecycle.AssignTenantPolicyAsync(appId, tenantId, req, ct)))
+            .WithName("AssignTenantPolicy");
 
         // 3. Stateless Plain-English to Cedar Policy Generator (Never persists or activates!)
         appGroup.MapPost("/policies/generate", async (
@@ -134,9 +226,10 @@ public static class ControlPlaneEndpoints
         appGroup.MapGet("/entities", async (
             string appId,
             string? entityType,
+            string? tenantId,
             IAuthzStore store,
             CancellationToken ct) =>
-            Results.Ok(await store.ListEntitiesAsync(appId, entityType, ct)))
+            Results.Ok(await store.ListEntitiesAsync(appId, entityType, ct, tenantId)))
             .WithName("ListAppEntities");
 
         appGroup.MapPost("/service-principals", async (
@@ -160,9 +253,10 @@ public static class ControlPlaneEndpoints
 
         appGroup.MapGet("/role-grants", async (
             string appId,
+            string? tenantId,
             PrincipalManagementService principals,
             CancellationToken ct) =>
-            Results.Ok(await principals.ListAppRoleGrantsAsync(appId, ct)))
+            Results.Ok(await principals.ListAppRoleGrantsAsync(appId, ct, tenantId)))
             .WithName("ListAppRoleGrants");
 
         appGroup.MapPost("/principals/{principalType}/{principalId}/roles", async (

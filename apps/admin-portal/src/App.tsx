@@ -12,10 +12,12 @@ import {
   Layers,
   Lock,
   Activity,
-  ClipboardList
+  ClipboardList,
+  Building2
 } from "lucide-react";
 import { GlobalAuditTrailView } from "./components/GlobalAuditTrailView";
 import { SystemHealthDashboardView } from "./components/SystemHealthDashboardView";
+import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
 import {
   registerCedarLanguage,
   AppSummaryDto,
@@ -48,7 +50,7 @@ export const App: React.FC = () => {
   const queryClient = useQueryClient();
   const [section, setSection] = useState<"apps" | "audit" | "health">("apps");
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"versions" | "principals">("versions");
+  const [activeTab, setActiveTab] = useState<"versions" | "tenants" | "principals">("versions");
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [diffMode, setDiffMode] = useState<boolean>(true);
   const [viewTarget, setViewTarget] = useState<"policies" | "schema">("policies");
@@ -293,6 +295,16 @@ export const App: React.FC = () => {
                     <History className="w-3.5 h-3.5" /> Policy Versions & Rollback
                   </button>
                   <button
+                    onClick={() => setActiveTab("tenants")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                      activeTab === "tenants"
+                        ? "bg-slate-900 text-white"
+                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5" /> Tenants &amp; Policy Profiles
+                  </button>
+                  <button
                     onClick={() => setActiveTab("principals")}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
                       activeTab === "principals"
@@ -304,6 +316,10 @@ export const App: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {activeTab === "tenants" && (
+                <TenantsAndPoliciesTab appId={currentApp.appId} apiFetch={apiFetch} />
+              )}
 
               {activeTab === "versions" && (
                 <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">

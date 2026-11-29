@@ -21,10 +21,17 @@ public sealed record HydratedEvaluationSlice(
     ISet<Entity> Entities,
     HydratedSnapshotDto Snapshot);
 
+public sealed record TenantBundleResolution(
+    CompiledTenantPolicyBundle? Bundle,
+    string PolicyId,
+    string? TenantId,
+    string? DenialReason = null);
+
 public interface ITenantBundleProvider
 {
-    Task<CompiledTenantPolicyBundle> GetActiveBundleAsync(string appId, CancellationToken ct = default);
-    Task<CompiledTenantPolicyBundle> GetVersionBundleAsync(string appId, long version, CancellationToken ct = default);
+    Task<CompiledTenantPolicyBundle> GetActiveBundleAsync(string appId, CancellationToken ct = default, string policyId = "default");
+    Task<CompiledTenantPolicyBundle> GetVersionBundleAsync(string appId, long version, CancellationToken ct = default, string policyId = "default");
+    Task<TenantBundleResolution> ResolveBundleForTenantAsync(string appId, string? tenantId, CancellationToken ct = default);
 }
 
 public interface IPipSliceProvider
@@ -36,12 +43,14 @@ public interface IPipSliceProvider
         ResourceCheckInputDto resource,
         IReadOnlyDictionary<string, object?>? context,
         IReadOnlyList<EntityInputDto>? additionalEntities,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? tenantId = null);
 }
 
 public sealed class CompiledTenantPolicyBundle
 {
     public required string AppId { get; init; }
+    public string PolicyId { get; init; } = "default";
     public required string Namespace { get; init; }
     public required long Version { get; init; }
     public required string SchemaSource { get; init; }

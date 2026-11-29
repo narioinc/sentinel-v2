@@ -107,4 +107,46 @@ public sealed record ActivationHistoryDto(
     string ActionType,
     string Reason,
     string ActedBy,
-    DateTimeOffset ActedAtUtc);
+    DateTimeOffset ActedAtUtc,
+    string PolicyId = "default");
+
+public sealed record CreateAppPolicyRequest(
+    string PolicyId,
+    string DisplayName,
+    string? Description = null);
+
+public sealed record AppPolicySummaryDto(
+    string AppId,
+    string PolicyId,
+    string DisplayName,
+    string? Description,
+    long ActiveVersion,
+    long LatestVersion,
+    int TotalVersions,
+    bool IsDefault,
+    bool IsRolledBack,
+    int AssignedTenantCount,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+public sealed record RegisterAppTenantRequest(
+    string TenantId,
+    string DisplayName,
+    string AssignedPolicyId = "default",
+    long? PinnedVersion = null);
+
+public sealed record AssignTenantPolicyRequest(
+    string AssignedPolicyId,
+    long? PinnedVersion = null,
+    string? Status = null);
+
+public sealed record AppTenantSummaryDto(
+    string AppId,
+    string TenantId,
+    string DisplayName,
+    string AssignedPolicyId,
+    long? PinnedVersion,
+    long EffectivePolicyVersion,
+    string Status,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);

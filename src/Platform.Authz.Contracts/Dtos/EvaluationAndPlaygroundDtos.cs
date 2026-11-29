@@ -17,7 +17,8 @@ public sealed record CanRequest(
     string Action,
     ResourceCheckInputDto Resource,
     IReadOnlyDictionary<string, object?>? Context = null,
-    IReadOnlyList<EntityInputDto>? AdditionalEntities = null);
+    IReadOnlyList<EntityInputDto>? AdditionalEntities = null,
+    string? TenantId = null);
 
 public sealed record CanResponse(
     bool Allowed,
@@ -25,7 +26,9 @@ public sealed record CanResponse(
     long PolicyVersion,
     IReadOnlyList<string> DeterminingPolicies,
     IReadOnlyList<string> Errors,
-    double EvaluationDurationMs);
+    double EvaluationDurationMs,
+    string PolicyId = "default",
+    string? TenantId = null);
 
 public sealed record CanBatchItemDto(
     string CorrelationId,
@@ -35,7 +38,8 @@ public sealed record CanBatchItemDto(
 public sealed record CanBatchRequest(
     PrincipalCheckInputDto Principal,
     IReadOnlyList<CanBatchItemDto> Items,
-    IReadOnlyDictionary<string, object?>? Context = null);
+    IReadOnlyDictionary<string, object?>? Context = null,
+    string? TenantId = null);
 
 public sealed record CanBatchItemResultDto(
     string CorrelationId,
@@ -45,14 +49,17 @@ public sealed record CanBatchItemResultDto(
 public sealed record CanBatchResponse(
     long PolicyVersion,
     IReadOnlyList<CanBatchItemResultDto> Results,
-    double EvaluationDurationMs);
+    double EvaluationDurationMs,
+    string PolicyId = "default",
+    string? TenantId = null);
 
 public sealed record PermissionsRequest(
     PrincipalCheckInputDto Principal,
     ResourceCheckInputDto Resource,
     IReadOnlyDictionary<string, object?>? Context = null,
     IReadOnlyList<string>? FilterActions = null,
-    bool IncludeDeniedDiagnostics = true);
+    bool IncludeDeniedDiagnostics = true,
+    string? TenantId = null);
 
 public sealed record DeniedPermissionDiagnosticDto(
     string Reason,
@@ -64,7 +71,9 @@ public sealed record PermissionsResponse(
     long PolicyVersion,
     IReadOnlyList<string> Permissions,
     IReadOnlyDictionary<string, DeniedPermissionDiagnosticDto>? Denied,
-    double EvaluationDurationMs);
+    double EvaluationDurationMs,
+    string PolicyId = "default",
+    string? TenantId = null);
 
 public sealed record ExplainRequest(
     PrincipalCheckInputDto Principal,
@@ -75,7 +84,9 @@ public sealed record ExplainRequest(
     bool IncludeUnmatchedPolicies = true,
     long? TargetPolicyVersion = null,
     string? DraftPolicies = null,
-    string? DraftSchema = null);
+    string? DraftSchema = null,
+    string? TenantId = null,
+    string? PolicyId = null);
 
 public sealed record PolicyEvaluationTraceDto(
     string PolicyId,

@@ -79,6 +79,35 @@ export interface AuditTrailEventDto {
   summary: string;
   determiningPolicies: string[];
   durationMs?: number;
+  tenantId?: string;
+  policyId?: string;
+}
+
+export interface AppPolicySummaryDto {
+  appId: string;
+  policyId: string;
+  displayName: string;
+  description?: string;
+  activeVersion: number;
+  latestVersion: number;
+  totalVersions: number;
+  isDefault: boolean;
+  isRolledBack: boolean;
+  assignedTenantCount: number;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+}
+
+export interface AppTenantSummaryDto {
+  appId: string;
+  tenantId: string;
+  displayName: string;
+  assignedPolicyId: string;
+  pinnedVersion?: number;
+  effectivePolicyVersion: number;
+  status: "Active" | "Suspended";
+  createdAtUtc: string;
+  updatedAtUtc: string;
 }
 
 export interface AuditTrailSummaryDto {

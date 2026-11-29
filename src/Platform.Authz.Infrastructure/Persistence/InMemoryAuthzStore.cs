@@ -9,9 +9,11 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
 {
     private readonly Lock _versionLock = new();
     private readonly ConcurrentDictionary<string, RegisteredApp> _apps = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<(string AppId, long Version), PolicyBundleVersion> _versions = new();
+    private readonly ConcurrentDictionary<(string AppId, string PolicyId), AppPolicy> _policies = new();
+    private readonly ConcurrentDictionary<(string AppId, string TenantId), AppTenant> _tenants = new();
+    private readonly ConcurrentDictionary<(string AppId, string PolicyId, long Version), PolicyBundleVersion> _versions = new();
     private readonly ConcurrentBag<PolicyActivationRecord> _activations = [];
-    private readonly ConcurrentDictionary<(string AppId, string Type, string Id), StoredEntity> _entities = new();
+    private readonly ConcurrentDictionary<(string AppId, string TenantId, string Type, string Id), StoredEntity> _entities = new();
     private readonly ConcurrentDictionary<string, PrincipalRoleGrant> _grants = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string TargetAppId, string OAuthClientId), M2mClientRegistration> _m2mClients = new();
     private readonly ConcurrentQueue<AuditDecisionRecord> _audits = new();
@@ -35,10 +37,22 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
             ActiveVersion: 0,
             LatestVersion: 0,
             CreatedAtUtc: now,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now,
+            DefaultPolicyId: AuthzScopes.DefaultPolicyId);
 
         if (!_apps.TryAdd(app.AppId, app))
             throw new AuthzValidationException($"Application '{app.AppId}' already exists.");
+
+        // Auto-provision the default app-wide policy profile
+        _policies[(app.AppId, AuthzScopes.DefaultPolicyId)] = new AppPolicy(
+            AppId: app.AppId,
+            PolicyId: AuthzScopes.DefaultPolicyId,
+            DisplayName: "Default Policy",
+            Description: "Default application-wide policy profile.",
+            ActiveVersion: 0,
+            LatestVersion: 0,
+            CreatedAtUtc: now,
+            UpdatedAtUtc: now);
 
         return Task.FromResult(app);
     }
@@ -48,6 +62,117 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
 
     public Task<IReadOnlyList<RegisteredApp>> ListAppsAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<RegisteredApp>>(_apps.Values.OrderBy(a => a.AppId).ToList());
+
+    public Task<AppPolicy> CreatePolicyAsync(string appId, CreateAppPolicyRequest request, CancellationToken ct = default)
+    {
+        if (!_apps.ContainsKey(appId))
+            throw new KeyNotFoundException($"Application '{appId}' not found.");
+
+        var policyId = AuthzScopes.NormalizePolicyId(request.PolicyId);
+        var now = timeProvider.GetUtcNow();
+        var policy = new AppPolicy(
+            AppId: appId,
+            PolicyId: policyId,
+            DisplayName: string.IsNullOrWhiteSpace(request.DisplayName) ? policyId : request.DisplayName.Trim(),
+            Description: request.Description,
+            ActiveVersion: 0,
+            LatestVersion: 0,
+            CreatedAtUtc: now,
+            UpdatedAtUtc: now);
+
+        if (!_policies.TryAdd((appId, policyId), policy))
+            throw new AuthzValidationException($"Policy '{policyId}' already exists for application '{appId}'.");
+
+        return Task.FromResult(policy);
+    }
+
+    public Task<AppPolicy?> GetPolicyAsync(string appId, string policyId, CancellationToken ct = default)
+    {
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
+        return Task.FromResult(_policies.TryGetValue((appId, pid), out var p) ? p : null);
+    }
+
+    public Task<IReadOnlyList<AppPolicy>> ListPoliciesAsync(string appId, CancellationToken ct = default)
+    {
+        var list = _policies
+            .Where(kv => kv.Key.AppId == appId)
+            .Select(kv => kv.Value)
+            .OrderBy(p => p.PolicyId == AuthzScopes.DefaultPolicyId ? 0 : 1)
+            .ThenBy(p => p.PolicyId)
+            .ToList();
+        return Task.FromResult<IReadOnlyList<AppPolicy>>(list);
+    }
+
+    public Task<AppTenant> UpsertTenantAsync(string appId, RegisterAppTenantRequest request, CancellationToken ct = default)
+    {
+        if (!_apps.ContainsKey(appId))
+            throw new KeyNotFoundException($"Application '{appId}' not found.");
+
+        var tenantId = request.TenantId.Trim();
+        if (string.IsNullOrWhiteSpace(tenantId) || tenantId.Equals(AuthzScopes.AppLevelTenantId, StringComparison.OrdinalIgnoreCase))
+            throw new AuthzValidationException($"Invalid tenantId '{request.TenantId}'.");
+
+        var policyId = AuthzScopes.NormalizePolicyId(request.AssignedPolicyId);
+        if (!_policies.ContainsKey((appId, policyId)))
+            throw new KeyNotFoundException($"Policy '{policyId}' does not exist for application '{appId}'.");
+
+        var now = timeProvider.GetUtcNow();
+        var tenant = _tenants.AddOrUpdate(
+            (appId, tenantId),
+            _ => new AppTenant(
+                AppId: appId,
+                TenantId: tenantId,
+                DisplayName: string.IsNullOrWhiteSpace(request.DisplayName) ? tenantId : request.DisplayName.Trim(),
+                AssignedPolicyId: policyId,
+                PinnedVersion: request.PinnedVersion,
+                Status: "Active",
+                CreatedAtUtc: now,
+                UpdatedAtUtc: now),
+            (_, existing) => existing with
+            {
+                DisplayName = string.IsNullOrWhiteSpace(request.DisplayName) ? existing.DisplayName : request.DisplayName.Trim(),
+                AssignedPolicyId = policyId,
+                PinnedVersion = request.PinnedVersion,
+                UpdatedAtUtc = now
+            });
+
+        return Task.FromResult(tenant);
+    }
+
+    public Task<AppTenant?> GetTenantAsync(string appId, string tenantId, CancellationToken ct = default) =>
+        Task.FromResult(_tenants.TryGetValue((appId, tenantId.Trim()), out var t) ? t : null);
+
+    public Task<IReadOnlyList<AppTenant>> ListTenantsAsync(string appId, CancellationToken ct = default)
+    {
+        var list = _tenants
+            .Where(kv => kv.Key.AppId == appId)
+            .Select(kv => kv.Value)
+            .OrderBy(t => t.TenantId)
+            .ToList();
+        return Task.FromResult<IReadOnlyList<AppTenant>>(list);
+    }
+
+    public Task<AppTenant> AssignTenantPolicyAsync(string appId, string tenantId, AssignTenantPolicyRequest request, CancellationToken ct = default)
+    {
+        var key = (appId, tenantId.Trim());
+        if (!_tenants.TryGetValue(key, out var existing))
+            throw new KeyNotFoundException($"Tenant '{tenantId}' is not registered under application '{appId}'.");
+
+        var policyId = AuthzScopes.NormalizePolicyId(request.AssignedPolicyId);
+        if (!_policies.ContainsKey((appId, policyId)))
+            throw new KeyNotFoundException($"Policy '{policyId}' does not exist for application '{appId}'.");
+
+        var status = string.IsNullOrWhiteSpace(request.Status) ? existing.Status : request.Status.Trim();
+        var updated = existing with
+        {
+            AssignedPolicyId = policyId,
+            PinnedVersion = request.PinnedVersion,
+            Status = status,
+            UpdatedAtUtc = timeProvider.GetUtcNow()
+        };
+        _tenants[key] = updated;
+        return Task.FromResult(updated);
+    }
 
     public Task<PolicyBundleVersion> PublishNextVersionAsync(
         string appId,
@@ -59,15 +184,20 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
         IReadOnlyList<string> entityTypes,
         IReadOnlyList<string> actions,
         string actor,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string policyId = AuthzScopes.DefaultPolicyId)
     {
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
         lock (_versionLock)
         {
-            if (!_apps.TryGetValue(appId, out var current))
+            if (!_apps.TryGetValue(appId, out var app))
                 throw new KeyNotFoundException($"Application '{appId}' not found.");
 
+            if (!_policies.TryGetValue((appId, pid), out var currentPolicy))
+                throw new KeyNotFoundException($"Policy '{pid}' not found for application '{appId}'.");
+
             var now = timeProvider.GetUtcNow();
-            var nextVersion = current.LatestVersion + 1;
+            var nextVersion = currentPolicy.LatestVersion + 1;
 
             var bundle = new PolicyBundleVersion(
                 AppId: appId,
@@ -80,37 +210,53 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
                 RegisteredEntityTypes: entityTypes,
                 RegisteredActions: actions,
                 CreatedBy: actor,
-                CreatedAtUtc: now);
+                CreatedAtUtc: now,
+                PolicyId: pid);
 
-            _versions[(appId, nextVersion)] = bundle;
-            _apps[appId] = current with
+            _versions[(appId, pid, nextVersion)] = bundle;
+            _policies[(appId, pid)] = currentPolicy with
             {
                 ActiveVersion = nextVersion,
                 LatestVersion = nextVersion,
                 UpdatedAtUtc = now
             };
 
+            if (pid == app.DefaultPolicyId)
+            {
+                _apps[appId] = app with
+                {
+                    ActiveVersion = nextVersion,
+                    LatestVersion = nextVersion,
+                    UpdatedAtUtc = now
+                };
+            }
+
             _activations.Add(new PolicyActivationRecord(
                 ActivationId: Interlocked.Increment(ref _activationSeq),
                 AppId: appId,
-                FromVersion: current.ActiveVersion,
+                FromVersion: currentPolicy.ActiveVersion,
                 ToVersion: nextVersion,
                 ActionType: "Publish",
                 Reason: string.IsNullOrWhiteSpace(changeNotes) ? "Policy bundle published" : changeNotes,
                 ActedBy: actor,
-                ActedAtUtc: now));
+                ActedAtUtc: now,
+                PolicyId: pid));
 
             return Task.FromResult(bundle);
         }
     }
 
-    public Task<PolicyBundleVersion?> GetPolicyVersionAsync(string appId, long version, CancellationToken ct = default) =>
-        Task.FromResult(_versions.TryGetValue((appId, version), out var v) ? v : null);
-
-    public Task<IReadOnlyList<PolicyBundleVersion>> ListPolicyVersionsAsync(string appId, CancellationToken ct = default)
+    public Task<PolicyBundleVersion?> GetPolicyVersionAsync(string appId, long version, CancellationToken ct = default, string policyId = AuthzScopes.DefaultPolicyId)
     {
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
+        return Task.FromResult(_versions.TryGetValue((appId, pid, version), out var v) ? v : null);
+    }
+
+    public Task<IReadOnlyList<PolicyBundleVersion>> ListPolicyVersionsAsync(string appId, CancellationToken ct = default, string policyId = AuthzScopes.DefaultPolicyId)
+    {
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
         var list = _versions
-            .Where(kv => kv.Key.AppId == appId)
+            .Where(kv => kv.Key.AppId == appId && kv.Key.PolicyId == pid)
             .Select(kv => kv.Value)
             .OrderByDescending(v => v.Version)
             .ToList();
@@ -122,83 +268,113 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
         long targetVersion,
         string reason,
         string actor,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string policyId = AuthzScopes.DefaultPolicyId)
     {
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
         lock (_versionLock)
         {
-            if (!_apps.TryGetValue(appId, out var current))
+            if (!_apps.TryGetValue(appId, out var app))
                 throw new KeyNotFoundException($"Application '{appId}' not found.");
 
-            if (!_versions.ContainsKey((appId, targetVersion)))
-                throw new KeyNotFoundException($"Policy version v{targetVersion} does not exist for app '{appId}'.");
+            if (!_policies.TryGetValue((appId, pid), out var currentPolicy))
+                throw new KeyNotFoundException($"Policy '{pid}' not found for application '{appId}'.");
+
+            if (!_versions.ContainsKey((appId, pid, targetVersion)))
+                throw new KeyNotFoundException($"Policy version v{targetVersion} does not exist for app '{appId}' policy '{pid}'.");
 
             var now = timeProvider.GetUtcNow();
-            var actionType = targetVersion < current.ActiveVersion
+            var actionType = targetVersion < currentPolicy.ActiveVersion
                 ? "Rollback"
-                : targetVersion > current.ActiveVersion ? "RollForward" : "ReActivate";
+                : targetVersion > currentPolicy.ActiveVersion ? "RollForward" : "ReActivate";
 
-            _apps[appId] = current with
+            _policies[(appId, pid)] = currentPolicy with
             {
                 ActiveVersion = targetVersion,
                 UpdatedAtUtc = now
             };
 
+            if (pid == app.DefaultPolicyId)
+            {
+                _apps[appId] = app with
+                {
+                    ActiveVersion = targetVersion,
+                    UpdatedAtUtc = now
+                };
+            }
+
             var record = new PolicyActivationRecord(
                 ActivationId: Interlocked.Increment(ref _activationSeq),
                 AppId: appId,
-                FromVersion: current.ActiveVersion,
+                FromVersion: currentPolicy.ActiveVersion,
                 ToVersion: targetVersion,
                 ActionType: actionType,
                 Reason: reason,
                 ActedBy: actor,
-                ActedAtUtc: now);
+                ActedAtUtc: now,
+                PolicyId: pid);
 
             _activations.Add(record);
             return Task.FromResult(record);
         }
     }
 
-    public Task<IReadOnlyList<PolicyActivationRecord>> ListActivationHistoryAsync(string appId, CancellationToken ct = default)
+    public Task<IReadOnlyList<PolicyActivationRecord>> ListActivationHistoryAsync(string appId, CancellationToken ct = default, string? policyId = null)
     {
         var list = _activations
-            .Where(a => a.AppId == appId)
+            .Where(a => a.AppId == appId && (string.IsNullOrWhiteSpace(policyId) || a.PolicyId == policyId.Trim()))
             .OrderByDescending(a => a.ActedAtUtc)
             .ThenByDescending(a => a.ActivationId)
             .ToList();
         return Task.FromResult<IReadOnlyList<PolicyActivationRecord>>(list);
     }
 
-    public Task<long> UpsertEntitiesAsync(string appId, IReadOnlyList<EntityInputDto> entities, CancellationToken ct = default)
+    public Task<long> UpsertEntitiesAsync(string appId, IReadOnlyList<EntityInputDto> entities, CancellationToken ct = default, string tenantId = AuthzScopes.AppLevelTenantId)
     {
+        var scope = AuthzScopes.NormalizeTenantScope(tenantId);
         var now = timeProvider.GetUtcNow();
         long watermark = Interlocked.Read(ref _revisionSeq);
 
         foreach (var e in entities)
         {
             watermark = Interlocked.Increment(ref _revisionSeq);
-            _entities[(appId, e.Type, e.Id)] = new StoredEntity(
+            _entities[(appId, scope, e.Type, e.Id)] = new StoredEntity(
                 AppId: appId,
                 EntityType: e.Type,
                 EntityId: e.Id,
                 ParentRefs: e.Parents ?? [],
                 Attributes: e.Attributes ?? new Dictionary<string, object?>(),
                 Revision: watermark,
-                UpdatedAtUtc: now);
+                UpdatedAtUtc: now,
+                TenantId: scope);
         }
 
         return Task.FromResult(watermark);
     }
 
-    public Task<StoredEntity?> GetEntityAsync(string appId, string entityType, string entityId, CancellationToken ct = default) =>
-        Task.FromResult(_entities.TryGetValue((appId, entityType, entityId), out var e) ? e : null);
+    public Task<StoredEntity?> GetEntityAsync(string appId, string entityType, string entityId, CancellationToken ct = default, string tenantId = AuthzScopes.AppLevelTenantId)
+    {
+        var scope = AuthzScopes.NormalizeTenantScope(tenantId);
+        if (_entities.TryGetValue((appId, scope, entityType, entityId), out var tenantEntity))
+            return Task.FromResult<StoredEntity?>(tenantEntity);
+
+        // App-level ("_app") entities are visible across all tenants under the app
+        if (scope != AuthzScopes.AppLevelTenantId &&
+            _entities.TryGetValue((appId, AuthzScopes.AppLevelTenantId, entityType, entityId), out var appEntity))
+            return Task.FromResult<StoredEntity?>(appEntity);
+
+        return Task.FromResult<StoredEntity?>(null);
+    }
 
     public Task<IReadOnlyList<StoredEntity>> GetEntityWithAncestorsAsync(
         string appId,
         string entityType,
         string entityId,
         int maxDepth = 15,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string tenantId = AuthzScopes.AppLevelTenantId)
     {
+        var scope = AuthzScopes.NormalizeTenantScope(tenantId);
         var results = new List<StoredEntity>();
         var visited = new HashSet<(string Type, string Id)>();
         var queue = new Queue<(string Type, string Id, int Depth)>();
@@ -210,7 +386,12 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
             if (depth > maxDepth || !visited.Add((curType, curId)))
                 continue;
 
-            if (_entities.TryGetValue((appId, curType, curId), out var stored))
+            // Tenant-scoped entity takes precedence; app-level ("_app") entities are visible to all tenants
+            StoredEntity? stored = null;
+            if (!_entities.TryGetValue((appId, scope, curType, curId), out stored) && scope != AuthzScopes.AppLevelTenantId)
+                _entities.TryGetValue((appId, AuthzScopes.AppLevelTenantId, curType, curId), out stored);
+
+            if (stored is not null)
             {
                 results.Add(stored);
                 foreach (var parent in stored.ParentRefs)
@@ -221,12 +402,15 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
         return Task.FromResult<IReadOnlyList<StoredEntity>>(results);
     }
 
-    public Task<IReadOnlyList<StoredEntity>> ListEntitiesAsync(string appId, string? entityType = null, CancellationToken ct = default)
+    public Task<IReadOnlyList<StoredEntity>> ListEntitiesAsync(string appId, string? entityType = null, CancellationToken ct = default, string? tenantId = null)
     {
         var list = _entities
-            .Where(kv => kv.Key.AppId == appId && (entityType is null || kv.Key.Type == entityType))
+            .Where(kv => kv.Key.AppId == appId &&
+                         (entityType is null || kv.Key.Type == entityType) &&
+                         (tenantId is null || kv.Key.TenantId == tenantId || kv.Key.TenantId == AuthzScopes.AppLevelTenantId))
             .Select(kv => kv.Value)
-            .OrderBy(e => e.EntityType)
+            .OrderBy(e => e.TenantId == AuthzScopes.AppLevelTenantId ? 0 : 1)
+            .ThenBy(e => e.EntityType)
             .ThenBy(e => e.EntityId)
             .ToList();
         return Task.FromResult<IReadOnlyList<StoredEntity>>(list);
@@ -253,8 +437,9 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
 
     public Task<PrincipalRoleGrant> CreateRoleGrantAsync(PrincipalRoleGrant grant, CancellationToken ct = default)
     {
-        _grants[grant.GrantId] = grant;
-        return Task.FromResult(grant);
+        var normalized = grant with { TenantId = AuthzScopes.NormalizeTenantScope(grant.TenantId) };
+        _grants[normalized.GrantId] = normalized;
+        return Task.FromResult(normalized);
     }
 
     public Task<bool> RevokeRoleGrantAsync(string appId, string grantId, CancellationToken ct = default)
@@ -272,22 +457,26 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
         string principalType,
         string principalId,
         DateTimeOffset recentExpiredCutoffUtc,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string tenantId = AuthzScopes.AppLevelTenantId)
     {
+        var scope = AuthzScopes.NormalizeTenantScope(tenantId);
         var list = _grants.Values
             .Where(g => g.AppId == appId &&
                         g.PrincipalType == principalType &&
                         g.PrincipalId == principalId &&
                         g.Status != "Revoked" &&
+                        (g.TenantId == AuthzScopes.AppLevelTenantId || g.TenantId == scope) &&
                         (g.ExpiresAtUtc is null || g.ExpiresAtUtc >= recentExpiredCutoffUtc))
             .ToList();
         return Task.FromResult<IReadOnlyList<PrincipalRoleGrant>>(list);
     }
 
-    public Task<IReadOnlyList<PrincipalRoleGrant>> ListAppRoleGrantsAsync(string appId, CancellationToken ct = default)
+    public Task<IReadOnlyList<PrincipalRoleGrant>> ListAppRoleGrantsAsync(string appId, CancellationToken ct = default, string? tenantId = null)
     {
         var list = _grants.Values
-            .Where(g => g.AppId == appId)
+            .Where(g => g.AppId == appId &&
+                        (tenantId is null || g.TenantId == tenantId || g.TenantId == AuthzScopes.AppLevelTenantId))
             .OrderByDescending(g => g.UpdatedAtUtc)
             .ToList();
         return Task.FromResult<IReadOnlyList<PrincipalRoleGrant>>(list);
@@ -343,7 +532,8 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
         string? outcome = null,
         string? search = null,
         int limit = 200,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? tenantId = null)
     {
         var events = new List<AuditTrailEventDto>();
 
@@ -353,6 +543,8 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
             {
                 if (!string.IsNullOrWhiteSpace(appId) && !string.Equals(act.AppId, appId, StringComparison.OrdinalIgnoreCase))
                     continue;
+                if (!string.IsNullOrWhiteSpace(tenantId))
+                    continue;
                 events.Add(new AuditTrailEventDto(
                     EventId: $"pol-{act.ActivationId}",
                     TimestampUtc: act.ActedAtUtc,
@@ -361,12 +553,14 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
                     EventType: act.ActionType,
                     ActorOrPrincipal: act.ActedBy,
                     Action: act.ActionType,
-                    Resource: $"PolicyBundle v{act.FromVersion} -> v{act.ToVersion}",
+                    Resource: $"Policy[{act.PolicyId}] v{act.FromVersion} -> v{act.ToVersion}",
                     PolicyVersion: act.ToVersion,
                     Outcome: "Success",
-                    Summary: $"{act.ActionType}: v{act.FromVersion} → v{act.ToVersion} ({act.Reason})",
+                    Summary: $"{act.ActionType} [{act.PolicyId}]: v{act.FromVersion} → v{act.ToVersion} ({act.Reason})",
                     DeterminingPolicies: [],
-                    DurationMs: null));
+                    DurationMs: null,
+                    TenantId: null,
+                    PolicyId: act.PolicyId));
             }
         }
 
@@ -378,6 +572,9 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
                 idx++;
                 if (!string.IsNullOrWhiteSpace(appId) && !string.Equals(eval.AppId, appId, StringComparison.OrdinalIgnoreCase))
                     continue;
+                if (!string.IsNullOrWhiteSpace(tenantId) && !string.Equals(eval.TenantId, tenantId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var tenantTag = string.IsNullOrWhiteSpace(eval.TenantId) ? "" : $" [tenant:{eval.TenantId}]";
                 events.Add(new AuditTrailEventDto(
                     EventId: $"eval-{idx}-{eval.TimestampUtc.ToUnixTimeMilliseconds()}",
                     TimestampUtc: eval.TimestampUtc,
@@ -389,9 +586,11 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
                     Resource: eval.ResourceUid,
                     PolicyVersion: eval.PolicyVersion,
                     Outcome: eval.Allowed ? "Allow" : "Deny",
-                    Summary: $"{eval.PrincipalUid} → {eval.Action} on {eval.ResourceUid} ({(eval.Allowed ? "ALLOW" : "DENY")})",
+                    Summary: $"{eval.PrincipalUid} → {eval.Action} on {eval.ResourceUid}{tenantTag} ({(eval.Allowed ? "ALLOW" : "DENY")})",
                     DeterminingPolicies: eval.DeterminingPolicies,
-                    DurationMs: Math.Round(eval.DurationMs, 3)));
+                    DurationMs: Math.Round(eval.DurationMs, 3),
+                    TenantId: eval.TenantId,
+                    PolicyId: eval.PolicyId));
             }
         }
 
@@ -401,6 +600,9 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
             {
                 if (!string.IsNullOrWhiteSpace(appId) && !string.Equals(g.AppId, appId, StringComparison.OrdinalIgnoreCase))
                     continue;
+                if (!string.IsNullOrWhiteSpace(tenantId) && !string.Equals(g.TenantId, tenantId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var scopeLabel = g.TenantId == AuthzScopes.AppLevelTenantId ? "app-wide" : $"tenant:{g.TenantId}";
                 events.Add(new AuditTrailEventDto(
                     EventId: $"role-{g.GrantId}",
                     TimestampUtc: g.UpdatedAtUtc,
@@ -412,9 +614,11 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
                     Resource: $"{g.PrincipalType}::\"{g.PrincipalId}\"",
                     PolicyVersion: null,
                     Outcome: g.Status == "Revoked" ? "Revoked" : "Success",
-                    Summary: $"{g.GrantType} role '{g.RoleId}' for {g.PrincipalType}::{g.PrincipalId} [{g.Status}]{(g.Reason is not null ? $" — {g.Reason}" : "")}",
+                    Summary: $"{g.GrantType} role '{g.RoleId}' ({scopeLabel}) for {g.PrincipalType}::{g.PrincipalId} [{g.Status}]",
                     DeterminingPolicies: [],
-                    DurationMs: null));
+                    DurationMs: null,
+                    TenantId: g.TenantId == AuthzScopes.AppLevelTenantId ? null : g.TenantId,
+                    PolicyId: null));
             }
         }
 
@@ -430,17 +634,12 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
                 e.Summary.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 (e.Action?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (e.Resource?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                e.DeterminingPolicies.Any(p => p.Contains(term, StringComparison.OrdinalIgnoreCase)));
+                (e.TenantId?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (e.PolicyId?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));
         }
 
-        var ordered = filtered
-            .OrderByDescending(e => e.TimestampUtc)
-            .Take(Math.Clamp(limit, 1, 1000))
-            .ToList();
-
+        var ordered = filtered.OrderByDescending(e => e.TimestampUtc).Take(Math.Clamp(limit, 1, 1000)).ToList();
         var evalItems = ordered.Where(e => e.Category == "PolicyEvaluation").ToList();
-        var avgMs = evalItems.Count > 0 ? Math.Round(evalItems.Average(e => e.DurationMs ?? 0), 3) : 0;
-
         var summary = new AuditTrailSummaryDto(
             TotalEvents: ordered.Count,
             PolicyChangeCount: ordered.Count(e => e.Category == "PolicyChange"),
@@ -448,11 +647,11 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
             RoleGrantCount: ordered.Count(e => e.Category == "RoleGrant"),
             AllowedEvaluations: evalItems.Count(e => e.Outcome == "Allow"),
             DeniedEvaluations: evalItems.Count(e => e.Outcome == "Deny"),
-            AvgEvaluationDurationMs: avgMs);
+            AvgEvaluationDurationMs: evalItems.Count > 0 ? Math.Round(evalItems.Average(e => e.DurationMs ?? 0), 3) : 0);
 
         return Task.FromResult(new AuditTrailResponseDto(summary, ordered));
     }
 
     public Task<(bool Healthy, double LatencyMs, string Detail)> PingAsync(CancellationToken ct = default) =>
-        Task.FromResult((true, 0.05, $"InMemoryAuthzStore active ({_apps.Count} apps, {_versions.Count} policy versions)"));
+        Task.FromResult((true, 0.01, "In-Memory store operational"));
 }

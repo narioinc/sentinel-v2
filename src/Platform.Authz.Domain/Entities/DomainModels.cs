@@ -2,6 +2,21 @@ using Platform.Authz.Contracts.Dtos;
 
 namespace Platform.Authz.Domain.Entities;
 
+public static class AuthzScopes
+{
+    public const string DefaultPolicyId = "default";
+    public const string AppLevelTenantId = "_app";
+
+    public static string NormalizePolicyId(string? policyId) =>
+        string.IsNullOrWhiteSpace(policyId) ? DefaultPolicyId : policyId.Trim();
+
+    public static string NormalizeTenantScope(string? tenantId) =>
+        string.IsNullOrWhiteSpace(tenantId) ? AppLevelTenantId : tenantId.Trim();
+
+    public static bool IsAppLevel(string? tenantId) =>
+        string.IsNullOrWhiteSpace(tenantId) || tenantId.Trim().Equals(AppLevelTenantId, StringComparison.Ordinal);
+}
+
 public sealed record RegisteredApp(
     string AppId,
     string Namespace,
@@ -10,6 +25,27 @@ public sealed record RegisteredApp(
     string EngineType,
     long ActiveVersion,
     long LatestVersion,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc,
+    string DefaultPolicyId = AuthzScopes.DefaultPolicyId);
+
+public sealed record AppPolicy(
+    string AppId,
+    string PolicyId,
+    string DisplayName,
+    string? Description,
+    long ActiveVersion,
+    long LatestVersion,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+public sealed record AppTenant(
+    string AppId,
+    string TenantId,
+    string DisplayName,
+    string AssignedPolicyId,
+    long? PinnedVersion,
+    string Status, // "Active" | "Suspended"
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc);
 
@@ -24,7 +60,8 @@ public sealed record PolicyBundleVersion(
     IReadOnlyList<string> RegisteredEntityTypes,
     IReadOnlyList<string> RegisteredActions,
     string CreatedBy,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    string PolicyId = AuthzScopes.DefaultPolicyId);
 
 public sealed record PolicyActivationRecord(
     long ActivationId,
@@ -34,7 +71,8 @@ public sealed record PolicyActivationRecord(
     string ActionType,
     string Reason,
     string ActedBy,
-    DateTimeOffset ActedAtUtc);
+    DateTimeOffset ActedAtUtc,
+    string PolicyId = AuthzScopes.DefaultPolicyId);
 
 public sealed record StoredEntity(
     string AppId,
@@ -43,7 +81,8 @@ public sealed record StoredEntity(
     IReadOnlyList<EntityRefDto> ParentRefs,
     IReadOnlyDictionary<string, object?> Attributes,
     long Revision,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string TenantId = AuthzScopes.AppLevelTenantId);
 
 public sealed record PrincipalRoleGrant(
     string GrantId,
@@ -57,7 +96,8 @@ public sealed record PrincipalRoleGrant(
     DateTimeOffset? ExpiresAtUtc,
     string? Reason,
     string GrantedBy,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string TenantId = AuthzScopes.AppLevelTenantId);
 
 public sealed record M2mClientRegistration(
     string TargetAppId,
@@ -76,4 +116,6 @@ public sealed record AuditDecisionRecord(
     string ResourceUid,
     bool Allowed,
     IReadOnlyList<string> DeterminingPolicies,
-    double DurationMs);
+    double DurationMs,
+    string? TenantId = null,
+    string PolicyId = AuthzScopes.DefaultPolicyId);

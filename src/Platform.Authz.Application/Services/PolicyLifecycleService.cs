@@ -65,8 +65,10 @@ public sealed class PolicyLifecycleService(
         string appId,
         PublishPolicyBundleRequest request,
         string actor,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string policyId = AuthzScopes.DefaultPolicyId)
     {
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
         var app = await store.GetAppAsync(appId, ct)
             ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
 
@@ -89,9 +91,10 @@ public sealed class PolicyLifecycleService(
             entityTypes: summary.RegisteredEntityTypes,
             actions: summary.RegisteredActions,
             actor: actor,
-            ct: ct);
+            ct: ct,
+            policyId: pid);
 
-        await syncNotifier.PublishActiveVersionChangedAsync(app.AppId, saved.Version, ct);
+        await syncNotifier.PublishActiveVersionChangedAsync(app.AppId, saved.Version, ct, pid);
 
         return new PublishedPolicyBundleResponse(
             AppId: app.AppId,
@@ -106,18 +109,22 @@ public sealed class PolicyLifecycleService(
             CreatedAtUtc: saved.CreatedAtUtc);
     }
 
-    public async Task<IReadOnlyList<PolicyVersionSummaryDto>> ListVersionsAsync(string appId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<PolicyVersionSummaryDto>> ListVersionsAsync(
+        string appId,
+        CancellationToken ct = default,
+        string policyId = AuthzScopes.DefaultPolicyId)
     {
-        var app = await store.GetAppAsync(appId, ct)
-            ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
+        var policy = await store.GetPolicyAsync(appId, pid, ct)
+            ?? throw new KeyNotFoundException($"Policy '{pid}' is not registered for application '{appId}'.");
 
-        var versions = await store.ListPolicyVersionsAsync(appId, ct);
+        var versions = await store.ListPolicyVersionsAsync(appId, ct, pid);
         return versions
             .OrderByDescending(v => v.Version)
             .Select(v => new PolicyVersionSummaryDto(
                 Version: v.Version,
-                IsActive: v.Version == app.ActiveVersion,
-                IsLatest: v.Version == app.LatestVersion,
+                IsActive: v.Version == policy.ActiveVersion,
+                IsLatest: v.Version == policy.LatestVersion,
                 ChangeNotes: v.ChangeNotes,
                 ChecksumSha256: v.ChecksumSha256,
                 CreatedBy: v.CreatedBy,
@@ -125,20 +132,27 @@ public sealed class PolicyLifecycleService(
             .ToList();
     }
 
-    public async Task<PolicyVersionDetailDto> GetVersionDetailAsync(string appId, long version, CancellationToken ct = default)
+    public async Task<PolicyVersionDetailDto> GetVersionDetailAsync(
+        string appId,
+        long version,
+        CancellationToken ct = default,
+        string policyId = AuthzScopes.DefaultPolicyId)
     {
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
         var app = await store.GetAppAsync(appId, ct)
             ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+        var policy = await store.GetPolicyAsync(appId, pid, ct)
+            ?? throw new KeyNotFoundException($"Policy '{pid}' is not registered for application '{appId}'.");
 
-        var bundle = await store.GetPolicyVersionAsync(appId, version, ct)
-            ?? throw new KeyNotFoundException($"Policy version v{version} not found for application '{appId}'.");
+        var bundle = await store.GetPolicyVersionAsync(appId, version, ct, pid)
+            ?? throw new KeyNotFoundException($"Policy version v{version} not found for application '{appId}' policy '{pid}'.");
 
         return new PolicyVersionDetailDto(
             AppId: app.AppId,
             Namespace: app.Namespace,
             Version: bundle.Version,
-            IsActive: bundle.Version == app.ActiveVersion,
-            IsLatest: bundle.Version == app.LatestVersion,
+            IsActive: bundle.Version == policy.ActiveVersion,
+            IsLatest: bundle.Version == policy.LatestVersion,
             Schema: bundle.SchemaSource,
             Policies: bundle.PoliciesSource,
             ChangeNotes: bundle.ChangeNotes,
@@ -154,32 +168,34 @@ public sealed class PolicyLifecycleService(
         long targetVersion,
         ActivateVersionRequest request,
         string adminActor,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string policyId = AuthzScopes.DefaultPolicyId)
     {
         if (string.IsNullOrWhiteSpace(request.Reason))
             throw new AuthzValidationException("An audit 'reason' is required when rolling back or activating a policy version.");
 
-        var app = await store.GetAppAsync(appId, ct)
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
+        _ = await store.GetAppAsync(appId, ct)
             ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
 
-        var record = await store.ActivateVersionAsync(appId, targetVersion, request.Reason.Trim(), adminActor, ct);
-        await syncNotifier.PublishActiveVersionChangedAsync(appId, targetVersion, ct);
+        var record = await store.ActivateVersionAsync(appId, targetVersion, request.Reason.Trim(), adminActor, ct, pid);
+        await syncNotifier.PublishActiveVersionChangedAsync(appId, targetVersion, ct, pid);
 
-        var updatedApp = await store.GetAppAsync(appId, ct) ?? app;
+        var updatedPolicy = await store.GetPolicyAsync(appId, pid, ct);
         return new ActivateVersionResponse(
             AppId: appId,
             PreviousActiveVersion: record.FromVersion,
             ActiveVersion: record.ToVersion,
-            LatestVersion: updatedApp.LatestVersion,
+            LatestVersion: updatedPolicy?.LatestVersion ?? record.ToVersion,
             ActionType: record.ActionType,
             ActivatedBy: record.ActedBy,
             Reason: record.Reason,
             ActivatedAtUtc: record.ActedAtUtc);
     }
 
-    public async Task<IReadOnlyList<ActivationHistoryDto>> ListActivationHistoryAsync(string appId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ActivationHistoryDto>> ListActivationHistoryAsync(string appId, CancellationToken ct = default, string? policyId = null)
     {
-        var records = await store.ListActivationHistoryAsync(appId, ct);
+        var records = await store.ListActivationHistoryAsync(appId, ct, policyId);
         return records
             .OrderByDescending(r => r.ActedAtUtc)
             .Select(r => new ActivationHistoryDto(
@@ -190,7 +206,105 @@ public sealed class PolicyLifecycleService(
                 r.ActionType,
                 r.Reason,
                 r.ActedBy,
-                r.ActedAtUtc))
+                r.ActedAtUtc,
+                r.PolicyId))
             .ToList();
+    }
+
+    // --- Named Policy Profiles & App Sub-Tenants (N:1 Policy Assignment) ---
+
+    public async Task<AppPolicySummaryDto> CreatePolicyAsync(string appId, CreateAppPolicyRequest request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.PolicyId))
+            throw new AuthzValidationException("A non-empty 'policyId' is required.");
+
+        var app = await store.GetAppAsync(appId, ct)
+            ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+
+        var created = await store.CreatePolicyAsync(appId, request, ct);
+        return new AppPolicySummaryDto(
+            created.AppId, created.PolicyId, created.DisplayName, created.Description,
+            created.ActiveVersion, created.LatestVersion, 0,
+            created.PolicyId == app.DefaultPolicyId, false, 0,
+            created.CreatedAtUtc, created.UpdatedAtUtc);
+    }
+
+    public async Task<IReadOnlyList<AppPolicySummaryDto>> ListPoliciesAsync(string appId, CancellationToken ct = default)
+    {
+        var app = await store.GetAppAsync(appId, ct)
+            ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+
+        var policies = await store.ListPoliciesAsync(appId, ct);
+        var tenants = await store.ListTenantsAsync(appId, ct);
+        var tenantCounts = tenants
+            .GroupBy(t => t.AssignedPolicyId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+
+        var list = new List<AppPolicySummaryDto>(policies.Count);
+        foreach (var p in policies)
+        {
+            var versions = await store.ListPolicyVersionsAsync(appId, ct, p.PolicyId);
+            list.Add(new AppPolicySummaryDto(
+                p.AppId,
+                p.PolicyId,
+                p.DisplayName,
+                p.Description,
+                p.ActiveVersion,
+                p.LatestVersion,
+                versions.Count,
+                p.PolicyId == app.DefaultPolicyId,
+                p.LatestVersion > 0 && p.ActiveVersion < p.LatestVersion,
+                tenantCounts.GetValueOrDefault(p.PolicyId, 0),
+                p.CreatedAtUtc,
+                p.UpdatedAtUtc));
+        }
+
+        return list;
+    }
+
+    public async Task<AppTenantSummaryDto> RegisterOrUpdateTenantAsync(string appId, RegisterAppTenantRequest request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.TenantId))
+            throw new AuthzValidationException("A non-empty 'tenantId' is required.");
+
+        var tenant = await store.UpsertTenantAsync(appId, request, ct);
+        await syncNotifier.PublishTenantPolicyAssignedAsync(appId, tenant.TenantId, tenant.AssignedPolicyId, tenant.PinnedVersion, tenant.Status, ct);
+        var policy = await store.GetPolicyAsync(appId, tenant.AssignedPolicyId, ct);
+        var effectiveVer = tenant.PinnedVersion ?? policy?.ActiveVersion ?? 0;
+        return new AppTenantSummaryDto(
+            tenant.AppId, tenant.TenantId, tenant.DisplayName, tenant.AssignedPolicyId,
+            tenant.PinnedVersion, effectiveVer, tenant.Status, tenant.CreatedAtUtc, tenant.UpdatedAtUtc);
+    }
+
+    public async Task<AppTenantSummaryDto> AssignTenantPolicyAsync(string appId, string tenantId, AssignTenantPolicyRequest request, CancellationToken ct = default)
+    {
+        var tenant = await store.AssignTenantPolicyAsync(appId, tenantId, request, ct);
+        await syncNotifier.PublishTenantPolicyAssignedAsync(appId, tenant.TenantId, tenant.AssignedPolicyId, tenant.PinnedVersion, tenant.Status, ct);
+        var policy = await store.GetPolicyAsync(appId, tenant.AssignedPolicyId, ct);
+        var effectiveVer = tenant.PinnedVersion ?? policy?.ActiveVersion ?? 0;
+        return new AppTenantSummaryDto(
+            tenant.AppId, tenant.TenantId, tenant.DisplayName, tenant.AssignedPolicyId,
+            tenant.PinnedVersion, effectiveVer, tenant.Status, tenant.CreatedAtUtc, tenant.UpdatedAtUtc);
+    }
+
+    public async Task<IReadOnlyList<AppTenantSummaryDto>> ListTenantsAsync(string appId, CancellationToken ct = default)
+    {
+        _ = await store.GetAppAsync(appId, ct)
+            ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+
+        var policies = (await store.ListPoliciesAsync(appId, ct))
+            .ToDictionary(p => p.PolicyId, p => p.ActiveVersion, StringComparer.Ordinal);
+        var tenants = await store.ListTenantsAsync(appId, ct);
+
+        return tenants.Select(t => new AppTenantSummaryDto(
+            t.AppId,
+            t.TenantId,
+            t.DisplayName,
+            t.AssignedPolicyId,
+            t.PinnedVersion,
+            t.PinnedVersion ?? policies.GetValueOrDefault(t.AssignedPolicyId, 0),
+            t.Status,
+            t.CreatedAtUtc,
+            t.UpdatedAtUtc)).ToList();
     }
 }

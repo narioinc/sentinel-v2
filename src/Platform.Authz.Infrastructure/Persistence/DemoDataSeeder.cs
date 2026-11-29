@@ -126,7 +126,7 @@ public static class DemoDataSeeder
             Policies: damPoliciesV2,
             ChangeNotes: "Add Editor role, owner self-service, and archived asset forbid guardrail"), "seed@platform.io", ct);
 
-        await principals.GrantPermanentRoleAsync("app_brand_dam", "User", "alice", new GrantRoleRequest("Editor", "Marketing Editor"), "seed@platform.io", ct);
+        await principals.GrantPermanentRoleAsync("app_brand_dam", "User", "alice", new GrantRoleRequest("Editor", "App-wide Marketing Editor (visible across all tenants)"), "seed@platform.io", ct);
         await principals.SyncEntitiesAsync("app_brand_dam", new SyncEntitiesRequest([
             new EntityInputDto("Folder", "emea-2026"),
             new EntityInputDto("Asset", "hero-banner-q4", [new EntityRefDto("Folder", "emea-2026")], new Dictionary<string, object?>
@@ -135,6 +135,32 @@ public static class DemoDataSeeder
                 ["isArchived"] = false
             })
         ]), ct);
+
+        // Demonstrate N:1 Policy Profiles & Multi-Tenant App Assignment on app_brand_dam
+        await lifecycle.CreatePolicyAsync("app_brand_dam", new CreateAppPolicyRequest(
+            PolicyId: "enterprise-readonly",
+            DisplayName: "Enterprise Strict Read-Only",
+            Description: "Strict read-only policy for regulated enterprise tenants; blocks Delete & Publish."), ct);
+
+        const string damStrictPolicy =
+            """
+            @id("enterprise-view-only")
+            permit (
+              principal in BrandDamApp::Role::"Editor",
+              action == BrandDamApp::Action::"View",
+              resource is BrandDamApp::Asset
+            );
+            """;
+
+        await lifecycle.PublishBundleAsync("app_brand_dam", new PublishPolicyBundleRequest(
+            Schema: damSchema,
+            Policies: damStrictPolicy,
+            ChangeNotes: "Initial enterprise strict read-only profile"), "seed@platform.io", ct, "enterprise-readonly");
+
+        // Two tenants sharing the same "default" policy (N:1), plus one tenant on "enterprise-readonly"
+        await lifecycle.RegisterOrUpdateTenantAsync("app_brand_dam", new RegisterAppTenantRequest("tenant_acme", "Acme Corp", "default"), ct);
+        await lifecycle.RegisterOrUpdateTenantAsync("app_brand_dam", new RegisterAppTenantRequest("tenant_globex", "Globex Media", "default"), ct);
+        await lifecycle.RegisterOrUpdateTenantAsync("app_brand_dam", new RegisterAppTenantRequest("tenant_bigbank", "BigBank Regulated", "enterprise-readonly"), ct);
 
         // -----------------------------------------------------------------------
         // App 2: GridTelemetryApp (Pure Fine-Grained ABAC + Safety Lockout Forbid)

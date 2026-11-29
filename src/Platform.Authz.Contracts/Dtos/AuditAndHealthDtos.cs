@@ -13,7 +13,9 @@ public sealed record AuditTrailEventDto(
     string Outcome,           // "Allow" | "Deny" | "Success"
     string Summary,
     IReadOnlyList<string> DeterminingPolicies,
-    double? DurationMs);
+    double? DurationMs,
+    string? TenantId = null,
+    string? PolicyId = null);
 
 public sealed record AuditTrailSummaryDto(
     int TotalEvents,

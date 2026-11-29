@@ -30,20 +30,22 @@ public sealed class TimeAwareEntitySliceHydrator(
         ResourceCheckInputDto resource,
         IReadOnlyDictionary<string, object?>? context,
         IReadOnlyList<EntityInputDto>? additionalEntities,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? tenantId = null)
     {
+        var tenantScope = AuthzScopes.NormalizeTenantScope(tenantId);
         var now = timeProvider.GetUtcNow();
         var entities = new HashSet<Entity>(bundle.SchemaActionEntities);
 
-        // 1. Hydrate Principal + Stored Roles + ZERO-DRIFT Temporary Role Expiry Filter
-        var principalKey = $"pip:{appId}:{principal.Type}:{principal.Id}";
+        // 1. Hydrate Principal + Stored Roles (merging app-wide "_app" + tenant-specific) + ZERO-DRIFT Temporary Role Expiry Filter
+        var principalKey = $"pip:{appId}:{tenantScope}:{principal.Type}:{principal.Id}";
         var principalCached = await cache.GetOrCreateAsync(
             principalKey,
             async token =>
             {
-                var graph = await store.GetEntityWithAncestorsAsync(appId, principal.Type, principal.Id, 10, token);
+                var graph = await store.GetEntityWithAncestorsAsync(appId, principal.Type, principal.Id, 10, token, tenantScope);
                 var grants = await store.GetPrincipalRoleGrantsAsync(
-                    appId, principal.Type, principal.Id, now.AddMinutes(-30), token);
+                    appId, principal.Type, principal.Id, now.AddMinutes(-30), token, tenantScope);
                 return new CachedEntityGraphSlice(graph, grants);
             },
             DefaultCacheOptions,
@@ -116,13 +118,13 @@ public sealed class TimeAwareEntitySliceHydrator(
             mergedPrincipalAttrs, bundle.Namespace, bundle.GetEntityShape(principal.Type));
         ReplaceOrAddEntity(entities, new Entity(principalUid, cedarPrincipalAttrs, principalParents));
 
-        // 2. Hydrate Resource + Recursive Ancestor Containers (Folders / Portfolios)
-        var resourceKey = $"pip:{appId}:{resource.Type}:{resource.Id}";
+        // 2. Hydrate Resource + Recursive Ancestor Containers (merging app-wide "_app" + tenant-specific)
+        var resourceKey = $"pip:{appId}:{tenantScope}:{resource.Type}:{resource.Id}";
         var resourceCached = await cache.GetOrCreateAsync(
             resourceKey,
             async token =>
             {
-                var graph = await store.GetEntityWithAncestorsAsync(appId, resource.Type, resource.Id, 15, token);
+                var graph = await store.GetEntityWithAncestorsAsync(appId, resource.Type, resource.Id, 15, token, tenantScope);
                 return new CachedEntityGraphSlice(graph, []);
             },
             DefaultCacheOptions,

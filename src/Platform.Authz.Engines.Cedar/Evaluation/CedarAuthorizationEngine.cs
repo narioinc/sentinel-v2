@@ -24,9 +24,38 @@ public sealed class CedarAuthorizationEngine(
     public async Task<CanResponse> CheckCanAsync(string appId, CanRequest request, CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var bundle = await bundleProvider.GetActiveBundleAsync(appId, ct);
+        var resolution = await bundleProvider.ResolveBundleForTenantAsync(appId, request.TenantId, ct);
+        if (resolution.Bundle is null)
+        {
+            sw.Stop();
+            var reason = resolution.DenialReason ?? $"Tenant '{request.TenantId}' is not authorized.";
+            auditSink.Enqueue(new AuditDecisionRecord(
+                timeProvider.GetUtcNow(),
+                appId,
+                0,
+                $"{request.Principal.Type}::\"{request.Principal.Id}\"",
+                request.Action,
+                $"{request.Resource.Type}::\"{request.Resource.Id}\"",
+                false,
+                [],
+                sw.Elapsed.TotalMilliseconds,
+                resolution.TenantId,
+                resolution.PolicyId));
+
+            return new CanResponse(
+                Allowed: false,
+                Decision: "Deny",
+                PolicyVersion: 0,
+                DeterminingPolicies: [],
+                Errors: [reason],
+                EvaluationDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3),
+                PolicyId: resolution.PolicyId,
+                TenantId: resolution.TenantId);
+        }
+
+        var bundle = resolution.Bundle;
         var slice = await sliceProvider.HydrateAsync(
-            appId, bundle, request.Principal, request.Resource, request.Context, request.AdditionalEntities, ct);
+            appId, bundle, request.Principal, request.Resource, request.Context, request.AdditionalEntities, ct, resolution.TenantId);
 
         var principalUid = bundle.QualifyEntity(request.Principal.Type, request.Principal.Id);
         var actionUid = bundle.QualifyAction(request.Action);
@@ -47,7 +76,9 @@ public sealed class CedarAuthorizationEngine(
             resourceUid.ToString(),
             allowed,
             reasons,
-            sw.Elapsed.TotalMilliseconds));
+            sw.Elapsed.TotalMilliseconds,
+            resolution.TenantId,
+            resolution.PolicyId));
 
         return new CanResponse(
             Allowed: allowed,
@@ -55,20 +86,37 @@ public sealed class CedarAuthorizationEngine(
             PolicyVersion: bundle.Version,
             DeterminingPolicies: reasons,
             Errors: errors,
-            EvaluationDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+            EvaluationDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3),
+            PolicyId: resolution.PolicyId,
+            TenantId: resolution.TenantId);
     }
 
     public async Task<CanBatchResponse> CheckCanBatchAsync(string appId, CanBatchRequest request, CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var bundle = await bundleProvider.GetActiveBundleAsync(appId, ct);
+        var resolution = await bundleProvider.ResolveBundleForTenantAsync(appId, request.TenantId, ct);
+        if (resolution.Bundle is null)
+        {
+            sw.Stop();
+            var deniedResults = request.Items
+                .Select(i => new CanBatchItemResultDto(i.CorrelationId, false, []))
+                .ToList();
+            return new CanBatchResponse(
+                PolicyVersion: 0,
+                Results: deniedResults,
+                EvaluationDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3),
+                PolicyId: resolution.PolicyId,
+                TenantId: resolution.TenantId);
+        }
+
+        var bundle = resolution.Bundle;
         var principalUid = bundle.QualifyEntity(request.Principal.Type, request.Principal.Id);
         var results = new List<CanBatchItemResultDto>(request.Items.Count);
 
         foreach (var item in request.Items)
         {
             var slice = await sliceProvider.HydrateAsync(
-                appId, bundle, request.Principal, item.Resource, request.Context, null, ct);
+                appId, bundle, request.Principal, item.Resource, request.Context, null, ct, resolution.TenantId);
 
             var actionUid = bundle.QualifyAction(item.Action);
             var resourceUid = bundle.QualifyEntity(item.Resource.Type, item.Resource.Id);
@@ -85,7 +133,9 @@ public sealed class CedarAuthorizationEngine(
         return new CanBatchResponse(
             PolicyVersion: bundle.Version,
             Results: results,
-            EvaluationDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+            EvaluationDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3),
+            PolicyId: resolution.PolicyId,
+            TenantId: resolution.TenantId);
     }
 
     public async Task<PermissionsResponse> GetPermissionsOnResourceAsync(
@@ -94,8 +144,28 @@ public sealed class CedarAuthorizationEngine(
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var bundle = await bundleProvider.GetActiveBundleAsync(appId, ct);
+        var resolution = await bundleProvider.ResolveBundleForTenantAsync(appId, request.TenantId, ct);
+        if (resolution.Bundle is null)
+        {
+            sw.Stop();
+            var deniedMap = request.IncludeDeniedDiagnostics
+                ? new Dictionary<string, DeniedPermissionDiagnosticDto>
+                {
+                    ["*"] = new DeniedPermissionDiagnosticDto("TenantDenied", [resolution.DenialReason ?? "Tenant unregistered or suspended"])
+                }
+                : null;
+            return new PermissionsResponse(
+                $"{request.Principal.Type}::\"{request.Principal.Id}\"",
+                $"{request.Resource.Type}::\"{request.Resource.Id}\"",
+                0,
+                [],
+                deniedMap,
+                Math.Round(sw.Elapsed.TotalMilliseconds, 3),
+                resolution.PolicyId,
+                resolution.TenantId);
+        }
 
+        var bundle = resolution.Bundle;
         var candidates = bundle.GetCandidateActions(request.Principal.Type, request.Resource.Type);
         if (request.FilterActions is { Count: > 0 })
         {
@@ -115,12 +185,14 @@ public sealed class CedarAuthorizationEngine(
                 bundle.Version,
                 [],
                 request.IncludeDeniedDiagnostics ? new Dictionary<string, DeniedPermissionDiagnosticDto>() : null,
-                Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+                Math.Round(sw.Elapsed.TotalMilliseconds, 3),
+                resolution.PolicyId,
+                resolution.TenantId);
         }
 
         // Hydrate the (Principal + Roles + Resource + Ancestors) slice ONCE across all N actions
         var slice = await sliceProvider.HydrateAsync(
-            appId, bundle, request.Principal, request.Resource, request.Context, null, ct);
+            appId, bundle, request.Principal, request.Resource, request.Context, null, ct, resolution.TenantId);
 
         var allowedPermissions = new List<string>(candidates.Count);
         var denied = request.IncludeDeniedDiagnostics
@@ -159,7 +231,9 @@ public sealed class CedarAuthorizationEngine(
             resourceUid.ToString(),
             allowedPermissions.Count > 0,
             allowedPermissions,
-            sw.Elapsed.TotalMilliseconds));
+            sw.Elapsed.TotalMilliseconds,
+            resolution.TenantId,
+            resolution.PolicyId));
 
         return new PermissionsResponse(
             Principal: principalUid.ToString(),
@@ -167,7 +241,9 @@ public sealed class CedarAuthorizationEngine(
             PolicyVersion: bundle.Version,
             Permissions: allowedPermissions,
             Denied: denied,
-            EvaluationDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+            EvaluationDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3),
+            PolicyId: resolution.PolicyId,
+            TenantId: resolution.TenantId);
     }
 
     public async Task<ExplainResponse> ExplainDecisionAsync(
@@ -176,9 +252,35 @@ public sealed class CedarAuthorizationEngine(
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var activeBundle = request.TargetPolicyVersion is { } targetVer
-            ? await bundleProvider.GetVersionBundleAsync(appId, targetVer, ct)
-            : await bundleProvider.GetActiveBundleAsync(appId, ct);
+        CompiledTenantPolicyBundle activeBundle;
+        string resolvedPolicyId;
+
+        if (!string.IsNullOrWhiteSpace(request.TenantId))
+        {
+            var resolution = await bundleProvider.ResolveBundleForTenantAsync(appId, request.TenantId, ct);
+            if (resolution.Bundle is null)
+            {
+                sw.Stop();
+                var reason = resolution.DenialReason ?? $"Tenant '{request.TenantId}' is not authorized.";
+                var emptySnap = new HydratedSnapshotDto(
+                    new HydratedEntityViewDto($"{request.Principal.Type}::\"{request.Principal.Id}\"", "TenantDenied", [], new Dictionary<string, object?>()),
+                    new HydratedEntityViewDto($"{request.Resource.Type}::\"{request.Resource.Id}\"", "TenantDenied", [], new Dictionary<string, object?>()),
+                    new Dictionary<string, object?>(),
+                    [],
+                    []);
+                var denyTree = new DecisionTreeNodeDto("root", "RootDecision", $"Final Decision: DENY ({reason})", "TENANT_CHECK", false, true, Detail: reason, Children: []);
+                return new ExplainResponse(false, "Deny", "TenantDenied", reason, 0, false, [], [], emptySnap, denyTree, Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+            }
+            activeBundle = resolution.Bundle;
+            resolvedPolicyId = resolution.PolicyId;
+        }
+        else
+        {
+            resolvedPolicyId = string.IsNullOrWhiteSpace(request.PolicyId) ? AuthzScopes.DefaultPolicyId : request.PolicyId.Trim();
+            activeBundle = request.TargetPolicyVersion is { } targetVer
+                ? await bundleProvider.GetVersionBundleAsync(appId, targetVer, ct, resolvedPolicyId)
+                : await bundleProvider.GetActiveBundleAsync(appId, ct, resolvedPolicyId);
+        }
 
         bool isDraft = !string.IsNullOrWhiteSpace(request.DraftPolicies) || !string.IsNullOrWhiteSpace(request.DraftSchema);
         var bundle = isDraft
@@ -192,7 +294,7 @@ public sealed class CedarAuthorizationEngine(
             : activeBundle;
 
         var slice = await sliceProvider.HydrateAsync(
-            appId, bundle, request.Principal, request.Resource, request.Context, request.AdditionalEntities, ct);
+            appId, bundle, request.Principal, request.Resource, request.Context, request.AdditionalEntities, ct, request.TenantId);
 
         var principalUid = bundle.QualifyEntity(request.Principal.Type, request.Principal.Id);
         var actionUid = bundle.QualifyAction(request.Action);
@@ -281,7 +383,9 @@ public sealed class CedarAuthorizationEngine(
                 resourceUid.ToString(),
                 finalAllowed,
                 determiningIds,
-                sw.Elapsed.TotalMilliseconds));
+                sw.Elapsed.TotalMilliseconds,
+                request.TenantId,
+                resolvedPolicyId));
         }
 
         return new ExplainResponse(

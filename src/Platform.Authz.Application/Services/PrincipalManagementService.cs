@@ -20,13 +20,14 @@ public sealed class PrincipalManagementService(
         _ = await store.GetAppAsync(appId, ct)
             ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
 
-        var watermark = await store.UpsertEntitiesAsync(appId, request.Entities, ct);
+        var scope = AuthzScopes.NormalizeTenantScope(request.TenantId);
+        var watermark = await store.UpsertEntitiesAsync(appId, request.Entities, ct, scope);
         foreach (var entity in request.Entities)
         {
-            await syncNotifier.PublishEntityInvalidatedAsync(appId, entity.Type, entity.Id, ct);
+            await syncNotifier.PublishEntityInvalidatedAsync(appId, entity.Type, entity.Id, ct, scope);
         }
 
-        return new SyncEntitiesResponse(request.Entities.Count, watermark);
+        return new SyncEntitiesResponse(request.Entities.Count, watermark, scope);
     }
 
     public async Task<ServicePrincipalDto> RegisterServicePrincipalAsync(
@@ -41,12 +42,14 @@ public sealed class PrincipalManagementService(
         if (string.IsNullOrWhiteSpace(request.PrincipalType) || string.IsNullOrWhiteSpace(request.PrincipalId))
             throw new AuthzValidationException("Both 'principalType' and 'principalId' are required.");
 
+        var scope = AuthzScopes.NormalizeTenantScope(request.TenantId);
         var now = timeProvider.GetUtcNow();
         var attrs = request.Attributes ?? new Dictionary<string, object?>();
         await store.UpsertEntitiesAsync(
             appId,
             [new EntityInputDto(request.PrincipalType, request.PrincipalId, Parents: [], Attributes: attrs)],
-            ct);
+            ct,
+            scope);
 
         if (!string.IsNullOrWhiteSpace(request.OAuthClientId))
         {
@@ -73,12 +76,13 @@ public sealed class PrincipalManagementService(
                 ExpiresAtUtc: null,
                 Reason: "Service Principal registration role binding",
                 GrantedBy: actor,
-                UpdatedAtUtc: now);
+                UpdatedAtUtc: now,
+                TenantId: scope);
 
             await store.CreateRoleGrantAsync(grant, ct);
         }
 
-        await syncNotifier.PublishEntityInvalidatedAsync(appId, request.PrincipalType, request.PrincipalId, ct);
+        await syncNotifier.PublishEntityInvalidatedAsync(appId, request.PrincipalType, request.PrincipalId, ct, scope);
 
         return new ServicePrincipalDto(
             AppId: appId,
@@ -87,7 +91,8 @@ public sealed class PrincipalManagementService(
             OAuthClientId: request.OAuthClientId,
             AssignedRoles: assignedRoles,
             Attributes: attrs,
-            CreatedAtUtc: now);
+            CreatedAtUtc: now,
+            TenantScope: scope);
     }
 
     public async Task<RoleGrantDto> GrantPermanentRoleAsync(
@@ -101,6 +106,7 @@ public sealed class PrincipalManagementService(
         _ = await store.GetAppAsync(appId, ct)
             ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
 
+        var scope = AuthzScopes.NormalizeTenantScope(request.TenantId);
         var now = timeProvider.GetUtcNow();
         var grant = new PrincipalRoleGrant(
             GrantId: $"grt_{Guid.NewGuid():N}"[..16],
@@ -114,10 +120,11 @@ public sealed class PrincipalManagementService(
             ExpiresAtUtc: null,
             Reason: request.Reason,
             GrantedBy: actor,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now,
+            TenantId: scope);
 
         var created = await store.CreateRoleGrantAsync(grant, ct);
-        await syncNotifier.PublishEntityInvalidatedAsync(appId, principalType, principalId, ct);
+        await syncNotifier.PublishEntityInvalidatedAsync(appId, principalType, principalId, ct, scope);
         return ToDto(created, now);
     }
 
@@ -142,6 +149,7 @@ public sealed class PrincipalManagementService(
         if (string.IsNullOrWhiteSpace(request.Reason))
             throw new AuthzValidationException("A justification 'reason' is required when granting temporary roles.");
 
+        var scope = AuthzScopes.NormalizeTenantScope(request.TenantId);
         var now = timeProvider.GetUtcNow();
         var expiresAt = now.AddMinutes(request.DurationMinutes);
 
@@ -157,10 +165,11 @@ public sealed class PrincipalManagementService(
             ExpiresAtUtc: expiresAt,
             Reason: request.Reason.Trim(),
             GrantedBy: actor,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now,
+            TenantId: scope);
 
         var created = await store.CreateRoleGrantAsync(grant, ct);
-        await syncNotifier.PublishEntityInvalidatedAsync(appId, principalType, principalId, ct);
+        await syncNotifier.PublishEntityInvalidatedAsync(appId, principalType, principalId, ct, scope);
         return ToDto(created, now);
     }
 
@@ -177,10 +186,10 @@ public sealed class PrincipalManagementService(
         return revoked;
     }
 
-    public async Task<IReadOnlyList<RoleGrantDto>> ListAppRoleGrantsAsync(string appId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<RoleGrantDto>> ListAppRoleGrantsAsync(string appId, CancellationToken ct = default, string? tenantId = null)
     {
         var now = timeProvider.GetUtcNow();
-        var grants = await store.ListAppRoleGrantsAsync(appId, ct);
+        var grants = await store.ListAppRoleGrantsAsync(appId, ct, tenantId);
         return grants.Select(g => ToDto(g, now)).ToList();
     }
 
@@ -207,6 +216,7 @@ public sealed class PrincipalManagementService(
             remainingSeconds,
             g.Reason,
             g.GrantedBy,
-            g.UpdatedAtUtc);
+            g.UpdatedAtUtc,
+            g.TenantId);
     }
 }

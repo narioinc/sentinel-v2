@@ -1,15 +1,18 @@
 namespace Platform.Authz.Contracts.Dtos;
 
-public sealed record SyncEntitiesRequest(IReadOnlyList<EntityInputDto> Entities);
+public sealed record SyncEntitiesRequest(
+    IReadOnlyList<EntityInputDto> Entities,
+    string? TenantId = null);
 
-public sealed record SyncEntitiesResponse(int UpsertedCount, long RevisionWatermark);
+public sealed record SyncEntitiesResponse(int UpsertedCount, long RevisionWatermark, string TenantScope = "_app");
 
 public sealed record RegisterServicePrincipalRequest(
     string PrincipalType, // "ServicePrincipal" | "ExternalApp"
     string PrincipalId,
     string? OAuthClientId = null,
     IReadOnlyList<string>? AssignedRoles = null,
-    IReadOnlyDictionary<string, object?>? Attributes = null);
+    IReadOnlyDictionary<string, object?>? Attributes = null,
+    string? TenantId = null);
 
 public sealed record ServicePrincipalDto(
     string AppId,
@@ -18,16 +21,19 @@ public sealed record ServicePrincipalDto(
     string? OAuthClientId,
     IReadOnlyList<string> AssignedRoles,
     IReadOnlyDictionary<string, object?> Attributes,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    string TenantScope = "_app");
 
 public sealed record GrantRoleRequest(
     string RoleId,
-    string? Reason = null);
+    string? Reason = null,
+    string? TenantId = null);
 
 public sealed record GrantTemporaryRoleRequest(
     string RoleId,
     int DurationMinutes,
-    string Reason);
+    string Reason,
+    string? TenantId = null);
 
 public sealed record RoleGrantDto(
     string GrantId,
@@ -42,4 +48,5 @@ public sealed record RoleGrantDto(
     double? RemainingSeconds,
     string? Reason,
     string GrantedBy,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string TenantScope = "_app");

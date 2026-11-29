@@ -1,19 +1,48 @@
--- 1. Registered Tenant Applications (API owns both active_version and latest_version)
+-- 1. Registered Tenant Applications (API owns active/latest versions on default policy)
 CREATE TABLE IF NOT EXISTS apps (
     app_id              TEXT PRIMARY KEY,
     namespace           TEXT NOT NULL UNIQUE,
     display_name        TEXT NOT NULL,
     description         TEXT NULL,
     engine_type         TEXT NOT NULL DEFAULT 'cedar',
+    default_policy_id   TEXT NOT NULL DEFAULT 'default',
     active_version      BIGINT NOT NULL DEFAULT 0,
     latest_version      BIGINT NOT NULL DEFAULT 0,
     created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 1b. Named Policy Profiles per App (1..N per App; "default" auto-created on app registration)
+CREATE TABLE IF NOT EXISTS app_policies (
+    app_id              TEXT NOT NULL REFERENCES apps(app_id) ON DELETE CASCADE,
+    policy_id           TEXT NOT NULL,
+    display_name        TEXT NOT NULL,
+    description         TEXT NULL,
+    active_version      BIGINT NOT NULL DEFAULT 0,
+    latest_version      BIGINT NOT NULL DEFAULT 0,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (app_id, policy_id)
+);
+
+-- 1c. Optional App Sub-Tenants (N:1 assignment to an AppPolicy; unregistered/suspended tenants are denied)
+CREATE TABLE IF NOT EXISTS app_tenants (
+    app_id              TEXT NOT NULL,
+    tenant_id           TEXT NOT NULL,
+    display_name        TEXT NOT NULL,
+    assigned_policy_id  TEXT NOT NULL DEFAULT 'default',
+    pinned_version      BIGINT NULL,
+    status              TEXT NOT NULL DEFAULT 'Active', -- 'Active' | 'Suspended'
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (app_id, tenant_id),
+    FOREIGN KEY (app_id, assigned_policy_id) REFERENCES app_policies(app_id, policy_id) ON DELETE RESTRICT
+);
+
 -- 2. Immutable Server-Versioned Policy Bundles (Never overwritten or deleted on rollback)
 CREATE TABLE IF NOT EXISTS policy_bundle_versions (
-    app_id                  TEXT NOT NULL REFERENCES apps(app_id) ON DELETE CASCADE,
+    app_id                  TEXT NOT NULL,
+    policy_id               TEXT NOT NULL DEFAULT 'default',
     version                 BIGINT NOT NULL,
     schema_source           TEXT NOT NULL,
     schema_json             JSONB NOT NULL,
@@ -24,13 +53,15 @@ CREATE TABLE IF NOT EXISTS policy_bundle_versions (
     registered_actions      JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_by              TEXT NOT NULL,
     created_at_utc          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (app_id, version)
+    PRIMARY KEY (app_id, policy_id, version),
+    FOREIGN KEY (app_id, policy_id) REFERENCES app_policies(app_id, policy_id) ON DELETE CASCADE
 );
 
 -- 3. Immutable Version Activation & Rollback Audit Trail
 CREATE TABLE IF NOT EXISTS policy_activation_history (
     activation_id       BIGSERIAL PRIMARY KEY,
     app_id              TEXT NOT NULL REFERENCES apps(app_id) ON DELETE CASCADE,
+    policy_id           TEXT NOT NULL DEFAULT 'default',
     from_version        BIGINT NOT NULL,
     to_version          BIGINT NOT NULL,
     action_type         TEXT NOT NULL, -- 'Publish' | 'Rollback' | 'RollForward'
@@ -40,18 +71,19 @@ CREATE TABLE IF NOT EXISTS policy_activation_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_policy_activation_app_time
-    ON policy_activation_history (app_id, acted_at_utc DESC);
+    ON policy_activation_history (app_id, policy_id, acted_at_utc DESC);
 
--- 4. Unified PIP Entity Store (Users, ServicePrincipals, ExternalApps, Synced Assets & Containers)
+-- 4. Unified PIP Entity Store (tenant_id = '_app' for app-wide entities visible to all tenants)
 CREATE TABLE IF NOT EXISTS authz_entities (
     app_id              TEXT NOT NULL,
+    tenant_id           TEXT NOT NULL DEFAULT '_app',
     entity_type         TEXT NOT NULL,
     entity_id           TEXT NOT NULL,
     parent_refs         JSONB NOT NULL DEFAULT '[]'::jsonb,
     attributes          JSONB NOT NULL DEFAULT '{}'::jsonb,
     revision            BIGINT NOT NULL DEFAULT 1,
     updated_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (app_id, entity_type, entity_id)
+    PRIMARY KEY (app_id, tenant_id, entity_type, entity_id)
 ) PARTITION BY HASH (app_id);
 
 CREATE TABLE IF NOT EXISTS authz_entities_p0 PARTITION OF authz_entities FOR VALUES WITH (MODULUS 4, REMAINDER 0);
@@ -61,10 +93,11 @@ CREATE TABLE IF NOT EXISTS authz_entities_p3 PARTITION OF authz_entities FOR VAL
 
 CREATE INDEX IF NOT EXISTS idx_authz_entities_parents ON authz_entities USING GIN (parent_refs);
 
--- 5. Permanent & Short-Lived Temporary (JIT) Role Grants
+-- 5. Permanent & Short-Lived Temporary (JIT) Role Grants (tenant_id = '_app' for app-wide roles)
 CREATE TABLE IF NOT EXISTS principal_role_grants (
     grant_id            TEXT PRIMARY KEY,
     app_id              TEXT NOT NULL REFERENCES apps(app_id) ON DELETE CASCADE,
+    tenant_id           TEXT NOT NULL DEFAULT '_app',
     principal_type      TEXT NOT NULL,
     principal_id        TEXT NOT NULL,
     role_id             TEXT NOT NULL,
@@ -82,7 +115,7 @@ CREATE TABLE IF NOT EXISTS principal_role_grants (
 );
 
 CREATE INDEX IF NOT EXISTS idx_role_grants_lookup
-    ON principal_role_grants (app_id, principal_type, principal_id)
+    ON principal_role_grants (app_id, tenant_id, principal_type, principal_id)
     WHERE status = 'Active';
 
 CREATE INDEX IF NOT EXISTS idx_role_grants_active_expiry
@@ -100,11 +133,13 @@ CREATE TABLE IF NOT EXISTS app_m2m_clients (
     PRIMARY KEY (target_app_id, oauth_client_id)
 );
 
--- 7. Decision Audit Log
+-- 7. Decision Audit Log (tracks optional tenant_id & resolved policy_id)
 CREATE TABLE IF NOT EXISTS audit_decisions (
     audit_id                BIGSERIAL PRIMARY KEY,
     timestamp_utc           TIMESTAMPTZ NOT NULL DEFAULT now(),
     app_id                  TEXT NOT NULL,
+    tenant_id               TEXT NULL,
+    policy_id               TEXT NOT NULL DEFAULT 'default',
     policy_version          BIGINT NOT NULL,
     principal_uid           TEXT NOT NULL,
     action_name             TEXT NOT NULL,

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Domain.Entities;
 using Platform.Authz.Engines.Cedar.Compilation;
 using StackExchange.Redis;
 
@@ -14,8 +15,9 @@ public sealed class TenantPolicyCache(
     HybridCache hybridCache,
     ILogger<TenantPolicyCache> logger) : ITenantBundleProvider
 {
-    private readonly ConcurrentDictionary<string, long> _activeVersions = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<(string AppId, long Version), CompiledTenantPolicyBundle> _compiledBundles = new();
+    private readonly ConcurrentDictionary<(string AppId, string PolicyId), long> _activeVersions = new();
+    private readonly ConcurrentDictionary<(string AppId, string PolicyId, long Version), CompiledTenantPolicyBundle> _compiledBundles = new();
+    private readonly ConcurrentDictionary<(string AppId, string TenantId), AppTenant?> _tenantAssignments = new();
 
     public int CompiledBundleCount => _compiledBundles.Count;
 
@@ -24,41 +26,51 @@ public sealed class TenantPolicyCache(
         var apps = await store.ListAppsAsync(ct);
         foreach (var app in apps)
         {
-            if (app.ActiveVersion <= 0) continue;
-            try
+            var policies = await store.ListPoliciesAsync(app.AppId, ct);
+            foreach (var pol in policies)
             {
-                await GetVersionBundleAsync(app.AppId, app.ActiveVersion, ct);
-                _activeVersions[app.AppId] = app.ActiveVersion;
+                if (pol.ActiveVersion <= 0) continue;
+                try
+                {
+                    await GetVersionBundleAsync(app.AppId, pol.ActiveVersion, ct, pol.PolicyId);
+                    _activeVersions[(app.AppId, pol.PolicyId)] = pol.ActiveVersion;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed pre-warming policy bundle for app '{AppId}' policy '{PolicyId}' v{Version}.", app.AppId, pol.PolicyId, pol.ActiveVersion);
+                }
             }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed pre-warming policy bundle for app '{AppId}' v{Version}.", app.AppId, app.ActiveVersion);
-            }
+
+            var tenants = await store.ListTenantsAsync(app.AppId, ct);
+            foreach (var t in tenants)
+                _tenantAssignments[(app.AppId, t.TenantId)] = t;
         }
     }
 
-    public async Task<CompiledTenantPolicyBundle> GetActiveBundleAsync(string appId, CancellationToken ct = default)
+    public async Task<CompiledTenantPolicyBundle> GetActiveBundleAsync(string appId, CancellationToken ct = default, string policyId = AuthzScopes.DefaultPolicyId)
     {
-        var app = await store.GetAppAsync(appId, ct)
-            ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
+        var policy = await store.GetPolicyAsync(appId, pid, ct)
+            ?? throw new KeyNotFoundException($"Policy '{pid}' is not registered for application '{appId}'.");
 
-        if (app.ActiveVersion <= 0)
-            throw new AuthzValidationException($"Application '{appId}' does not have an active policy bundle yet.");
+        if (policy.ActiveVersion <= 0)
+            throw new AuthzValidationException($"Policy '{pid}' for application '{appId}' does not have an active version yet.");
 
-        _activeVersions[appId] = app.ActiveVersion;
-        return await GetVersionBundleAsync(appId, app.ActiveVersion, ct);
+        _activeVersions[(appId, pid)] = policy.ActiveVersion;
+        return await GetVersionBundleAsync(appId, policy.ActiveVersion, ct, pid);
     }
 
-    public async Task<CompiledTenantPolicyBundle> GetVersionBundleAsync(string appId, long version, CancellationToken ct = default)
+    public async Task<CompiledTenantPolicyBundle> GetVersionBundleAsync(string appId, long version, CancellationToken ct = default, string policyId = AuthzScopes.DefaultPolicyId)
     {
-        if (_compiledBundles.TryGetValue((appId, version), out var cached))
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
+        if (_compiledBundles.TryGetValue((appId, pid, version), out var cached))
             return cached;
 
         var app = await store.GetAppAsync(appId, ct)
             ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
 
-        var versionRow = await store.GetPolicyVersionAsync(appId, version, ct)
-            ?? throw new KeyNotFoundException($"Policy version v{version} not found for application '{appId}'.");
+        var versionRow = await store.GetPolicyVersionAsync(appId, version, ct, pid)
+            ?? throw new KeyNotFoundException($"Policy version v{version} not found for application '{appId}' policy '{pid}'.");
 
         var compiled = compiler.Compile(
             appId: app.AppId,
@@ -68,35 +80,128 @@ public sealed class TenantPolicyCache(
             policiesSource: versionRow.PoliciesSource,
             strictValidation: true);
 
-        _compiledBundles[(appId, version)] = compiled;
-
-        // Prune very old cached versions if > 10 versions are held for the same app
-        var keysForApp = _compiledBundles.Keys.Where(k => k.AppId == appId).OrderByDescending(k => k.Version).Skip(10).ToList();
-        foreach (var oldKey in keysForApp)
+        // Stamp PolicyId on the shared compiled bundle (N:1 across all tenants assigned to this policy)
+        var stamped = new CompiledTenantPolicyBundle
         {
-            if (oldKey.Version != app.ActiveVersion)
+            AppId = compiled.AppId,
+            PolicyId = pid,
+            Namespace = compiled.Namespace,
+            Version = compiled.Version,
+            SchemaSource = compiled.SchemaSource,
+            NormalizedSchemaJson = compiled.NormalizedSchemaJson,
+            PoliciesSource = compiled.PoliciesSource,
+            Schema = compiled.Schema,
+            PolicySet = compiled.PolicySet,
+            IndexedPolicies = compiled.IndexedPolicies,
+            InternalToDisplayPolicyIds = compiled.InternalToDisplayPolicyIds,
+            ApplicableActions = compiled.ApplicableActions,
+            SchemaActionEntities = compiled.SchemaActionEntities,
+            EntityAttributeShapes = compiled.EntityAttributeShapes,
+            ActionContextShapes = compiled.ActionContextShapes,
+            RegisteredEntityTypes = compiled.RegisteredEntityTypes,
+            RegisteredActions = compiled.RegisteredActions
+        };
+
+        _compiledBundles[(appId, pid, version)] = stamped;
+
+        // Prune very old cached versions if > 10 versions are held for the same (app, policy)
+        var activeVer = _activeVersions.TryGetValue((appId, pid), out var av) ? av : version;
+        var keysForPolicy = _compiledBundles.Keys
+            .Where(k => k.AppId == appId && k.PolicyId == pid)
+            .OrderByDescending(k => k.Version)
+            .Skip(10)
+            .ToList();
+        foreach (var oldKey in keysForPolicy)
+        {
+            if (oldKey.Version != activeVer)
                 _compiledBundles.TryRemove(oldKey, out _);
         }
 
-        return compiled;
+        return stamped;
     }
 
-    public async Task HandleActiveVersionBroadcastAsync(string appId, long newActiveVersion, CancellationToken ct = default)
+    public async Task<TenantBundleResolution> ResolveBundleForTenantAsync(string appId, string? tenantId, CancellationToken ct = default)
     {
+        // 1. Single-policy / app-wide evaluation when tenantId is omitted
+        if (string.IsNullOrWhiteSpace(tenantId))
+        {
+            var app = await store.GetAppAsync(appId, ct)
+                ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+            var defaultBundle = await GetActiveBundleAsync(appId, ct, app.DefaultPolicyId);
+            return new TenantBundleResolution(defaultBundle, defaultBundle.PolicyId, null, null);
+        }
+
+        // 2. Multi-tenant evaluation: unregistered or suspended tenants are DENIED (fail-closed)
+        var tid = tenantId.Trim();
+        if (!_tenantAssignments.TryGetValue((appId, tid), out var tenant) || tenant is null)
+        {
+            tenant = await store.GetTenantAsync(appId, tid, ct);
+            if (tenant is not null)
+                _tenantAssignments[(appId, tid)] = tenant;
+        }
+
+        if (tenant is null)
+        {
+            return new TenantBundleResolution(
+                Bundle: null,
+                PolicyId: "unassigned",
+                TenantId: tid,
+                DenialReason: $"Tenant '{tid}' is not registered under application '{appId}'. Access denied (fail-closed).");
+        }
+
+        if (!string.Equals(tenant.Status, "Active", StringComparison.OrdinalIgnoreCase))
+        {
+            return new TenantBundleResolution(
+                Bundle: null,
+                PolicyId: tenant.AssignedPolicyId,
+                TenantId: tid,
+                DenialReason: $"Tenant '{tid}' under application '{appId}' is '{tenant.Status}'. Access denied.");
+        }
+
+        var bundle = tenant.PinnedVersion is { } pinned
+            ? await GetVersionBundleAsync(appId, pinned, ct, tenant.AssignedPolicyId)
+            : await GetActiveBundleAsync(appId, ct, tenant.AssignedPolicyId);
+
+        return new TenantBundleResolution(bundle, tenant.AssignedPolicyId, tid, null);
+    }
+
+    public async Task HandleActiveVersionBroadcastAsync(string appId, string policyId, long newActiveVersion, CancellationToken ct = default)
+    {
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
         try
         {
-            await GetVersionBundleAsync(appId, newActiveVersion, ct);
-            _activeVersions[appId] = newActiveVersion;
-            logger.LogInformation("Hot-swapped active policy bundle for '{AppId}' to v{Version}.", appId, newActiveVersion);
+            await GetVersionBundleAsync(appId, newActiveVersion, ct, pid);
+            _activeVersions[(appId, pid)] = newActiveVersion;
+            logger.LogInformation("Hot-swapped active policy bundle for '{AppId}' policy '{PolicyId}' to v{Version}.", appId, pid, newActiveVersion);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Error handling active version broadcast for '{AppId}' v{Version}.", appId, newActiveVersion);
+            logger.LogWarning(ex, "Error handling active version broadcast for '{AppId}' policy '{PolicyId}' v{Version}.", appId, pid, newActiveVersion);
         }
     }
 
-    public ValueTask EvictEntitySliceAsync(string appId, string entityType, string entityId, CancellationToken ct = default) =>
-        hybridCache.RemoveAsync($"pip:{appId}:{entityType}:{entityId}", ct);
+    public async Task HandleTenantPolicyAssignedBroadcastAsync(string appId, string tenantId, CancellationToken ct = default)
+    {
+        var tid = tenantId.Trim();
+        var fresh = await store.GetTenantAsync(appId, tid, ct);
+        if (fresh is not null)
+            _tenantAssignments[(appId, tid)] = fresh;
+        else
+            _tenantAssignments.TryRemove((appId, tid), out _);
+    }
+
+    public async ValueTask EvictEntitySliceAsync(string appId, string entityType, string entityId, CancellationToken ct = default, string tenantId = AuthzScopes.AppLevelTenantId)
+    {
+        var scope = AuthzScopes.NormalizeTenantScope(tenantId);
+        await hybridCache.RemoveAsync($"pip:{appId}:{scope}:{entityType}:{entityId}", ct);
+
+        // If an app-level ("_app") entity/role changed, also evict cached slices for known tenants of this app
+        if (scope == AuthzScopes.AppLevelTenantId)
+        {
+            foreach (var key in _tenantAssignments.Keys.Where(k => k.AppId == appId))
+                await hybridCache.RemoveAsync($"pip:{appId}:{key.TenantId}:{entityType}:{entityId}", ct);
+        }
+    }
 }
 
 public sealed class PolicySyncNotifier(
@@ -105,27 +210,41 @@ public sealed class PolicySyncNotifier(
     string channelPrefix = "rbac_v3:") : IPolicySyncNotifier
 {
     public string VersionChannel => $"{channelPrefix}active-version-changed";
+    public string TenantAssignChannel => $"{channelPrefix}tenant-policy-assigned";
     public string EntityEvictChannel => $"{channelPrefix}entity-evict";
 
-    public async Task PublishActiveVersionChangedAsync(string appId, long activeVersion, CancellationToken ct = default)
+    public async Task PublishActiveVersionChangedAsync(string appId, long activeVersion, CancellationToken ct = default, string policyId = AuthzScopes.DefaultPolicyId)
     {
-        await localCache.HandleActiveVersionBroadcastAsync(appId, activeVersion, ct);
+        var pid = AuthzScopes.NormalizePolicyId(policyId);
+        await localCache.HandleActiveVersionBroadcastAsync(appId, pid, activeVersion, ct);
         if (redis is { IsConnected: true })
         {
             await redis.GetSubscriber().PublishAsync(
                 RedisChannel.Literal(VersionChannel),
-                $"{appId}|{activeVersion}");
+                $"{appId}|{pid}|{activeVersion}");
         }
     }
 
-    public async Task PublishEntityInvalidatedAsync(string appId, string entityType, string entityId, CancellationToken ct = default)
+    public async Task PublishTenantPolicyAssignedAsync(string appId, string tenantId, string policyId, long? pinnedVersion, string status, CancellationToken ct = default)
     {
-        await localCache.EvictEntitySliceAsync(appId, entityType, entityId, ct);
+        await localCache.HandleTenantPolicyAssignedBroadcastAsync(appId, tenantId, ct);
+        if (redis is { IsConnected: true })
+        {
+            await redis.GetSubscriber().PublishAsync(
+                RedisChannel.Literal(TenantAssignChannel),
+                $"{appId}|{tenantId}|{policyId}|{pinnedVersion?.ToString() ?? ""}|{status}");
+        }
+    }
+
+    public async Task PublishEntityInvalidatedAsync(string appId, string entityType, string entityId, CancellationToken ct = default, string tenantId = AuthzScopes.AppLevelTenantId)
+    {
+        var scope = AuthzScopes.NormalizeTenantScope(tenantId);
+        await localCache.EvictEntitySliceAsync(appId, entityType, entityId, ct, scope);
         if (redis is { IsConnected: true })
         {
             await redis.GetSubscriber().PublishAsync(
                 RedisChannel.Literal(EntityEvictChannel),
-                $"{appId}|{entityType}|{entityId}");
+                $"{appId}|{scope}|{entityType}|{entityId}");
         }
     }
 }
@@ -151,14 +270,25 @@ public sealed class ClusterPolicySyncWorker(
                 await sub.SubscribeAsync(RedisChannel.Literal(notifier.VersionChannel), async (_, msg) =>
                 {
                     var parts = msg.ToString().Split('|');
-                    if (parts.Length == 2 && long.TryParse(parts[1], out var ver))
-                        await cache.HandleActiveVersionBroadcastAsync(parts[0], ver, stoppingToken);
+                    if (parts.Length == 3 && long.TryParse(parts[2], out var ver))
+                        await cache.HandleActiveVersionBroadcastAsync(parts[0], parts[1], ver, stoppingToken);
+                    else if (parts.Length == 2 && long.TryParse(parts[1], out var legacyVer))
+                        await cache.HandleActiveVersionBroadcastAsync(parts[0], AuthzScopes.DefaultPolicyId, legacyVer, stoppingToken);
+                });
+
+                await sub.SubscribeAsync(RedisChannel.Literal(notifier.TenantAssignChannel), async (_, msg) =>
+                {
+                    var parts = msg.ToString().Split('|');
+                    if (parts.Length >= 2)
+                        await cache.HandleTenantPolicyAssignedBroadcastAsync(parts[0], parts[1], stoppingToken);
                 });
 
                 await sub.SubscribeAsync(RedisChannel.Literal(notifier.EntityEvictChannel), async (_, msg) =>
                 {
                     var parts = msg.ToString().Split('|');
-                    if (parts.Length == 3)
+                    if (parts.Length == 4)
+                        await cache.EvictEntitySliceAsync(parts[0], parts[2], parts[3], stoppingToken, parts[1]);
+                    else if (parts.Length == 3)
                         await cache.EvictEntitySliceAsync(parts[0], parts[1], parts[2], stoppingToken);
                 });
             }
