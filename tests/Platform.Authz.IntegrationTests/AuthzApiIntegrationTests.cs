@@ -181,4 +181,60 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         var grpcProtoText = await adminClient.GetStringAsync("/grpc-docs/authz.proto");
         Assert.Contains("service InternalAuthz", grpcProtoText);
     }
+
+    [Fact]
+    public async Task HierarchicalOrg_DownwardOnly_Clearance_LegalHold_And_Budget_Work()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-App-Id", "app_global_corp_hierarchy");
+
+        async Task<CanResponse> Can(string userId, string action, string docId)
+        {
+            var resp = await client.PostAsJsonAsync(
+                "/api/v1/apps/app_global_corp_hierarchy/authorize/can",
+                new CanRequest(new PrincipalCheckInputDto("User", userId), action, new ResourceCheckInputDto("Document", docId)));
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            return (await resp.Content.ReadFromJsonAsync<CanResponse>())!;
+        }
+
+        // Level 0 (CEO at corp_global): accesses Global HQ, EMEA, Americas, and Team-level docs
+        Assert.True((await Can("ceo_elena", "View", "doc_global_strategy")).Allowed);
+        Assert.True((await Can("ceo_elena", "Edit", "doc_eu_platform_spec")).Allowed);
+        Assert.True((await Can("ceo_elena", "View", "doc_amer_roadmap")).Allowed);
+        // Legal hold blocks Edit/Delete EVEN for the Global CEO!
+        Assert.False((await Can("ceo_elena", "Edit", "doc_eu_payments_ledger")).Allowed);
+        Assert.True((await Can("ceo_elena", "View", "doc_eu_payments_ledger")).Allowed);
+
+        // Level 1 (EMEA VP at region_emea): accesses EMEA Region + Divisions + Teams below
+        Assert.True((await Can("vp_marcus", "View", "doc_emea_q4_plan")).Allowed);
+        Assert.True((await Can("vp_marcus", "Edit", "doc_eu_platform_spec")).Allowed); // 3 hops down via Project -> Team -> Div -> Region
+        Assert.True((await Can("vp_marcus", "ApproveBudget", "doc_emea_q4_plan")).Allowed); // $250k <= $500k limit
+        // DENIED anything ABOVE (corp_global) or in SIBLING region (region_amer)
+        Assert.False((await Can("vp_marcus", "View", "doc_global_strategy")).Allowed);
+        Assert.False((await Can("vp_marcus", "View", "doc_amer_roadmap")).Allowed);
+
+        // Level 2 (EMEA Eng Director at div_emea_eng): accesses own division & team below
+        Assert.True((await Can("dir_priya", "Edit", "doc_emea_eng_arch")).Allowed);
+        Assert.True((await Can("dir_priya", "Edit", "doc_eu_platform_spec")).Allowed);
+        Assert.True((await Can("dir_priya", "ApproveBudget", "doc_emea_eng_arch")).Allowed); // $80k <= $100k limit
+        // DENIED above (region_emea, corp_global), DENIED sibling division (div_emea_fin), DENIED insufficient clearance (level 5 > 3)
+        Assert.False((await Can("dir_priya", "View", "doc_emea_q4_plan")).Allowed);
+        Assert.False((await Can("dir_priya", "View", "doc_global_strategy")).Allowed);
+        Assert.False((await Can("dir_priya", "View", "doc_eu_payments_ledger")).Allowed);
+        Assert.False((await Can("dir_priya", "View", "doc_emea_eng_ma_secret")).Allowed);
+
+        // Level 3 (EU Platform Engineer at team_eu_platform): accesses ONLY own team's project doc
+        Assert.True((await Can("eng_lucas", "Edit", "doc_eu_platform_spec")).Allowed);
+        // DENIED everything ABOVE (div_emea_eng, region_emea, corp_global) and sibling team (team_eu_payments)
+        Assert.False((await Can("eng_lucas", "View", "doc_emea_eng_arch")).Allowed);
+        Assert.False((await Can("eng_lucas", "View", "doc_emea_q4_plan")).Allowed);
+        Assert.False((await Can("eng_lucas", "View", "doc_global_strategy")).Allowed);
+        Assert.False((await Can("eng_lucas", "View", "doc_eu_payments_ledger")).Allowed);
+
+        // Delegated EMEA Compliance Auditor: View + ExportAudit across EMEA (even legalHold), NO Edit, NO Global HQ above
+        Assert.True((await Can("auditor_sofia", "View", "doc_eu_payments_ledger")).Allowed);
+        Assert.True((await Can("auditor_sofia", "ExportAudit", "doc_eu_payments_ledger")).Allowed);
+        Assert.False((await Can("auditor_sofia", "Edit", "doc_eu_platform_spec")).Allowed);
+        Assert.False((await Can("auditor_sofia", "View", "doc_global_strategy")).Allowed);
+    }
 }

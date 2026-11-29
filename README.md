@@ -28,6 +28,124 @@ A high-availability, sub-millisecond multi-tenant authorization service built on
   * Distroless `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` trimmed single-file containers + `--healthcheck` self-probe.
   * **BYO-Infrastructure Helm Chart** (`deploy/helm/rbac-v3`) with separate internal `adminIngress` and developer `playgroundIngress` + **Clustered Docker Compose** (`deploy/docker-compose/docker-compose.cluster.yml` with Envoy L7 LB + 3-node Apache Kafka KRaft).
 
+## Deploy to Kubernetes with Helm (Published Docker Hub Images)
+
+Pre-built, hardened distroless images are published on Docker Hub under **`narioinc89`** (`narioinc89/authz-api:1.0.0`, `narioinc89/authz-worker:1.0.0`, `narioinc89/admin-portal:1.0.0`, `narioinc89/policy-playground:1.0.0`, `narioinc89/docs-site:1.0.0`).
+
+### Option 1: Quickstart / Dev Cluster (Self-Contained Postgres + Redis)
+
+Save this sample `values-dev.yaml`:
+
+```yaml
+image:
+  repositoryPrefix: "narioinc89"
+  tag: "1.0.0"
+
+postgresql:
+  enabled: true
+redis:
+  enabled: true
+externalRedis:
+  enabled: false
+kafka:
+  enabled: false
+externalKafka:
+  enabled: false
+aiAuthoring:
+  enabled: false
+
+auth:
+  enableDevHeaders: true # Auto-generates a random 32-char admin key in a K8s Secret
+
+pdpApi:
+  replicaCount: 2
+  autoscaling: { enabled: false }
+  pdb: { enabled: false }
+controlApi:
+  replicaCount: 1
+worker:
+  replicaCount: 1
+
+adminUi:
+  enabled: true
+  replicaCount: 1
+  serviceType: NodePort
+  nodePort: 30080
+playgroundUi:
+  enabled: true
+  replicaCount: 1
+  serviceType: NodePort
+  nodePort: 30081
+```
+
+Deploy with Helm:
+
+```bash
+git clone https://github.com/narioinc/sentinel-v2.git
+cd sentinel-v2
+
+helm upgrade --install sentinel ./deploy/helm/rbac-v3 \
+  --namespace sentinel --create-namespace \
+  -f values-dev.yaml \
+  --wait
+```
+
+Port-forward (or access via NodePort `30080` / `30081`):
+
+```bash
+kubectl -n sentinel port-forward svc/sentinel-rbac-v3-admin-ui-svc 8080:8080
+kubectl -n sentinel port-forward svc/sentinel-rbac-v3-playground-ui-svc 8081:8080
+```
+
+* **Admin Portal**: `http://localhost:8080` (Swagger UI at `/swagger`)
+* **Policy Playground**: `http://localhost:8081` (gRPC Docs at `/grpc-docs`)
+
+### Option 2: Production Cluster (Bring-Your-Own Postgres, Redis, Kafka & OIDC)
+
+Create `values-prod.yaml` referencing your pre-existing Kubernetes Secrets:
+
+```yaml
+image:
+  repositoryPrefix: "narioinc89"
+  tag: "1.0.0"
+
+auth:
+  enableDevHeaders: false
+  authority: "https://idp.corp.example.com"
+  audience: "sentinel-rbac-v3"
+
+externalPostgresql:
+  existingSecret: "corp-rds-sentinel-secret"
+  readWriteConnectionKey: "connection-string-rw"
+  readOnlyConnectionKey: "connection-string-ro"
+
+externalRedis:
+  enabled: true
+  existingSecret: "corp-redis-sentinel-secret"
+  connectionStringKey: "redis-connection"
+
+externalKafka:
+  enabled: true
+  bootstrapServers: "kafka-bootstrap.messaging.svc.cluster.local:9092"
+  topicAssetEvents: "platform.entities.lifecycle.v1"
+  existingSecret: "corp-kafka-sasl-secret"
+
+adminIngress:
+  enabled: true
+  className: "internal-nginx"
+  host: "admin.sentinel.internal"
+playgroundIngress:
+  enabled: true
+  className: "external-nginx"
+  host: "playground.sentinel.dev.example.com"
+```
+
+```bash
+helm upgrade --install sentinel ./deploy/helm/rbac-v3 \
+  --namespace platform-authz --create-namespace \
+  -f values-prod.yaml
+```
+
 ## Quick Commands
 
 ```bash

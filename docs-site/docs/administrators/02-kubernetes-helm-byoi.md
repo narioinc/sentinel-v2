@@ -5,15 +5,99 @@ title: 2. Kubernetes & BYO-Infrastructure Helm Chart
 
 # Deploying to Kubernetes (Bring-Your-Own-Infrastructure Helm Chart)
 
+Pre-built, hardened distroless container images are published on **Docker Hub** under **`narioinc89`** (configured as the default `image.repositoryPrefix` in `deploy/helm/rbac-v3/values.yaml`):
+
+| Component | Published Docker Hub Image | Size |
+| --- | --- | --- |
+| **Control Plane & Data Plane API** | `narioinc89/authz-api:1.0.0` | ~41 MB |
+| **Background Worker** | `narioinc89/authz-worker:1.0.0` | ~63 MB |
+| **Internal Admin Portal UI** | `narioinc89/admin-portal:1.0.0` | ~12 MB |
+| **Developer Policy Playground UI** | `narioinc89/policy-playground:1.0.0` | ~12 MB |
+| **Documentation Site** | `narioinc89/docs-site:1.0.0` | ~22 MB |
+
 In cloud production environments, **PostgreSQL**, **Redis**, and **Apache Kafka** typically exist already as managed cloud services (AWS RDS/ElastiCache/MSK, Azure Database/Managed Redis, GCP CloudSQL/Memorystore) or shared cluster operators.
 
 The `deploy/helm/rbac-v3` chart defaults `postgresql.enabled: false`, `redis.enabled: false`, and `kafka.enabled: false` so only the `.NET 10` and React pods are deployed by default, binding seamlessly to your existing infrastructure and Kubernetes `Secret`s.
+
+## Quickstart Deployment (Self-Contained Dev / Minikube Cluster)
+
+To evaluate Sentinel on any Kubernetes cluster (Minikube, Kind, EKS, AKS, GKE) without setting up external databases first, save the following `values-quickstart.yaml`:
+
+```yaml
+image:
+  repositoryPrefix: "narioinc89"
+  tag: "1.0.0"
+
+postgresql:
+  enabled: true
+redis:
+  enabled: true
+externalRedis:
+  enabled: false
+kafka:
+  enabled: false
+externalKafka:
+  enabled: false
+aiAuthoring:
+  enabled: false
+
+auth:
+  enableDevHeaders: true # Auto-generates a random 32-char admin key inside a K8s Secret
+
+pdpApi:
+  replicaCount: 2
+  autoscaling: { enabled: false }
+  pdb: { enabled: false }
+controlApi:
+  replicaCount: 1
+worker:
+  replicaCount: 1
+
+adminUi:
+  enabled: true
+  replicaCount: 1
+  serviceType: ClusterIP # Change to NodePort (nodePort: 30080) for direct Minikube access
+playgroundUi:
+  enabled: true
+  replicaCount: 1
+  serviceType: ClusterIP # Change to NodePort (nodePort: 30081) for direct Minikube access
+```
+
+Install the chart and verify all pods are ready:
+
+```bash
+helm upgrade --install sentinel ./deploy/helm/rbac-v3 \
+  --namespace sentinel --create-namespace \
+  -f values-quickstart.yaml \
+  --wait --timeout 180s
+
+kubectl -n sentinel get pods,svc
+```
+
+Expose both UIs locally via `kubectl port-forward`:
+
+```bash
+kubectl -n sentinel port-forward svc/sentinel-rbac-v3-admin-ui-svc 8080:8080
+kubectl -n sentinel port-forward svc/sentinel-rbac-v3-playground-ui-svc 8081:8080
+```
+
+* **Internal Admin Portal**: `http://localhost:8080` (Control Plane Swagger UI: `http://localhost:8080/swagger`)
+* **Developer Policy Playground**: `http://localhost:8081` (Data Plane Swagger UI: `/swagger`, gRPC Reference: `/grpc-docs`)
 
 ## Production Installation Using Existing Cloud Infrastructure
 
 Create a `prod-values.yaml` referencing your existing endpoints and Vault / ExternalSecrets Kubernetes `Secret`s:
 
 ```yaml
+image:
+  repositoryPrefix: "narioinc89"
+  tag: "1.0.0"
+
+auth:
+  enableDevHeaders: false
+  authority: "https://idp.corp.internal"
+  audience: "sentinel-rbac-v3"
+
 postgresql:
   enabled: false
 externalPostgresql:

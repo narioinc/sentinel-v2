@@ -409,5 +409,195 @@ public static class DemoDataSeeder
                 ["status"] = "Staged"
             })
         ]), ct);
+
+        // -----------------------------------------------------------------------
+        // App 4: GlobalCorpOrg (4-Level Hierarchical Org Tree + Transitive Downward-Only Access,
+        //        Clearance Forbids, Legal Hold Guardrails, Budget Approval Limits & Delegated Auditing)
+        // -----------------------------------------------------------------------
+        await lifecycle.RegisterAppAsync(new RegisterAppRequest(
+            AppId: "app_global_corp_hierarchy",
+            Namespace: "GlobalCorpOrg",
+            DisplayName: "GlobalCorp Hierarchical Organization",
+            Description: "4-level org hierarchy (Global HQ -> Region -> Division -> Team) where users access resources at their own org level or below, never above or across sibling branches, combined with clearance forbids, legal holds, budget approval limits, and compliance auditing."), ct);
+
+        const string orgSchema =
+            """
+            namespace GlobalCorpOrg {
+              entity Role;
+              entity OrgUnit in [OrgUnit] {
+                level: Long,
+                regionCode: String
+              };
+              entity Project in [OrgUnit] {
+                costCenter: String
+              };
+              entity User in [Role] {
+                homeOrg: OrgUnit,
+                clearanceLevel: Long,
+                approvalLimit: Long
+              };
+              entity Document in [Project, OrgUnit] {
+                classificationLevel: Long,
+                legalHold: Bool,
+                budgetAmount: Long
+              };
+
+              action "View", "Edit", "Delete", "ApproveBudget", "ExportAudit" appliesTo {
+                principal: [User],
+                resource: [Document]
+              };
+            }
+            """;
+
+        const string orgPolicies =
+            """
+            // 1. Downward-Only Hierarchical Access: OrgAdmin (Root/Exec) & OrgManager (Region/Division)
+            //    Cedar's transitive `in` traverses Document -> Project -> Team -> Division -> Region -> Global HQ.
+            //    Anything ABOVE principal.homeOrg or in a sibling branch evaluates `resource in principal.homeOrg` to FALSE.
+            @id("org-admin-subtree-full")
+            permit (
+              principal in GlobalCorpOrg::Role::"OrgAdmin",
+              action in [
+                GlobalCorpOrg::Action::"View",
+                GlobalCorpOrg::Action::"Edit",
+                GlobalCorpOrg::Action::"Delete",
+                GlobalCorpOrg::Action::"ExportAudit"
+              ],
+              resource is GlobalCorpOrg::Document
+            )
+            when {
+              resource in principal.homeOrg
+            };
+
+            @id("org-manager-subtree-read-write")
+            permit (
+              principal in GlobalCorpOrg::Role::"OrgManager",
+              action in [
+                GlobalCorpOrg::Action::"View",
+                GlobalCorpOrg::Action::"Edit"
+              ],
+              resource is GlobalCorpOrg::Document
+            )
+            when {
+              resource in principal.homeOrg
+            };
+
+            @id("org-contributor-team-access")
+            permit (
+              principal in GlobalCorpOrg::Role::"OrgContributor",
+              action in [
+                GlobalCorpOrg::Action::"View",
+                GlobalCorpOrg::Action::"Edit"
+              ],
+              resource is GlobalCorpOrg::Document
+            )
+            when {
+              resource in principal.homeOrg
+            };
+
+            // 2. Hierarchical Budget Approval: must be inside user's org subtree AND within their approvalLimit
+            @id("org-budget-approval-within-limit")
+            permit (
+              principal in GlobalCorpOrg::Role::"BudgetApprover",
+              action == GlobalCorpOrg::Action::"ApproveBudget",
+              resource is GlobalCorpOrg::Document
+            )
+            when {
+              resource in principal.homeOrg &&
+              resource.budgetAmount <= principal.approvalLimit
+            };
+
+            // 3. Delegated Compliance Auditor: read & export audit across their assigned org subtree (no mutations)
+            @id("compliance-auditor-subtree-readonly")
+            permit (
+              principal in GlobalCorpOrg::Role::"ComplianceAuditor",
+              action in [
+                GlobalCorpOrg::Action::"View",
+                GlobalCorpOrg::Action::"ExportAudit"
+              ],
+              resource is GlobalCorpOrg::Document
+            )
+            when {
+              resource in principal.homeOrg
+            };
+
+            // 4. Forbid Guardrail: Clearance Level Enforcement (even inside your own org subtree!)
+            @id("forbid-insufficient-clearance")
+            forbid (
+              principal is GlobalCorpOrg::User,
+              action,
+              resource is GlobalCorpOrg::Document
+            )
+            when {
+              resource.classificationLevel > principal.clearanceLevel
+            };
+
+            // 5. Forbid Guardrail: Legal Hold freezes Edit & Delete for EVERYONE (even the Global CEO)
+            @id("forbid-legal-hold-mutations")
+            forbid (
+              principal,
+              action in [
+                GlobalCorpOrg::Action::"Edit",
+                GlobalCorpOrg::Action::"Delete"
+              ],
+              resource is GlobalCorpOrg::Document
+            )
+            when {
+              resource.legalHold == true
+            };
+            """;
+
+        await lifecycle.PublishBundleAsync("app_global_corp_hierarchy", new PublishPolicyBundleRequest(
+            Schema: orgSchema,
+            Policies: orgPolicies,
+            ChangeNotes: "4-level hierarchical OrgUnit tree with downward-only access, clearance forbids, legal holds, budget limits, and compliance auditing"), "seed@platform.io", ct);
+
+        // Sync 4-level OrgUnit hierarchy, Projects, Documents, and Users at every level
+        await principals.SyncEntitiesAsync("app_global_corp_hierarchy", new SyncEntitiesRequest([
+            // Level 0: Global HQ
+            new EntityInputDto("OrgUnit", "corp_global", [], new Dictionary<string, object?> { ["level"] = 0L, ["regionCode"] = "GLOBAL" }),
+
+            // Level 1: Regions
+            new EntityInputDto("OrgUnit", "region_emea", [new EntityRefDto("OrgUnit", "corp_global")], new Dictionary<string, object?> { ["level"] = 1L, ["regionCode"] = "EMEA" }),
+            new EntityInputDto("OrgUnit", "region_amer", [new EntityRefDto("OrgUnit", "corp_global")], new Dictionary<string, object?> { ["level"] = 1L, ["regionCode"] = "AMER" }),
+
+            // Level 2: Divisions
+            new EntityInputDto("OrgUnit", "div_emea_eng", [new EntityRefDto("OrgUnit", "region_emea")], new Dictionary<string, object?> { ["level"] = 2L, ["regionCode"] = "EMEA" }),
+            new EntityInputDto("OrgUnit", "div_emea_fin", [new EntityRefDto("OrgUnit", "region_emea")], new Dictionary<string, object?> { ["level"] = 2L, ["regionCode"] = "EMEA" }),
+            new EntityInputDto("OrgUnit", "div_amer_eng", [new EntityRefDto("OrgUnit", "region_amer")], new Dictionary<string, object?> { ["level"] = 2L, ["regionCode"] = "AMER" }),
+
+            // Level 3: Teams
+            new EntityInputDto("OrgUnit", "team_eu_platform", [new EntityRefDto("OrgUnit", "div_emea_eng")], new Dictionary<string, object?> { ["level"] = 3L, ["regionCode"] = "EMEA" }),
+            new EntityInputDto("OrgUnit", "team_eu_payments", [new EntityRefDto("OrgUnit", "div_emea_fin")], new Dictionary<string, object?> { ["level"] = 3L, ["regionCode"] = "EMEA" }),
+
+            // Projects inside Teams / Divisions
+            new EntityInputDto("Project", "proj_k8s_mesh", [new EntityRefDto("OrgUnit", "team_eu_platform")], new Dictionary<string, object?> { ["costCenter"] = "CC-EU-401" }),
+            new EntityInputDto("Project", "proj_sepa_core", [new EntityRefDto("OrgUnit", "team_eu_payments")], new Dictionary<string, object?> { ["costCenter"] = "CC-EU-502" }),
+
+            // Documents at every level of the hierarchy (plus edge cases: legalHold & high classificationLevel)
+            new EntityInputDto("Document", "doc_global_strategy", [new EntityRefDto("OrgUnit", "corp_global")], new Dictionary<string, object?> { ["classificationLevel"] = 4L, ["legalHold"] = false, ["budgetAmount"] = 5000000L }),
+            new EntityInputDto("Document", "doc_emea_q4_plan", [new EntityRefDto("OrgUnit", "region_emea")], new Dictionary<string, object?> { ["classificationLevel"] = 3L, ["legalHold"] = false, ["budgetAmount"] = 250000L }),
+            new EntityInputDto("Document", "doc_emea_eng_arch", [new EntityRefDto("OrgUnit", "div_emea_eng")], new Dictionary<string, object?> { ["classificationLevel"] = 2L, ["legalHold"] = false, ["budgetAmount"] = 80000L }),
+            new EntityInputDto("Document", "doc_emea_eng_ma_secret", [new EntityRefDto("OrgUnit", "div_emea_eng")], new Dictionary<string, object?> { ["classificationLevel"] = 5L, ["legalHold"] = false, ["budgetAmount"] = 1000000L }),
+            new EntityInputDto("Document", "doc_eu_platform_spec", [new EntityRefDto("Project", "proj_k8s_mesh")], new Dictionary<string, object?> { ["classificationLevel"] = 2L, ["legalHold"] = false, ["budgetAmount"] = 45000L }),
+            new EntityInputDto("Document", "doc_eu_payments_ledger", [new EntityRefDto("Project", "proj_sepa_core")], new Dictionary<string, object?> { ["classificationLevel"] = 3L, ["legalHold"] = true, ["budgetAmount"] = 120000L }),
+            new EntityInputDto("Document", "doc_amer_roadmap", [new EntityRefDto("OrgUnit", "div_amer_eng")], new Dictionary<string, object?> { ["classificationLevel"] = 2L, ["legalHold"] = false, ["budgetAmount"] = 90000L }),
+
+            // Users placed at each level (Level 0, Level 1, Level 2, Level 3 + Delegated EMEA Auditor)
+            new EntityInputDto("User", "ceo_elena", [], new Dictionary<string, object?> { ["homeOrg"] = "corp_global", ["clearanceLevel"] = 5L, ["approvalLimit"] = 10000000L }),
+            new EntityInputDto("User", "vp_marcus", [], new Dictionary<string, object?> { ["homeOrg"] = "region_emea", ["clearanceLevel"] = 4L, ["approvalLimit"] = 500000L }),
+            new EntityInputDto("User", "dir_priya", [], new Dictionary<string, object?> { ["homeOrg"] = "div_emea_eng", ["clearanceLevel"] = 3L, ["approvalLimit"] = 100000L }),
+            new EntityInputDto("User", "eng_lucas", [], new Dictionary<string, object?> { ["homeOrg"] = "team_eu_platform", ["clearanceLevel"] = 2L, ["approvalLimit"] = 0L }),
+            new EntityInputDto("User", "auditor_sofia", [], new Dictionary<string, object?> { ["homeOrg"] = "region_emea", ["clearanceLevel"] = 4L, ["approvalLimit"] = 0L })
+        ]), ct);
+
+        await principals.GrantPermanentRoleAsync("app_global_corp_hierarchy", "User", "ceo_elena", new GrantRoleRequest("OrgAdmin", "Level 0 Global CEO"), "seed@platform.io", ct);
+        await principals.GrantPermanentRoleAsync("app_global_corp_hierarchy", "User", "ceo_elena", new GrantRoleRequest("BudgetApprover", "Global Budget Authority"), "seed@platform.io", ct);
+        await principals.GrantPermanentRoleAsync("app_global_corp_hierarchy", "User", "vp_marcus", new GrantRoleRequest("OrgManager", "Level 1 EMEA VP"), "seed@platform.io", ct);
+        await principals.GrantPermanentRoleAsync("app_global_corp_hierarchy", "User", "vp_marcus", new GrantRoleRequest("BudgetApprover", "EMEA Budget Authority ($500k)"), "seed@platform.io", ct);
+        await principals.GrantPermanentRoleAsync("app_global_corp_hierarchy", "User", "dir_priya", new GrantRoleRequest("OrgManager", "Level 2 EMEA Engineering Director"), "seed@platform.io", ct);
+        await principals.GrantPermanentRoleAsync("app_global_corp_hierarchy", "User", "dir_priya", new GrantRoleRequest("BudgetApprover", "Division Budget Authority ($100k)"), "seed@platform.io", ct);
+        await principals.GrantPermanentRoleAsync("app_global_corp_hierarchy", "User", "eng_lucas", new GrantRoleRequest("OrgContributor", "Level 3 EU Platform Engineer"), "seed@platform.io", ct);
+        await principals.GrantPermanentRoleAsync("app_global_corp_hierarchy", "User", "auditor_sofia", new GrantRoleRequest("ComplianceAuditor", "Level 1 EMEA Delegated Compliance Auditor"), "seed@platform.io", ct);
     }
 }

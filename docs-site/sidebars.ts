@@ -15,6 +15,7 @@ const sidebars: SidebarsConfig = {
         'developers/ai-nl-to-cedar',
         'developers/m2m-and-temporary-roles',
         'developers/multi-tenant-app-policies',
+        'developers/hierarchical-org-example',
         {
           type: 'category',
           label: 'API Entities Reference',

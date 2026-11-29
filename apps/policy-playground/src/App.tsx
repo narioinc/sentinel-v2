@@ -23,7 +23,9 @@ interface Preset {
   principalAttrs: string;
   resourceType: string;
   resourceId: string;
+  resourceParents?: { type: string; id: string }[];
   resourceAttrs: string;
+  additionalEntities?: { type: string; id: string; parents?: { type: string; id: string }[]; attributes?: Record<string, unknown> }[];
   action: string;
 }
 
@@ -109,6 +111,45 @@ const PRESETS: Preset[] = [
     resourceId: "keynote_2026",
     resourceAttrs: '{\n  "classification": "Internal"\n}',
     action: "ReadMetadata"
+  },
+  {
+    name: "4. 4-Level Hierarchical Org (Downward-Only + Clearance Forbid)",
+    namespace: "GlobalCorpOrg",
+    schema: `namespace GlobalCorpOrg {
+  entity Role;
+  entity OrgUnit in [OrgUnit];
+  entity Project in [OrgUnit];
+  entity User in [Role] {
+    homeOrg: OrgUnit,
+    clearanceLevel: Long
+  };
+  entity Document in [Project, OrgUnit] {
+    classificationLevel: Long,
+    legalHold: Bool
+  };
+
+  action "View", "Edit", "Delete" appliesTo {
+    principal: [User],
+    resource: [Document]
+  };
+}`,
+    policies: `@id("org-manager-subtree-access")\npermit (\n  principal in GlobalCorpOrg::Role::"OrgManager",\n  action in [GlobalCorpOrg::Action::"View", GlobalCorpOrg::Action::"Edit"],\n  resource is GlobalCorpOrg::Document\n)\nwhen {\n  resource in principal.homeOrg\n};\n\n@id("forbid-insufficient-clearance")\nforbid (\n  principal is GlobalCorpOrg::User,\n  action,\n  resource is GlobalCorpOrg::Document\n)\nwhen {\n  resource.classificationLevel > principal.clearanceLevel\n};`,
+    principalType: "User",
+    principalId: "vp_marcus",
+    roles: "OrgManager",
+    principalAttrs: '{\n  "homeOrg": "region_emea",\n  "clearanceLevel": 4\n}',
+    resourceType: "Document",
+    resourceId: "doc_eu_platform_spec",
+    resourceParents: [{ type: "Project", id: "proj_k8s_mesh" }],
+    resourceAttrs: '{\n  "classificationLevel": 2,\n  "legalHold": false\n}',
+    additionalEntities: [
+      { type: "OrgUnit", id: "corp_global", parents: [] },
+      { type: "OrgUnit", id: "region_emea", parents: [{ type: "OrgUnit", id: "corp_global" }] },
+      { type: "OrgUnit", id: "div_emea_eng", parents: [{ type: "OrgUnit", id: "region_emea" }] },
+      { type: "OrgUnit", id: "team_eu_platform", parents: [{ type: "OrgUnit", id: "div_emea_eng" }] },
+      { type: "Project", id: "proj_k8s_mesh", parents: [{ type: "OrgUnit", id: "team_eu_platform" }] }
+    ],
+    action: "Edit"
   }
 ];
 
@@ -265,7 +306,13 @@ export const PolicyPlaygroundApp: React.FC = () => {
             attributes: pAttrs
           },
           action,
-          resource: { type: resourceType, id: resourceId, parents: [], attributes: rAttrs }
+          resource: {
+            type: resourceType,
+            id: resourceId,
+            parents: PRESETS[presetIdx]?.resourceParents ?? [],
+            attributes: rAttrs
+          },
+          additionalEntities: PRESETS[presetIdx]?.additionalEntities ?? []
         })
       });
       const body = await res.json();
