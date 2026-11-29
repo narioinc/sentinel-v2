@@ -27,3 +27,5 @@ The **Developer Policy Playground** is deployed as its own standalone, developer
    * `RootDecision` (`PERMIT_AND_NOT_FORBID`) → `ForbidGate` & `PermitGate`
    * Individual `@id(...)` Policy Nodes
    * `PrincipalScope`, `ActionScope`, `ResourceScope`, and recursive `when` / `unless` expression AST nodes (`&&`, `||`, `==`, `>=`, `contains`, `isInRange`) with **animated green (`ALLOW`) or red (`DENY`) causal path edges** and resolved runtime operand values.
+
+![Developer Policy Playground — Split Cedar Schema + Policy Editor & Causal Decision Tree](/img/playground-decision-tree.png)

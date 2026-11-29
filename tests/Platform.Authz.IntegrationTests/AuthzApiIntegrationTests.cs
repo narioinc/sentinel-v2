@@ -163,5 +163,15 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         var globexAfter = await globexAfterResp.Content.ReadFromJsonAsync<CanResponse>();
         Assert.False(globexAfter!.Allowed);
         Assert.Equal("enterprise-readonly", globexAfter.PolicyId);
+
+        // 8. Swagger/OpenAPI and gRPC Documentation endpoints
+        var openApiResp = await adminClient.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, openApiResp.StatusCode);
+        var swaggerResp = await adminClient.GetAsync("/swagger/index.html");
+        Assert.Equal(HttpStatusCode.OK, swaggerResp.StatusCode);
+        var grpcDocsResp = await adminClient.GetAsync("/grpc-docs");
+        Assert.Equal(HttpStatusCode.OK, grpcDocsResp.StatusCode);
+        var grpcProtoText = await adminClient.GetStringAsync("/grpc-docs/authz.proto");
+        Assert.Contains("service InternalAuthz", grpcProtoText);
     }
 }

@@ -44,6 +44,8 @@ In the **Developer Policy Playground** (`apps/policy-playground` → **Plain-Eng
 * View **Generated Cedar Schema (`.cedarschema`)** and **Generated Cedar Policies (`.cedar`)** together in **Split (Schema + Policies)** mode alongside the synthesis summary.
 * Click **Open Schema + Policies in Sandbox** to load the generated namespace, schema, and policies directly into the Decision Tree Sandbox with **Strict Schema** validation enabled.
 
+![Developer Policy Playground — Plain-English to Cedar Schema & Policies Split Preview](/img/playground-nl-to-cedar.png)
+
 ## How Compiler-in-the-Loop Verification Works
 1. Extracts domain structure — resource types (`Document`, `Invoice`, `Project`, `Device`, `Record`, `Asset`), hierarchy containers (`Organization`, `Workspace`, `Folder`), roles, actions, and attributes (`departmentId`, `region`, `clearanceLevel`, `classification`, `tenantId`, `status`, `legalHold`, `isArchived`, `owner`).
 2. Calls the configured `Microsoft.Extensions.AI` `IChatClient` (`OpenAI`, `AzureOpenAI`, or `GoogleGemini`), or automatically uses the built-in **Deterministic Cedar Synthesizer** when running offline without external LLM API keys.

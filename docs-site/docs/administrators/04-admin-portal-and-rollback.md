@@ -28,6 +28,8 @@ Top-bar navigation provides three primary operational views:
    * `app_policies.active_version` (and `apps.active_version` for `"default"`) updates atomically (`v2` is preserved permanently).
    * Redis Pub/Sub broadcasts `rbac_v3:active-version-changed` (`appId|policyId|version`) so every `authz-pdp-api` pod switches its active pointer in `< 50 ms`.
 
+![Admin Portal — Policy Versions, Policy Profile Selector & Instant Rollback](/img/admin-policy-versions.png)
+
 ## 2. Managing App Sub-Tenants (N:1 Policy Assignment)
 
 Under the **Tenants & Policy Profiles** tab inside any application:
@@ -35,11 +37,15 @@ Under the **Tenants & Policy Profiles** tab inside any application:
 * **Register & Reassign Tenants**: Add app sub-tenants (`tenant_acme`, `tenant_globex`, `tenant_bigbank`) and assign any number of tenants to the **same** policy profile (N:1).
 * **Live Status Toggle (`Active` / `Suspended`)**: Suspend a tenant with one click—Redis Pub/Sub (`rbac_v3:tenant-policy-assigned`) propagates immediately, causing PDP pods to **fail-closed (Deny)** all requests for that tenant.
 
+![Admin Portal — Tenants & N:1 Policy Profiles](/img/admin-tenants-policies.png)
+
 ## 3. Global Audit Trail View
 
 Click **Global Audit Trail** in the top navigation bar to inspect events across **all registered applications** (powered by `GET /api/v1/admin/audit-trail`):
 * Filter by **Application** (`All Applications` or a specific app), **Category** (`PolicyChange`, `PolicyEvaluation`, `RoleGrant`), **Outcome** (`Allow`, `Deny`, `Success`, `Revoked`), and free-text search (actor, principal, resource, tenant, or policy ID).
 * View real-time KPI cards (Total Events, Policy Changes, Evaluations Allowed/Denied, Role Grants, and Average Evaluation Latency in `ms`) with optional auto-refresh.
+
+![Admin Portal — Cross-Application Global Audit Trail](/img/admin-audit-trail.png)
 
 ## 4. System Health Dashboard View
 
@@ -52,3 +58,5 @@ Click **System Health** in the top navigation bar (powered by `GET /api/v1/admin
   * **Apache Kafka (Asset Event Stream)** — `Healthy` or `Disabled`
   * **AI NL-to-Cedar Synthesis Engine** — `ExternalLLM` or `DeterministicOffline`
   * **Async Audit Trail Pipeline** — channel queue depth and total recorded evaluations
+
+![Admin Portal — System Health Dashboard](/img/admin-system-health.png)

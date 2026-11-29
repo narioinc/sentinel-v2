@@ -38,6 +38,7 @@ builder.Services.AddAuthzPlatformCore(builder.Configuration);
 builder.Services.AddSingleton<ReadinessGate>();
 builder.Services.AddHostedService<StartupWarmupHostedService>();
 builder.Services.AddGrpc();
+builder.Services.AddGrpcReflection();
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 
@@ -116,8 +117,18 @@ app.MapGet("/healthz/ready", (ReadinessGate gate) =>
         ? Results.Ok(new { status = "Ready", role = serverRole })
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
 
-if (app.Environment.IsDevelopment())
+var enableDocs = !bool.TryParse(builder.Configuration["Docs:Enabled"], out var docsFlag) || docsFlag;
+if (enableDocs)
+{
     app.MapOpenApi();
+    app.UseSwaggerUI(opts =>
+    {
+        opts.SwaggerEndpoint("/openapi/v1.json", $"Sentinel RBAC v3 API ({serverRole})");
+        opts.RoutePrefix = "swagger";
+        opts.DocumentTitle = "Sentinel RBAC v3 — Swagger UI";
+    });
+    app.MapGrpcDocsEndpoints(serverRole);
+}
 
 if (enableControlPlane)
     app.MapControlPlaneEndpoints();
@@ -126,6 +137,8 @@ if (enableDataPlane)
 {
     app.MapDataPlaneEndpoints();
     app.MapGrpcService<AuthzGrpcService>();
+    if (enableDocs)
+        app.MapGrpcReflectionService();
 }
 
 app.Run();
