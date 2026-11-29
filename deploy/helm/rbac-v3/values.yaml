@@ -105,7 +105,7 @@ kafka:
 externalKafka:
   enabled: true
   bootstrapServers: "kafka-bootstrap.platform-messaging.svc.cluster.local:9092"
-  topicAssetEvents: "platform.asset-management.lifecycle.v1"
+  topicAssetEvents: "platform.entities.lifecycle.v1"
   consumerGroupId: "rbac-v3-asset-projector"
   securityProtocol: "SASL_SSL"
   saslMechanism: "SCRAM-SHA-512"

@@ -138,7 +138,7 @@ public sealed class SystemHealthService(
             Status: kafkaEnabled && !string.IsNullOrWhiteSpace(kafkaServers) ? "Healthy" : "Disabled",
             LatencyMs: 0,
             Summary: kafkaEnabled && !string.IsNullOrWhiteSpace(kafkaServers)
-                ? $"Configured for topic '{configuration["Kafka:TopicAssetEvents"] ?? "platform.asset-management.lifecycle.v1"}'"
+                ? $"Configured for topic '{configuration["Kafka:TopicAssetEvents"] ?? "platform.entities.lifecycle.v1"}'"
                 : "Kafka event consumer disabled (entities synced via REST PUT /entities)",
             Metadata: new Dictionary<string, string>
             {

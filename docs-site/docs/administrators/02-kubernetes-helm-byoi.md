@@ -34,7 +34,7 @@ kafka:
 externalKafka:
   enabled: true
   bootstrapServers: "kafka-bootstrap.messaging.svc.cluster.local:9092"
-  topicAssetEvents: "platform.asset-management.lifecycle.v1"
+  topicAssetEvents: "platform.entities.lifecycle.v1"
   securityProtocol: "SASL_SSL"
   saslMechanism: "SCRAM-SHA-512"
   existingSecret: "corp-kafka-sasl-secret"

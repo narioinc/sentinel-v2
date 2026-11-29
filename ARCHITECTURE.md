@@ -1,5 +1,5 @@
 # Multi-Tenant Authorization Service Architecture (.NET)
-**Platform-as-a-Service (PaaS) Fine-Grained Authorization over Shared Asset Management Services**
+**Platform-as-a-Service (PaaS) Fine-Grained Authorization for External Applications & PaaS Services**
 
 | Metadata | Details |
 | :--- | :--- |
@@ -17,7 +17,7 @@
 ## 1. Executive Summary & Recommendation
 
 ### 1.1 Context & Problem Statement
-The platform operates as a **multi-application Platform-as-a-Service (PaaS)** exposing shared **Asset Management Services** (e.g., digital assets, hierarchies/folders, portfolios, metadata, renditions, and lifecycle workflows). Multiple independent tenant applications register on the platform and consume these asset services, but each application requires **complete autonomy over its authorization model**:
+The platform operates as a **multi-application Platform-as-a-Service (PaaS)** exposing shared **PaaS Services and External Applications** (e.g., digital assets, hierarchies/folders, portfolios, metadata, renditions, and lifecycle workflows). Multiple independent tenant applications register on the platform and consume these asset services, but each application requires **complete autonomy over its authorization model**:
 
 1. **Custom Domain Modeling via DSL**: Each registered application (`AppId`) must be able to submit its own authorization policy using a declarative Domain-Specific Language (DSL), defining custom entities, roles, actions, and resource relationships completely independent of other registered applications.
 2. **API-Managed Immutable Versioning & Instant Rollback**: Consuming app developers never supply or manage version numbers. Every submitted policy bundle receives a server-assigned, monotonically increasing immutable version (`v1`, `v2`, ..., `vN`), allowing Platform Administrators to inspect historical versions, diff changes, and atomically roll back (or roll forward) the active version pointer at any time.
@@ -77,7 +77,7 @@ In SpiceDB, policies and schemas are the **same artifact** (`.zed` definitions).
 Because Cedar is a **stateless evaluator**, it does not store user-role assignments or asset metadata internally. To evaluate `Can(alice, "Approve", Asset::"ast_99")`, the engine needs the **Entity Slice** (Alice's roles/attributes + `ast_99`'s parent folders/attributes).
 We solve this cleanly in the .NET Authorization Service via a **Two-Tier Policy Information Point (PIP)**:
 1. **App-Scoped Authorization State (Stored in Authz PostgreSQL + Cached in HybridCache)**: User-to-Role assignments, User Groups, and app-specific Principal attributes pushed by the consuming application.
-2. **Asset Metadata & Hierarchy Projection (Synced via Events + Request-Time Augmentation)**: The underlying Asset Management Service publishes lightweight lifecycle events (`AssetCreated`, `AssetMoved`, `AssetAttributesUpdated`) to keep an indexed projection (parent `Folder`/`Portfolio` + ABAC tags) warm, **AND** callers of `/can` and `/permissions` may pass/override transient `resourceAttributes` and `context` directly in the request payload (zero-sync option for purely stateless apps!).
+2. **Asset Metadata & Hierarchy Projection (Synced via Events + Request-Time Augmentation)**: The underlying External Application / PaaS Service publishes lightweight lifecycle events (`AssetCreated`, `AssetMoved`, `AssetAttributesUpdated`) to keep an indexed projection (parent `Folder`/`Portfolio` + ABAC tags) warm, **AND** callers of `/can` and `/permissions` may pass/override transient `resourceAttributes` and `context` directly in the request payload (zero-sync option for purely stateless apps!).
 
 ---
 
@@ -92,7 +92,7 @@ flowchart TB
         PlaygroundUI["Policy Playground UI (React SPA)\n- Paste/Edit Cedar Policy + User/Role/Resource\n- Visual Policy Decision Tree (Allow/Deny)"]
         TenantAdmin["App Dev / CI Pipeline\n(Submits Schema & Cedar DSL)"]
         TenantApp["Registered Tenant App\n(Backend / BFF)"]
-        AssetSvc["Platform Asset Management Service\n(Assets, Folders, Renditions)"]
+        ExtSvc["External Application / PaaS Service\n(Assets, Folders, Renditions)"]
     end
 
     subgraph Gateway["Platform Edge"]
@@ -136,8 +136,8 @@ flowchart TB
     PlaygroundUI -->|"POST /playground/evaluate, POST /policies/generate"| APIGW
     TenantAdmin -->|"POST /policy-bundles, POST /policies/generate, POST /explain"| APIGW
     TenantApp -->|"POST /can, POST /permissions, POST /explain"| APIGW
-    AssetSvc -->|"gRPC Check / Permissions"| DataPlane
-    AssetSvc -->|"AssetChanged Events"| Bus
+    ExtSvc -->|"gRPC Check / Permissions"| DataPlane
+    ExtSvc -->|"AssetChanged Events"| Bus
 
     APIGW --> ControlPlane
     APIGW --> DataPlane
@@ -177,7 +177,7 @@ Every registered application receives a unique immutable `AppId` (e.g., `app_01j
 
 1. **API Authentication & App-to-App (M2M) Identity Layer**:
    - **Intra-App Calls**: A token issued to `FieldInspectionApp` invokes `/api/v1/apps/app_field_01/*` matching its bound `app_id` claim.
-   - **Cross-App (M2M) Calls**: When `AnalyticsApp` (`client_id = app_analytics_02`) calls `BrandDamApp` (`app_brand_dam_01`) or the shared Asset Management Service using an OAuth2 `client_credentials` JWT or mTLS SPIFFE certificate, `BrandDamApp` authorizes the call if `app_analytics_02` is registered in `BrandDamApp`'s `app_m2m_clients` allowlist—automatically mapping the caller token to `BrandDamApp::ServicePrincipal::"app_analytics_02"` with its assigned roles in `BrandDamApp`.
+   - **Cross-App (M2M) Calls**: When `AnalyticsApp` (`client_id = app_analytics_02`) calls `BrandDamApp` (`app_brand_dam_01`) or the shared External Application / PaaS Service using an OAuth2 `client_credentials` JWT or mTLS SPIFFE certificate, `BrandDamApp` authorizes the call if `app_analytics_02` is registered in `BrandDamApp`'s `app_m2m_clients` allowlist—automatically mapping the caller token to `BrandDamApp::ServicePrincipal::"app_analytics_02"` with its assigned roles in `BrandDamApp`.
 2. **DSL Namespace Layer**: When an application submits a `.cedarschema` and `.cedar` policy set, the AST validator verifies that all declarations reside within `namespace <AppNamespace> { ... }` (or automatically wraps un-namespaced tenant schemas into `App_<AppId>`).
 3. **Memory / Evaluation Layer**: Each `AppId` maps to an isolated, immutable `CompiledTenantPolicyBundle` instance (`Schema` + `PolicySet` + `ApplicableActionsMap`). Evaluating App A never loads or traverses App B's policies or entities.
 4. **Database Layer (PostgreSQL RLS)**: Every table (`policy_versions`, `principals`, `role_assignments`, `resource_projections`) is composite-partitioned/indexed by `(app_id, ...)` and protected by PostgreSQL **Row-Level Security (`app.current_app_id`)** set per connection scope via EF Core / Npgsql interceptor.
@@ -187,7 +187,7 @@ Every registered application receives a unique immutable `AppId` (e.g., `app_01j
 ## 4. DSL & Domain Modeling: Supporting RBAC and ABAC Independently
 
 ### 4.1 Platform Base Asset Contract vs. App-Defined Models
-Because applications consume the **underlying Asset Management Services**, the platform provides an optional **Base Asset Schema Prelude** (representing standard platform concepts like `Asset` and `AssetContainer` with core metadata such as `ownerId`, `containerId`, `tags`, `classification`), which applications can extend—**or** applications can define 100% custom entity types (`DigitalTwin`, `TurbineAsset`, `MediaClip`, `WorkOrder`).
+Because applications consume the **underlying External Applications & PaaS Services**, the platform provides an optional **Base Asset Schema Prelude** (representing standard platform concepts like `Asset` and `AssetContainer` with core metadata such as `ownerId`, `containerId`, `tags`, `classification`), which applications can extend—**or** applications can define 100% custom entity types (`DigitalTwin`, `TurbineAsset`, `MediaClip`, `WorkOrder`).
 
 Below are two complete, independent examples showing how two different PaaS applications model completely different authorization paradigms on the exact same .NET service.
 
@@ -657,27 +657,27 @@ sequenceDiagram
 ```
 
 ### 5.6 Non-User Principals & Cross-Application (App-to-App) Authorization Flow
-In a multi-application PaaS over shared Asset Management Services, two classes of machine principals execute actions without an interactive human user:
+In a multi-application PaaS over shared External Applications & PaaS Services, two classes of machine principals execute actions without an interactive human user:
 1. **Intra-App Service Principals (`ServicePrincipal`)**: Background daemons, media transcoders, or scheduled jobs belonging to `App A` accessing `App A`'s assets.
-2. **Cross-App Peer Callers (`ExternalApp`)**: `App B` (`app_analytics_02`) calling `App A` (`app_media_vault`)—or calling the underlying Asset Management Service for `App A`'s resources—using an OAuth2 `client_credentials` token (`azp`/`client_id = app_analytics_02`) or mTLS SPIFFE ID.
+2. **Cross-App Peer Callers (`ExternalApp`)**: `App B` (`app_analytics_02`) calling `App A` (`app_media_vault`)—or calling the underlying External Application / PaaS Service for `App A`'s resources—using an OAuth2 `client_credentials` token (`azp`/`client_id = app_analytics_02`) or mTLS SPIFFE ID.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant AppB as Calling App B (app_analytics_02)
-    participant AssetSvc as Asset Management Service / App A API
+    participant ExtSvc as External Application / PaaS Service / App A API
     participant Authz as .NET Authz Service (/can)
     participant PIP as PIP Hydrator (M2M Registry + Role Grants)
     participant Cedar as MonoCloud.Cedar
 
-    AppB->>AssetSvc: GET /assets/ast_99/metadata (Bearer M2M JWT: client_id="app_analytics_02")
-    AssetSvc->>Authz: POST /apps/app_media_vault/authorize/can<br/>{ principal: { type: "ExternalApp", id: "app_analytics_02" }, action: "ReadMetadata", resource: { type: "Asset", id: "ast_99" } }
+    AppB->>ExtSvc: GET /assets/ast_99/metadata (Bearer M2M JWT: client_id="app_analytics_02")
+    ExtSvc->>Authz: POST /apps/app_media_vault/authorize/can<br/>{ principal: { type: "ExternalApp", id: "app_analytics_02" }, action: "ReadMetadata", resource: { type: "Asset", id: "ast_99" } }
     Authz->>PIP: Verify M2M Client Registration & Hydrate Roles for ExternalApp::"app_analytics_02"
     PIP-->>Authz: Entity ExternalApp::"app_analytics_02" in [Role::"CrossAppAnalytics"] + scopes
     Authz->>Cedar: IsAuthorized(ExternalApp::"app_analytics_02", ReadMetadata, Asset::"ast_99")
     Cedar-->>Authz: Allow (determiningPolicy: "m2m-peer-app-metadata-sync")
-    Authz-->>AssetSvc: 200 OK { allowed: true }
-    AssetSvc-->>AppB: 200 OK { assetMetadata }
+    Authz-->>ExtSvc: 200 OK { allowed: true }
+    ExtSvc-->>AppB: 200 OK { assetMetadata }
 ```
 
 ### 5.7 Short-Lived Temporary (Just-in-Time) User Roles with Zero-Drift Expiration
@@ -727,10 +727,10 @@ sequenceDiagram
     Reaper->>PG: INSERT audit record (TemporaryRoleExpired)
 ```
 
-### 5.8 Bonus Pattern: Filtering Lists in the Asset Management Service
-While `/can` and `/permissions` operate on a known resource, Asset Management UIs occasionally ask *"List page 1 of assets Alice can `View`"*. Without migrating everything to SpiceDB, our architecture supports two pragmatic patterns:
+### 5.8 Bonus Pattern: Filtering Lists in the External Application / PaaS Service
+While `/can` and `/permissions` operate on a known resource, External Application UIs occasionally ask *"List page 1 of assets Alice can `View`"*. Without migrating everything to SpiceDB, our architecture supports two pragmatic patterns:
 1. **Container/Scope Pre-Filtering + Batch `/can` Post-Filter (Recommended for 90% of apps)**: Query assets in PostgreSQL/Elasticsearch filtered by tenant/folder/owner attributes, then call `POST /authorize/can-batch` (evaluating 50 candidate assets in `< 3 ms` in-memory) to trim any fine-grained denials.
-2. **Cedar Partial Evaluation Residual Endpoint (`POST /authorize/query-plan`)**: Evaluates `IsAuthorizedPartial` with `resource = unknown`, returning a simplified JSON predicate AST (e.g., `resource.region IN ["us-east"] AND resource.classificationLevel <= 3`) that the Asset Management Service compiles into an EF Core `Expression<Func<Asset, bool>>` or Elasticsearch filter!
+2. **Cedar Partial Evaluation Residual Endpoint (`POST /authorize/query-plan`)**: Evaluates `IsAuthorizedPartial` with `resource = unknown`, returning a simplified JSON predicate AST (e.g., `resource.region IN ["us-east"] AND resource.classificationLevel <= 3`) that the External Application / PaaS Service compiles into an EF Core `Expression<Func<Asset, bool>>` or Elasticsearch filter!
 
 ---
 
@@ -740,13 +740,13 @@ While `/can` and `/permissions` operate on a known resource, Asset Management UI
 
 | Layer | Technology / NuGet Package | Justification |
 | :--- | :--- | :--- |
-| **Runtime & Web Framework** | **.NET 9 / .NET 10**, ASP.NET Core Minimal APIs + `Grpc.AspNetCore` | Minimal APIs + Source-Generated JSON (`JsonSerializerContext`) minimize allocations on the sub-millisecond `/can` hot path; gRPC serves internal Asset Management Service calls. |
+| **Runtime & Web Framework** | **.NET 9 / .NET 10**, ASP.NET Core Minimal APIs + `Grpc.AspNetCore` | Minimal APIs + Source-Generated JSON (`JsonSerializerContext`) minimize allocations on the sub-millisecond `/can` hot path; gRPC serves internal External Application / PaaS Service calls. |
 | **Cedar Engine** | **`MonoCloud.Cedar` (NuGet)** on `glibc` container images (`aspnet:9.0-noble-chiseled`) | Direct in-process C# bindings shipping multi-RID (`linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64`) native Rust Cedar FFI binaries—zero custom Rust build or sidecar overhead. |
 | **AI / NL-to-Cedar** | `Microsoft.Extensions.AI` (`IChatClient` over Azure OpenAI / Gemini / Anthropic) | Vendor-agnostic structured output generation paired with `MonoCloud.Cedar` compiler-in-the-loop verification. |
 | **Admin & Playground UIs** | **React 19, TypeScript, Vite**, `@tanstack/react-query`, `@monaco-editor/react`, `@xyflow/react` (React Flow), Tailwind + `shadcn/ui` | Dual SPAs: Admin Portal for version governance/rollback + Developer Policy Playground for interactive Cedar Decision Tree visualization. |
 | **Caching (L1 + L2)** | `Microsoft.Extensions.Caching.Hybrid` + `StackExchange.Redis` | Built-in stampede protection, L1 in-memory zero-network reads, L2 Redis coherence across replicas, plus Redis Pub/Sub for instant policy/entity cache eviction. |
 | **Database Access** | `Npgsql` + **EF Core 9** (Control Plane) + **Dapper** (PIP Hot Path) | EF Core manages migrations, audit logs, and policy versioning; Dapper executes single-roundtrip JSONB entity slice queries when cache misses occur. |
-| **Messaging** | `MassTransit` or `Confluent.Kafka` | Consumes `AssetUpdated` / `AssetMoved` / `AssetDeleted` events from the Asset Management Service. |
+| **Messaging** | `MassTransit` or `Confluent.Kafka` | Consumes `AssetUpdated` / `AssetMoved` / `AssetDeleted` events from the External Application / PaaS Service. |
 | **Observability & Resilience** | OpenTelemetry (`ActivitySource`, `Meter`), `AspNetCore.RateLimiting` | Per-`AppId` latency histograms, evaluation decision counters, and per-tenant token-bucket rate limiting. |
 
 ### 6.2 Solution Structure (Clean / Hexagonal Architecture + Dual React UIs)
@@ -3097,14 +3097,14 @@ Every `/can` (and optionally `/permissions`) decision writes a lightweight `Audi
 ## 11. Clustered Deployment Architecture (Kubernetes & Docker Compose for HA & Scale)
 
 ### 11.1 Workload Separation & Zero-Sticky-Session Clustering Principles
-To guarantee sub-millisecond `/can` and `/permissions` SLAs even while administrators compile large policy bundles, invoke LLM policy generation, or process bursts of Asset Management events, the runtime splits into **three independently scalable stateless .NET workloads**, **two static React SPA workloads**, and an **HA stateful backing tier**:
+To guarantee sub-millisecond `/can` and `/permissions` SLAs even while administrators compile large policy bundles, invoke LLM policy generation, or process bursts of External Application entity events, the runtime splits into **three independently scalable stateless .NET workloads**, **two static React SPA workloads**, and an **HA stateful backing tier**:
 
 1. **Zero Sticky Sessions Required**: Every `authz-pdp-api` pod holds an identical in-memory `ConcurrentDictionary<AppId, CompiledTenantPolicyBundle>`. On pod startup (`IHostedLifecycleService.StartingAsync`), a new pod pre-warms active policy bundles from PostgreSQL *before* its Kubernetes `/healthz/ready` probe turns green—meaning newly scaled pods serve traffic with **zero cold-start compilation jitter**.
 2. **Cluster-Wide Synchronized Policy & Entity Cache**: Redis Sentinel/Cluster acts as both L2 `HybridCache` and a fan-out Pub/Sub bus (`authz:active-version-changed` + L1 eviction notifications). As a defense-in-depth fallback against transient Redis pub/sub disconnects, each PDP pod also runs a lightweight 15-second watermark check (`SELECT app_id, active_version FROM apps`) against PostgreSQL read replicas.
 3. **Lock-Free Multi-Replica Workers**: Multiple `authz-worker` pods run concurrently for high availability:
    - `AssetEventConsumer` scales horizontally via **Kafka Consumer Group partitions** (or RabbitMQ competing consumers).
    - `TemporaryRoleExpiryWorker` uses `FOR UPDATE SKIP LOCKED` (`LIMIT 500`) in PostgreSQL so N worker replicas safely claim disjoint expired batches with **no leader-election single point of failure**.
-4. **HTTP/2 gRPC Load Balancing in Kubernetes**: Standard Kubernetes `ClusterIP` Services load-balance at L4 (TCP connection), which pins persistent HTTP/2 gRPC streams to a single pod. Internal Asset Management Services connect via a **Headless Service (`authz-pdp-grpc-headless`, `clusterIP: None`)** using `Grpc.Net.Client`'s built-in `dns:///authz-pdp-grpc-headless:8081` round-robin balancer (or Envoy/Linkerd L7 mesh) so RPCs fan out evenly across every `authz-pdp-api` pod.
+4. **HTTP/2 gRPC Load Balancing in Kubernetes**: Standard Kubernetes `ClusterIP` Services load-balance at L4 (TCP connection), which pins persistent HTTP/2 gRPC streams to a single pod. Internal External Applications & PaaS Services connect via a **Headless Service (`authz-pdp-grpc-headless`, `clusterIP: None`)** using `Grpc.Net.Client`'s built-in `dns:///authz-pdp-grpc-headless:8081` round-robin balancer (or Envoy/Linkerd L7 mesh) so RPCs fan out evenly across every `authz-pdp-api` pod.
 
 ---
 
@@ -3115,7 +3115,7 @@ flowchart TB
     subgraph External["External & Platform Traffic"]
         ExtDevs["App Admins & Developers\n(HTTPS)"]
         PeerApps["Registered PaaS Apps\n(REST / HTTPS)"]
-        AssetCluster["Asset Management Pods\n(Internal High-Throughput gRPC)"]
+        AssetCluster["External App & PaaS Service Pods\n(Internal High-Throughput gRPC)"]
     end
 
     subgraph K8s["Kubernetes Cluster (Namespace: platform-authz, Multi-AZ)"]
@@ -3284,7 +3284,7 @@ spec:
       port: 8080
       targetPort: http
 ---
-# Headless Service for even L7 client-side gRPC round-robin balancing from Asset Management Services
+# Headless Service for even L7 client-side gRPC round-robin balancing from External Applications & PaaS Services
 apiVersion: v1
 kind: Service
 metadata:
@@ -3423,9 +3423,9 @@ kafka:
   enabled: false # Set true ONLY if Helm should deploy an in-chart KRaft Kafka cluster
 
 externalKafka:
-  enabled: true  # Set false if Asset Management pushes entities via REST instead of Kafka events
+  enabled: true  # Set false if an external application pushes entities via REST instead of Kafka events
   bootstrapServers: "kafka-bootstrap.platform-messaging.svc.cluster.local:9092"
-  topicAssetEvents: "platform.asset-management.lifecycle.v1"
+  topicAssetEvents: "platform.entities.lifecycle.v1"
   consumerGroupId: "rbac-v3-asset-projector"
   securityProtocol: "SASL_SSL" # PLAINTEXT | SSL | SASL_SSL
   saslMechanism: "SCRAM-SHA-512"

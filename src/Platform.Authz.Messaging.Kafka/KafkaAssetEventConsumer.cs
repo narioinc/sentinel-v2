@@ -17,7 +17,7 @@ public sealed record AssetLifecycleEventMessage(
     IReadOnlyDictionary<string, object?>? Attributes = null);
 
 /// <summary>
-/// Consumes Asset Management lifecycle events from native Apache Kafka (KRaft) and updates
+/// Consumes entity lifecycle events from external applications and PaaS services via Apache Kafka (KRaft) and updates
 /// PIP entity hierarchy & attribute projections. Isolated in Platform.Authz.Messaging.Kafka
 /// so librdkafka native binaries are only shipped in the Worker container, not the API container.
 /// </summary>
@@ -37,7 +37,7 @@ public sealed class KafkaAssetEventConsumer(
             return;
         }
 
-        var topic = configuration["Kafka:TopicAssetEvents"] ?? "platform.asset-management.lifecycle.v1";
+        var topic = configuration["Kafka:TopicAssetEvents"] ?? "platform.entities.lifecycle.v1";
         var groupId = configuration["Kafka:ConsumerGroupId"] ?? "rbac-v3-asset-projector";
 
         var config = new ConsumerConfig

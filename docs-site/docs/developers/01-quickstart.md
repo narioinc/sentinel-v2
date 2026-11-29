@@ -5,7 +5,7 @@ title: 1. Onboarding & Quickstart
 
 # Application Onboarding & Quickstart
 
-Every application consuming the underlying Asset Management Services owns a completely isolated **Application ID (`appId`)** and **Cedar Namespace** (`namespace YourApp { ... }`). Policies, entities, roles, and versions belonging to your application never collide with or impact other applications on the platform.
+Every external application or PaaS service registered on Sentinel owns a completely isolated **Application ID (`appId`)** and **Cedar Namespace** (`namespace YourApp { ... }`). Policies, entities, roles, and versions belonging to your application never collide with or impact other applications on the platform.
 
 ## Step 1: Register Your Application
 A Platform Administrator registers your application via the **Platform Admin Portal** (`http://localhost:3000`) or via REST:

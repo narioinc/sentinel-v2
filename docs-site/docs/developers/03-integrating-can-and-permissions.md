@@ -157,7 +157,7 @@ When rendering an Asset Detail screen in your application frontend, call `/permi
 
 ## 3. Batch Filtering & High-Throughput Internal gRPC
 * **REST Batch (`POST /api/v1/apps/{appId}/authorize/can-batch`)**: Evaluates 50–100 candidate assets on a search page in a single HTTP request.
-* **Internal gRPC (`platform.authz.v1.InternalAuthz`)**: Platform Asset Management pods connect via `dns:///authz-pdp-grpc-headless:8081` using `Grpc.Net.Client` client-side round-robin load balancing for ultra-low-overhead Protobuf checks (`CheckCan` and `CheckCanBatch`).
+* **Internal gRPC (`platform.authz.v1.InternalAuthz`)**: External applications and PaaS services connect via `dns:///authz-pdp-grpc-headless:8081` using `Grpc.Net.Client` client-side round-robin load balancing for ultra-low-overhead Protobuf checks (`CheckCan` and `CheckCanBatch`).
 
 ## 4. Interactive REST Swagger UI & gRPC Documentation / Reflection
 

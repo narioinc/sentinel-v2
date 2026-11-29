@@ -8,13 +8,13 @@ title: Sentinel RBAC v3 Documentation
 
 ![Sentinel — Multi-Tenant Cedar Authorization Platform](/img/sentinel-poster.jpg)
 
-**Sentinel** is a multi-tenant, sub-millisecond Fine-Grained Authorization (FGA) platform built on **.NET 10** and **AWS Cedar** (`MonoCloud.Cedar` native Rust FFI), designed for Platform-as-a-Service (PaaS) ecosystems consuming shared **Asset Management Services**.
+**Sentinel** is a multi-tenant, sub-millisecond Fine-Grained Authorization (FGA) platform built on **.NET 10** and **AWS Cedar** (`MonoCloud.Cedar` native Rust FFI), designed for external applications and Platform-as-a-Service (PaaS) ecosystems.
 
 ```mermaid
 flowchart LR
-    Dev["Application Developers"] -->|"Submit .cedarschema & .cedar DSL\nCall /can, /permissions, /explain"| PDP["Sentinel RBAC v3 (.NET 10)"]
+    Dev["Application Developers"] -->|"Submit .cedarschema & .cedar DSL\nCall /can, /permissions, /explain"| PDP["Sentinel (.NET 10)"]
     Admin["Platform & Cloud Admins"] -->|"Helm BYOI / Docker Cluster\nInspect Versions & Instant Rollback"| PDP
-    AssetSvc["Asset Management Services"] -->|"High-Throughput gRPC Check\n& Kafka Lifecycle Events"| PDP
+    ExtSvc["External Applications & PaaS Services"] -->|"High-Throughput gRPC Check\n& Kafka Lifecycle Events"| PDP
 ```
 
 ## Choose Your Track

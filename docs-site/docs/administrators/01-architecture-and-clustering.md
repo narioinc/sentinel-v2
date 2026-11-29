@@ -12,7 +12,7 @@ flowchart TB
     Ingress["Ingress / Envoy L7 Gateway"]
     Ingress -->|"/authorize/*, /playground/*"| PDP["authz-pdp-api (3..30 Replicas)\nStateless Cedar Rust FFI + L1 Cache"]
     Ingress -->|"/admin/*, /policy-bundles*, /generate"| CTRL["authz-control-api (2..6 Replicas)\nVersioning, Rollback & AI Synthesis"]
-    AssetSvc["Asset Management Pods"] -->|"Headless gRPC Round-Robin"| PDP
+    ExtSvc["External Apps & PaaS Services"] -->|"Headless gRPC Round-Robin"| PDP
     WORK["authz-worker (2..10 Replicas)\nKafka Projector, SKIP LOCKED Reaper, Audit"]
 
     PDP & CTRL & WORK --> PG[("PostgreSQL 16+ HA\n(Primary RW + Read Replicas RO)")]
