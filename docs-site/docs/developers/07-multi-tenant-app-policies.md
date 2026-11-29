@@ -3,6 +3,9 @@ id: multi-tenant-app-policies
 title: 7. Multi-Tenant App Policies (N:1 Policy Profiles)
 ---
 
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
 # Multi-Tenant App Policies & App-Level Shared Entities
 
 While each registered **Application** is a top-level tenant of Sentinel RBAC v3, SaaS applications frequently serve **their own sub-tenants** (customers, organizations, or workspaces) that need different authorization rules.
@@ -93,17 +96,62 @@ curl -X PUT http://localhost:8080/api/v1/apps/app_brand_dam/tenants/tenant_globe
 
 Pass optional `tenantId` on `/authorize/can`, `/authorize/can-batch`, `/authorize/permissions`, or `/authorize/explain`:
 
-```bash
-curl -X POST http://localhost:8080/api/v1/apps/app_brand_dam/authorize/can \
-  -H "Content-Type: application/json" \
-  -H "X-App-Id: app_brand_dam" \
-  -d '{
-    "tenantId": "tenant_bigbank",
-    "principal": { "type": "User", "id": "alice" },
-    "action": "EditMetadata",
-    "resource": { "type": "Asset", "id": "hero-banner-q4" }
-  }'
+<Tabs groupId="sdk-lang">
+  <TabItem value="dotnet" label=".NET (C#)" default>
+
+```csharp
+var resp = await http.PostAsJsonAsync("/api/v1/apps/app_brand_dam/authorize/can", new
+{
+    tenantId = "tenant_bigbank",
+    principal = new { type = "User", id = "alice" },
+    action = "EditMetadata",
+    resource = new { type = "Asset", id = "hero-banner-q4" }
+});
+resp.EnsureSuccessStatusCode();
+Console.WriteLine(await resp.Content.ReadAsStringAsync());
 ```
+
+  </TabItem>
+  <TabItem value="python" label="Python">
+
+```python
+import requests
+
+resp = requests.post(
+    "http://localhost:8080/api/v1/apps/app_brand_dam/authorize/can",
+    headers={"Content-Type": "application/json", "X-App-Id": "app_brand_dam"},
+    json={
+        "tenantId": "tenant_bigbank",
+        "principal": {"type": "User", "id": "alice"},
+        "action": "EditMetadata",
+        "resource": {"type": "Asset", "id": "hero-banner-q4"},
+    },
+    timeout=3,
+)
+resp.raise_for_status()
+print(resp.json())
+```
+
+  </TabItem>
+  <TabItem value="nodejs" label="Node.js (TypeScript)">
+
+```ts
+const resp = await fetch("http://localhost:8080/api/v1/apps/app_brand_dam/authorize/can", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "X-App-Id": "app_brand_dam" },
+  body: JSON.stringify({
+    tenantId: "tenant_bigbank",
+    principal: { type: "User", id: "alice" },
+    action: "EditMetadata",
+    resource: { type: "Asset", id: "hero-banner-q4" },
+  }),
+});
+if (!resp.ok) throw new Error(await resp.text());
+console.log(await resp.json());
+```
+
+  </TabItem>
+</Tabs>
 
 The response includes both `policyId` and `tenantId` so callers and audit logs can trace exactly which policy profile evaluated the decision:
 

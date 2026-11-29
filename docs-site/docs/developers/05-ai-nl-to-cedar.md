@@ -3,6 +3,9 @@ id: ai-nl-to-cedar
 title: 5. Plain-English to Cedar Schema & Policy Generator
 ---
 
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
 # Plain-English to Cedar Schema & Policy Authoring
 
 When onboarding a new application or designing an authorization model from scratch, Sentinel RBAC v3 translates plain-English business requirements into **both a compiler-verified Cedar Schema (`.cedarschema`) and Cedar Policies (`.cedar`)**.
@@ -16,14 +19,67 @@ Neither generator endpoint ever saves, versions, or activates policies (`"persis
 ### 1. Stateless Custom Namespace (`POST /api/v1/playground/generate`)
 No pre-registered application required — ideal for prototyping brand-new domains in the **Developer Policy Playground** (`Plain-English to Cedar` tab → **New Custom Namespace**):
 
-```bash
-curl -X POST http://localhost:8080/api/v1/playground/generate \
-  -H "Content-Type: application/json" \
-  -d '{
-    "namespace": "DocVaultApp",
-    "description": "Users in roles '\''Viewer'\'', '\''Editor'\'', and '\''ComplianceAdmin'\'' belong to an organization and have departmentId and region. Documents live inside folders and have departmentId, region, status, and legalHold. Viewers can '\''View'\'' Published documents. Editors can '\''Edit'\'' and '\''Upload'\''. Nobody can Edit or Delete when legalHold is true."
-  }'
+<Tabs groupId="sdk-lang">
+  <TabItem value="dotnet" label=".NET (C#)" default>
+
+```csharp
+using System.Net.Http.Json;
+
+using var http = new HttpClient { BaseAddress = new Uri("http://localhost:8080") };
+var resp = await http.PostAsJsonAsync("/api/v1/playground/generate", new
+{
+    @namespace = "DocVaultApp",
+    description = "Users in roles 'Viewer', 'Editor', and 'ComplianceAdmin' belong to an organization and have departmentId and region. Documents live inside folders and have departmentId, region, status, and legalHold. Viewers can 'View' Published documents. Editors can 'Edit' and 'Upload'. Nobody can Edit or Delete when legalHold is true."
+});
+resp.EnsureSuccessStatusCode();
+Console.WriteLine(await resp.Content.ReadAsStringAsync());
 ```
+
+  </TabItem>
+  <TabItem value="python" label="Python">
+
+```python
+import requests
+
+resp = requests.post(
+    "http://localhost:8080/api/v1/playground/generate",
+    json={
+        "namespace": "DocVaultApp",
+        "description": (
+            "Users in roles 'Viewer', 'Editor', and 'ComplianceAdmin' belong to an organization "
+            "and have departmentId and region. Documents live inside folders and have departmentId, "
+            "region, status, and legalHold. Viewers can 'View' Published documents. Editors can 'Edit' "
+            "and 'Upload'. Nobody can Edit or Delete when legalHold is true."
+        ),
+    },
+    timeout=10,
+)
+resp.raise_for_status()
+draft = resp.json()
+print("Schema:\n", draft["generatedSchema"])
+print("Policies:\n", draft["generatedPolicies"])
+```
+
+  </TabItem>
+  <TabItem value="nodejs" label="Node.js (TypeScript)">
+
+```ts
+const resp = await fetch("http://localhost:8080/api/v1/playground/generate", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    namespace: "DocVaultApp",
+    description:
+      "Users in roles 'Viewer', 'Editor', and 'ComplianceAdmin' belong to an organization and have departmentId and region. Documents live inside folders and have departmentId, region, status, and legalHold. Viewers can 'View' Published documents. Editors can 'Edit' and 'Upload'. Nobody can Edit or Delete when legalHold is true.",
+  }),
+});
+if (!resp.ok) throw new Error(await resp.text());
+const draft = await resp.json();
+console.log(draft.generatedSchema, "\n---\n", draft.generatedPolicies);
+```
+
+  </TabItem>
+</Tabs>
 
 ### 2. Registered Application (`POST /api/v1/apps/{appId}/policies/generate`)
 Grounded in an existing application's namespace (and optionally its active schema when `useExistingSchema: true`):

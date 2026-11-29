@@ -3,12 +3,17 @@ id: integrating-can-and-permissions
 title: 3. Integrating /can, /permissions & gRPC
 ---
 
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
 # Integrating `/can`, `/permissions`, & Internal gRPC
 
 ## 1. Point Validation: `POST /api/v1/apps/{appId}/authorize/can`
 Use `/can` inside API controllers, middleware, or command handlers before executing an operation on an asset.
 
-### .NET HttpClient Integration Example
+<Tabs groupId="sdk-lang">
+  <TabItem value="dotnet" label=".NET (C#)" default>
+
 ```csharp
 public sealed class SentinelAuthzClient(HttpClient http, string appId)
 {
@@ -16,6 +21,7 @@ public sealed class SentinelAuthzClient(HttpClient http, string appId)
         string userId,
         string action,
         string assetId,
+        string? tenantId = null,
         IReadOnlyDictionary<string, object?>? context = null,
         CancellationToken ct = default)
     {
@@ -23,6 +29,7 @@ public sealed class SentinelAuthzClient(HttpClient http, string appId)
             $"/api/v1/apps/{appId}/authorize/can",
             new
             {
+                tenantId,
                 principal = new { type = "User", id = userId },
                 action,
                 resource = new { type = "Asset", id = assetId },
@@ -35,9 +42,86 @@ public sealed class SentinelAuthzClient(HttpClient http, string appId)
             throw new UnauthorizedAccessException($"User '{userId}' cannot '{action}' Asset '{assetId}'.");
     }
 
-    private sealed record CanDecisionDto(bool Allowed, long PolicyVersion, string[] DeterminingPolicies);
+    private sealed record CanDecisionDto(bool Allowed, string PolicyId, long PolicyVersion, string[] DeterminingPolicies);
 }
 ```
+
+  </TabItem>
+  <TabItem value="python" label="Python">
+
+```python
+import requests
+
+class SentinelAuthzClient:
+    def __init__(self, base_url: str, app_id: str):
+        self.base_url = base_url.rstrip("/")
+        self.app_id = app_id
+
+    def ensure_authorized(
+        self,
+        user_id: str,
+        action: str,
+        asset_id: str,
+        tenant_id: str | None = None,
+        context: dict | None = None,
+    ) -> dict:
+        resp = requests.post(
+            f"{self.base_url}/api/v1/apps/{self.app_id}/authorize/can",
+            headers={"Content-Type": "application/json", "X-App-Id": self.app_id},
+            json={
+                "tenantId": tenant_id,
+                "principal": {"type": "User", "id": user_id},
+                "action": action,
+                "resource": {"type": "Asset", "id": asset_id},
+                "context": context,
+            },
+            timeout=3,
+        )
+        resp.raise_for_status()
+        decision = resp.json()
+        if not decision.get("allowed"):
+            raise PermissionError(f"User '{user_id}' cannot '{action}' Asset '{asset_id}'.")
+        return decision
+```
+
+  </TabItem>
+  <TabItem value="nodejs" label="Node.js (TypeScript)">
+
+```ts
+export class SentinelAuthzClient {
+  constructor(private readonly baseUrl: string, private readonly appId: string) {}
+
+  async ensureAuthorized(
+    userId: string,
+    action: string,
+    assetId: string,
+    tenantId?: string,
+    context?: Record<string, unknown>
+  ) {
+    const resp = await fetch(`${this.baseUrl}/api/v1/apps/${this.appId}/authorize/can`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-App-Id": this.appId },
+      body: JSON.stringify({
+        tenantId,
+        principal: { type: "User", id: userId },
+        action,
+        resource: { type: "Asset", id: assetId },
+        context,
+      }),
+    });
+
+    if (!resp.ok) throw new Error(`Authz API error: ${resp.status}`);
+    const decision = (await resp.json()) as { allowed: boolean; policyId: string; policyVersion: number };
+    if (!decision.allowed) {
+      throw new Error(`Forbidden: User '${userId}' cannot '${action}' Asset '${assetId}'.`);
+    }
+    return decision;
+  }
+}
+```
+
+  </TabItem>
+</Tabs>
 
 ## 2. UI Action Discovery: `POST /api/v1/apps/{appId}/authorize/permissions`
 When rendering an Asset Detail screen in your application frontend, call `/permissions` to retrieve **all permitted actions** a user holds on that resource in a **single sub-millisecond evaluation** (along with optional `denied` reasons to display disabled-button tooltips):

@@ -15,6 +15,18 @@ const sidebars: SidebarsConfig = {
         'developers/ai-nl-to-cedar',
         'developers/m2m-and-temporary-roles',
         'developers/multi-tenant-app-policies',
+        {
+          type: 'category',
+          label: 'API Entities Reference',
+          collapsed: false,
+          items: [
+            'developers/api-entities/api-entities-applications',
+            'developers/api-entities/api-entities-schemas-policies',
+            'developers/api-entities/api-entities-tenants',
+            'developers/api-entities/api-entities-principals-roles',
+            'developers/api-entities/api-entities-audit-decisions',
+          ],
+        },
       ],
     },
   ],
