@@ -14,6 +14,7 @@ const sidebars: SidebarsConfig = {
         'developers/debugging-explain-and-playground',
         'developers/ai-nl-to-cedar',
         'developers/m2m-and-temporary-roles',
+        'developers/multi-tenant-app-policies',
       ],
     },
     {

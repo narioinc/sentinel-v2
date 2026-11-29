@@ -55,7 +55,37 @@ helm upgrade --install sentinel-rbac ./deploy/helm/rbac-v3 \
   -f prod-values.yaml
 ```
 
+## Exposing the Two Standalone UI Apps
+
+Because **Admin Portal** (`apps/admin-portal`) is internal-only and **Policy Playground** (`apps/policy-playground`) is developer-facing, the Helm chart deploys them as separate Deployments, Services, and optional Ingresses (`adminIngress` vs. `playgroundIngress`).
+
+Both UI containers include built-in nginx `/api/` reverse-proxy templates automatically wired by the Helm chart (`CONTROL_API_URL` and `PDP_API_URL`), so they work seamlessly behind Ingress, LoadBalancer, or NodePort:
+
+```yaml
+adminUi:
+  enabled: true
+  replicaCount: 2
+  serviceType: ClusterIP # or NodePort (with nodePort: 30080) for local Minikube checks
+
+playgroundUi:
+  enabled: true
+  replicaCount: 2
+  serviceType: ClusterIP # or NodePort (with nodePort: 30081) for local Minikube checks
+
+adminIngress:
+  enabled: true
+  className: "internal-nginx"
+  host: "admin.authz.internal"
+  annotations:
+    nginx.ingress.kubernetes.io/whitelist-source-range: "10.0.0.0/8,172.16.0.0/12"
+
+playgroundIngress:
+  enabled: true
+  className: "external-nginx"
+  host: "playground.authz.dev.platform.io"
+```
+
 ## Optional Modes
-* **REST-Only Entity Sync (No Kafka)**: Set `kafka.enabled: false` and `externalKafka.enabled: false`—`authz-worker` cleanly skips starting `KafkaAssetEventConsumer`.
+* **REST-Only Entity Sync (No Kafka)**: Set `kafka.enabled: false` and `externalKafka.enabled: false`—`authz-worker` cleanly skips starting `KafkaAssetEventConsumer` and the System Health Dashboard reports Kafka as `Disabled`.
 * **No Redis Mode**: Set `redis.enabled: false` and `externalRedis.enabled: false`—pods run with local L1 `HybridCache` and 15-second PostgreSQL active-version watermark polling.
-* **Self-Contained Dev/Preview Namespace**: Pass `--set postgresql.enabled=true --set redis.enabled=true --set kafka.enabled=true` to provision in-cluster subchart dependencies automatically.
+* **Self-Contained Dev/Minikube Cluster**: Pass `--set postgresql.enabled=true --set redis.enabled=true --set kafka.enabled=false --set externalKafka.enabled=false --set aiAuthoring.enabled=false --set auth.enableDevHeaders=true --set adminUi.serviceType=NodePort --set adminUi.nodePort=30080 --set playgroundUi.serviceType=NodePort --set playgroundUi.nodePort=30081` to spin up a complete local preview in seconds.

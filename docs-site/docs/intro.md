@@ -18,7 +18,7 @@ flowchart LR
 ## Choose Your Track
 
 ### 1. [Developer Integration Guide](./developers/quickstart)
-For application engineers registering their application on the platform, authoring **RBAC**, **ABAC**, or **hierarchical container** policies in Cedar, integrating `/can` and `/permissions` into backends/UIs, testing rules in the **Visual Decision Tree Playground**, generating policies from plain English, and enabling **App-to-App (M2M)** or **Temporary Just-in-Time (JIT)** roles.
+For application engineers registering their application on the platform, authoring **RBAC**, **ABAC**, or **hierarchical container** policies in Cedar, integrating `/can` and `/permissions` into backends/UIs, configuring **N:1 Multi-Tenant App Policy Profiles** with app-level (`_app`) shared entities/roles, editing and testing schemas + policies in the standalone **Developer Policy Playground**, generating schemas and policies from plain English, and enabling **App-to-App (M2M)** or **Temporary Just-in-Time (JIT)** roles.
 
 ### 2. [Cloud & Platform Administrator Guide](./administrators/architecture-and-clustering)
-For DevOps, SRE, and Platform Administrators deploying Sentinel RBAC v3 in **Kubernetes** (using the Bring-Your-Own-Infrastructure Helm chart with existing PostgreSQL, Redis, and Apache Kafka) or **Clustered Docker Compose**, operating the **Platform Administrator React Portal**, executing zero-downtime policy rollbacks, and maintaining distroless chiseled containers and SIEM audit pipelines.
+For DevOps, SRE, and Platform Administrators deploying Sentinel RBAC v3 in **Kubernetes** (using the Bring-Your-Own-Infrastructure Helm chart with separate internal/developer UI exposure) or **Clustered Docker Compose**, operating the internal **Platform Administrator Portal** (Policy Profiles, instant rollbacks, App Tenants, **Global Audit Trail**, and **System Health Dashboard**), and maintaining distroless chiseled containers and SIEM audit pipelines.
