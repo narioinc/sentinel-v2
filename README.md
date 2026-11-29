@@ -1,16 +1,21 @@
-# Sentinel RBAC v3 — Multi-Tenant Cedar Authorization Platform (.NET 10)
+<p align="center">
+  <img src="./assets/branding/sentinel-poster.jpg" alt="Sentinel — Multi-Tenant Cedar Authorization Platform" width="100%" />
+</p>
+
+# Sentinel — Multi-Tenant Cedar Authorization Platform (.NET 10)
 
 A high-availability, sub-millisecond multi-tenant authorization service built on **.NET 10** and **AWS Cedar** (`MonoCloud.Cedar` native Rust FFI) for Platform-as-a-Service (PaaS) ecosystems consuming shared **Asset Management Services**.
 
 ## Key Capabilities
 
-* **Per-Application Isolated Cedar Policies**: Each registered application (`AppId`) submits its own `.cedarschema` and `.cedar` DSL (`RBAC`, `ABAC`, or transitive `Folder`/`Asset` container hierarchies) with zero cross-tenant contention.
-* **Sub-Millisecond Runtime & Diagnostic APIs**:
+* **Per-Application & N:1 Multi-Tenant Cedar Policies**: Each registered application (`AppId`) owns a Cedar namespace and supports both single-policy (`default`) and **N:1 Named Policy Profiles** assigned across sub-tenants (`AppTenant`), with **fail-closed denial** for unregistered/suspended tenants and **app-level (`_app`) shared roles & entities**.
+* **Sub-Millisecond Runtime, Diagnostic & Discovery APIs**:
   * `POST /api/v1/apps/{appId}/authorize/can` & `/can-batch` (+ internal gRPC `CheckCan` / `CheckCanBatch`)
   * `POST /api/v1/apps/{appId}/authorize/permissions` — Discovers all permitted actions a principal holds on a resource in a single hydrated pass.
-  * `POST /api/v1/apps/{appId}/authorize/explain` — Per-policy permit/forbid override trace, hydrated entity provenance, and `draftPolicies` dry-run testing.
-  * `POST /api/v1/playground/evaluate` — Stateless sandbox returning a hierarchical **Cedar AST Decision Tree**.
-  * `POST /api/v1/apps/{appId}/policies/generate` — Non-mutating Plain-English-to-Cedar generator (`persisted: false`, compiler-verified via `MonoCloud.Cedar`).
+  * `POST /api/v1/apps/{appId}/authorize/explain` — Per-policy permit/forbid override trace, hydrated entity provenance, and `draftPolicies`/`draftSchema` dry-run testing.
+  * `POST /api/v1/playground/evaluate` & `POST /api/v1/playground/generate` — Stateless sandbox returning a hierarchical **Cedar AST Decision Tree** and compiler-verified **Plain-English to Cedar Schema + Policies**.
+  * `GET /api/v1/admin/audit-trail` & `GET /api/v1/admin/health/components` — Unified cross-app audit trail and live component health probes.
+  * **Built-in API Docs**: Interactive REST **Swagger UI** (`/swagger`, `/openapi/v1.json`), **gRPC Server Reflection** (`:8081`), and browser **gRPC Reference** (`/grpc-docs`, `/grpc-docs/authz.proto`).
 * **API-Managed Immutable Versioning & Instant Rollback**: Monotonic server-allocated versions (`v1..vN`) with O(1) rollback/activation across clustered pods via Redis Pub/Sub (`< 50 ms`).
 * **Non-User M2M Principals & Zero-Drift Temporary JIT Roles**: Supports `ServicePrincipal` daemons, cross-app `ExternalApp` M2M callers, and short-lived temporary user roles enforced at wall-clock microsecond precision (`0 ms` stale window).
 * **Two Standalone, Independently Deployed React 19 Apps & Docusaurus Portal**:

@@ -4,9 +4,11 @@ slug: /
 title: Sentinel RBAC v3 Documentation
 ---
 
-# Sentinel RBAC v3 Authorization Platform
+# Sentinel Authorization Platform
 
-**Sentinel RBAC v3** is a multi-tenant, sub-millisecond Fine-Grained Authorization (FGA) platform built on **.NET 10** and **AWS Cedar** (`MonoCloud.Cedar` native Rust FFI), designed for Platform-as-a-Service (PaaS) ecosystems consuming shared **Asset Management Services**.
+![Sentinel — Multi-Tenant Cedar Authorization Platform](/img/sentinel-poster.jpg)
+
+**Sentinel** is a multi-tenant, sub-millisecond Fine-Grained Authorization (FGA) platform built on **.NET 10** and **AWS Cedar** (`MonoCloud.Cedar` native Rust FFI), designed for Platform-as-a-Service (PaaS) ecosystems consuming shared **Asset Management Services**.
 
 ```mermaid
 flowchart LR

@@ -39,8 +39,16 @@ const config: Config = {
     ],
   ],
   themeConfig: {
+    colorMode: {
+      defaultMode: 'light',
+      respectPrefersColorScheme: true,
+    },
     navbar: {
-      title: 'Sentinel RBAC v3',
+      title: 'SENTINEL',
+      logo: {
+        alt: 'Sentinel Prism Gate Logo',
+        src: 'img/logo.svg',
+      },
       items: [
         {
           to: '/',

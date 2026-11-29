@@ -1,16 +1,75 @@
+/* Sentinel — Prism Gate Color Scheme
+ * Primary:   Cobalt Blue   #2563EB
+ * Secondary: Deep Violet   #7C3AED
+ * Accent:    Emerald Mint  #059669
+ * Light BG:  Alabaster     #F8FAFC
+ * Ink:       Dark Slate    #0F172A
+ */
+
 :root {
-  --ifm-color-primary: #4338ca;
-  --ifm-color-primary-dark: #3730a3;
-  --ifm-color-primary-darker: #312e81;
-  --ifm-color-primary-light: #4f46e5;
-  --ifm-color-primary-lighter: #6366f1;
+  --ifm-color-primary: #2563eb;
+  --ifm-color-primary-dark: #1d4ed8;
+  --ifm-color-primary-darker: #1e40af;
+  --ifm-color-primary-darkest: #1e3a8a;
+  --ifm-color-primary-light: #3b82f6;
+  --ifm-color-primary-lighter: #60a5fa;
+  --ifm-color-primary-lightest: #dbeafe;
+
+  --sentinel-violet: #7c3aed;
+  --sentinel-mint: #059669;
+  --sentinel-slate: #0f172a;
+
+  --ifm-background-color: #f8fafc;
+  --ifm-background-surface-color: #ffffff;
+  --ifm-font-color-base: #0f172a;
+  --ifm-heading-color: #0f172a;
+  --ifm-navbar-background-color: #ffffff;
+  --ifm-navbar-shadow: 0 1px 0 0 #e2e8f0;
+  --ifm-footer-background-color: #0f172a;
+  --ifm-footer-color: #cbd5e1;
+  --ifm-footer-link-color: #93c5fd;
   --ifm-code-font-size: 92%;
+  --docusaurus-highlighted-code-line-bg: rgba(37, 99, 235, 0.08);
 }
 
 [data-theme='dark'] {
-  --ifm-color-primary: #818cf8;
-  --ifm-color-primary-dark: #6366f1;
-  --ifm-color-primary-darker: #4f46e5;
-  --ifm-color-primary-light: #a5b4fc;
-  --ifm-color-primary-lighter: #c7d2fe;
+  --ifm-color-primary: #60a5fa;
+  --ifm-color-primary-dark: #3b82f6;
+  --ifm-color-primary-darker: #2563eb;
+  --ifm-color-primary-darkest: #1d4ed8;
+  --ifm-color-primary-light: #93c5fd;
+  --ifm-color-primary-lighter: #bfdbfe;
+  --ifm-color-primary-lightest: #dbeafe;
+
+  --sentinel-violet: #a78bfa;
+  --sentinel-mint: #34d399;
+
+  --ifm-background-color: #0b1120;
+  --ifm-background-surface-color: #111827;
+  --ifm-navbar-background-color: #0f172a;
+  --ifm-navbar-shadow: 0 1px 0 0 #1e293b;
+  --ifm-footer-background-color: #070b14;
+  --docusaurus-highlighted-code-line-bg: rgba(96, 165, 250, 0.14);
+}
+
+/* Prism Gate subtle gradient accent bar on top of navbar */
+.navbar {
+  border-top: 3px solid transparent;
+  border-image: linear-gradient(90deg, #2563eb 0%, #7c3aed 55%, #059669 100%) 1;
+}
+
+.navbar__title {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.menu__link--active:not(.menu__link--sublist) {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.10), rgba(124, 58, 237, 0.06));
+  border-left: 3px solid var(--ifm-color-primary);
+  font-weight: 600;
+}
+
+.alert--tip,
+.theme-admonition-tip {
+  border-left-color: var(--sentinel-mint);
 }

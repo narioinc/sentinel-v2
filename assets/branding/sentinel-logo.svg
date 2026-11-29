@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="prismCobalt" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="prismMint" x1="28" y1="32" x2="56" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <polygon points="32,4 56,18 56,46 32,60 8,46 8,18" fill="#F8FAFC" stroke="url(#prismCobalt)" stroke-width="3.5" stroke-linejoin="round"/>
+  <polygon points="32,10 14,20.5 14,43.5 32,54 32,32" fill="#2563EB" fill-opacity="0.14"/>
+  <polygon points="32,10 50,20.5 50,43.5 32,54 32,32" fill="#7C3AED" fill-opacity="0.14"/>
+  <path d="M32 10V32M32 32L14 20.5M32 32L50 20.5" stroke="url(#prismCobalt)" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M32 32L47 41" stroke="url(#prismMint)" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M32 32L17 41" stroke="#0F172A" stroke-width="2.5" stroke-linecap="round" stroke-opacity="0.75"/>
+  <circle cx="32" cy="32" r="5.5" fill="url(#prismCobalt)" stroke="#FFFFFF" stroke-width="2"/>
+  <circle cx="47" cy="41" r="3.5" fill="#059669"/>
+  <circle cx="17" cy="41" r="2.8" fill="#0F172A"/>
+</svg>
