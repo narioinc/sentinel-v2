@@ -91,16 +91,16 @@ services:
 
   platform-admin-portal:
     build:
-      context: ../../ui
-      dockerfile: platform-admin-portal/Dockerfile
+      context: ../../apps/admin-portal
+      dockerfile: Dockerfile
     ports:
       - "3000:8080"
     restart: unless-stopped
 
   policy-playground:
     build:
-      context: ../../ui
-      dockerfile: policy-playground/Dockerfile
+      context: ../../apps/policy-playground
+      dockerfile: Dockerfile
     ports:
       - "3001:8080"
     restart: unless-stopped

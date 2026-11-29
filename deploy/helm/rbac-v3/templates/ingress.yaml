@@ -1,0 +1,77 @@
+{{- $full := include "rbac-v3.fullname" . -}}
+{{- if and .Values.adminUi.enabled .Values.adminIngress.enabled }}
+# Internal-Only Ingress for Platform Administrator Portal
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}-admin-internal-ingress
+  labels:
+    {{- include "rbac-v3.labels" . | nindent 4 }}
+    exposure: internal-only
+  {{- with .Values.adminIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.adminIngress.className }}
+  rules:
+    - host: {{ .Values.adminIngress.host }}
+      http:
+        paths:
+          - path: /api/v1/admin
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-control-svc
+                port:
+                  number: 8080
+          - path: /api/v1/apps
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-control-svc
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-admin-ui-svc
+                port:
+                  number: 8080
+---
+{{- end }}
+{{- if and .Values.playgroundUi.enabled .Values.playgroundIngress.enabled }}
+# Developer-Facing Ingress for Policy Playground (No Admin Control Plane routes exposed!)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}-playground-dev-ingress
+  labels:
+    {{- include "rbac-v3.labels" . | nindent 4 }}
+    exposure: developer-facing
+  {{- with .Values.playgroundIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.playgroundIngress.className }}
+  rules:
+    - host: {{ .Values.playgroundIngress.host }}
+      http:
+        paths:
+          - path: /api/v1/playground
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-pdp-svc
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-playground-ui-svc
+                port:
+                  number: 8080
+{{- end }}

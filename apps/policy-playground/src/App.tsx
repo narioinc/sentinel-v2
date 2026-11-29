@@ -1,0 +1,466 @@
+import React, { useMemo, useState } from "react";
+import Editor from "@monaco-editor/react";
+import { ReactFlow, Background, Controls, Node, Edge, Position } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { Play, GitBranch, CheckCircle2, XCircle, Sparkles, ArrowRight } from "lucide-react";
+import {
+  registerCedarLanguage,
+  DecisionTreeNodeDto,
+  PlaygroundEvaluateResponse,
+  GenerateCedarResponse
+} from "./cedar";
+
+const API_BASE = (import.meta as any).env?.VITE_API_BASE || "";
+
+interface Preset {
+  name: string;
+  namespace: string;
+  policies: string;
+  principalType: string;
+  principalId: string;
+  roles: string;
+  principalAttrs: string;
+  resourceType: string;
+  resourceId: string;
+  resourceAttrs: string;
+  action: string;
+}
+
+const PRESETS: Preset[] = [
+  {
+    name: "1. RBAC + Legal-Hold Forbid Override",
+    namespace: "FleetMediaApp",
+    policies: `@id("editor-dept-edit")\npermit (\n  principal in FleetMediaApp::Role::"Editor",\n  action in [FleetMediaApp::Action::"View", FleetMediaApp::Action::"Edit"],\n  resource is FleetMediaApp::Asset\n)\nwhen {\n  principal.departmentId == resource.departmentId &&\n  resource.status == "Draft"\n};\n\n@id("legal-hold-forbid")\nforbid (\n  principal,\n  action in [FleetMediaApp::Action::"Edit", FleetMediaApp::Action::"Delete"],\n  resource is FleetMediaApp::Asset\n)\nwhen {\n  resource.legalHold == true\n};`,
+    principalType: "User",
+    principalId: "alice",
+    roles: "Editor",
+    principalAttrs: '{\n  "departmentId": "dept_eng"\n}',
+    resourceType: "Asset",
+    resourceId: "ast_404",
+    resourceAttrs: '{\n  "departmentId": "dept_eng",\n  "status": "Draft",\n  "legalHold": true\n}',
+    action: "Edit"
+  },
+  {
+    name: "2. Pure ABAC Clearance & Region Match",
+    namespace: "GridTelemetryApp",
+    policies: `@id("abac-clearance-read")\npermit (\n  principal is GridTelemetryApp::Operator,\n  action == GridTelemetryApp::Action::"ReadTelemetry",\n  resource is GridTelemetryApp::SubstationAsset\n)\nwhen {\n  principal.clearanceLevel >= resource.classificationLevel &&\n  principal.region == resource.region\n};`,
+    principalType: "Operator",
+    principalId: "op_19",
+    roles: "",
+    principalAttrs: '{\n  "clearanceLevel": 4,\n  "region": "us-east"\n}',
+    resourceType: "SubstationAsset",
+    resourceId: "sub_09",
+    resourceAttrs: '{\n  "classificationLevel": 3,\n  "region": "us-east"\n}',
+    action: "ReadTelemetry"
+  },
+  {
+    name: "3. App-to-App (M2M) ExternalApp Check",
+    namespace: "MediaVaultApp",
+    policies: `@id("m2m-analytics-sync")\npermit (\n  principal is MediaVaultApp::ExternalApp,\n  action == MediaVaultApp::Action::"ReadMetadata",\n  resource is MediaVaultApp::Asset\n)\nwhen {\n  principal in MediaVaultApp::Role::"CrossAppAnalytics" &&\n  resource.classification != "Restricted"\n};`,
+    principalType: "ExternalApp",
+    principalId: "app_analytics_02",
+    roles: "CrossAppAnalytics",
+    principalAttrs: "{}",
+    resourceType: "Asset",
+    resourceId: "keynote_2026",
+    resourceAttrs: '{\n  "classification": "Internal"\n}',
+    action: "ReadMetadata"
+  }
+];
+
+function buildDecisionFlowGraph(
+  root: DecisionTreeNodeDto,
+  finalAllowed: boolean,
+  onSelectNode: (n: DecisionTreeNodeDto) => void
+): { nodes: Node[]; edges: Edge[] } {
+  const nodes: Node[] = [];
+  const edges: Edge[] = [];
+  let leafIndex = 0;
+
+  function walk(node: DecisionTreeNodeDto, depth: number): number {
+    const children = node.children ?? [];
+    let x: number;
+
+    if (children.length === 0) {
+      x = leafIndex * 290;
+      leafIndex += 1;
+    } else {
+      const xs = children.map((child) => {
+        const cx = walk(child, depth + 1);
+        const activeColor = finalAllowed ? "#059669" : "#dc2626";
+        edges.push({
+          id: `${node.nodeId}->${child.nodeId}`,
+          source: node.nodeId,
+          target: child.nodeId,
+          animated: child.isOnCausalPath,
+          style: {
+            stroke: child.isOnCausalPath ? activeColor : "#cbd5e1",
+            strokeWidth: child.isOnCausalPath ? 3 : 1.5
+          }
+        });
+        return cx;
+      });
+      x = (Math.min(...xs) + Math.max(...xs)) / 2;
+    }
+
+    const border = node.isOnCausalPath
+      ? finalAllowed
+        ? "2px solid #059669"
+        : "2px solid #dc2626"
+      : "1px solid #cbd5e1";
+
+    const background = node.isOnCausalPath
+      ? finalAllowed
+        ? "#ecfdf5"
+        : "#fef2f2"
+      : node.evaluatedResult
+      ? "#fffbeb"
+      : "#f8fafc";
+
+    nodes.push({
+      id: node.nodeId,
+      position: { x, y: depth * 135 },
+      sourcePosition: Position.Bottom,
+      targetPosition: Position.Top,
+      data: {
+        label: (
+          <div onClick={() => onSelectNode(node)} className="text-left text-xs space-y-1 cursor-pointer">
+            <div className="flex items-center justify-between gap-2 font-bold">
+              <span className="text-[10px] uppercase tracking-wider text-slate-500">{node.nodeType}</span>
+              <span className={node.evaluatedResult ? "text-emerald-700" : "text-rose-700"}>
+                {node.evaluatedResult ? "TRUE" : "FALSE"}
+              </span>
+            </div>
+            <div className="font-mono text-[11px] text-slate-900 break-words leading-snug">{node.label}</div>
+            {node.resolvedValues && Object.keys(node.resolvedValues).length > 0 && (
+              <div className="text-[10px] font-mono bg-white/80 border border-slate-200 rounded px-1.5 py-0.5 text-slate-600 truncate">
+                {JSON.stringify(node.resolvedValues)}
+              </div>
+            )}
+          </div>
+        )
+      },
+      style: { width: 260, borderRadius: 12, padding: 10, border, background }
+    });
+
+    return x;
+  }
+
+  walk(root, 0);
+  return { nodes, edges };
+}
+
+export const PolicyPlaygroundApp: React.FC = () => {
+  const [mode, setMode] = useState<"sandbox" | "nl-generator">("sandbox");
+  const [presetIdx, setPresetIdx] = useState(0);
+  const [namespace, setNamespace] = useState(PRESETS[0].namespace);
+  const [policies, setPolicies] = useState(PRESETS[0].policies);
+  const [principalType, setPrincipalType] = useState(PRESETS[0].principalType);
+  const [principalId, setPrincipalId] = useState(PRESETS[0].principalId);
+  const [roles, setRoles] = useState(PRESETS[0].roles);
+  const [principalAttrs, setPrincipalAttrs] = useState(PRESETS[0].principalAttrs);
+  const [resourceType, setResourceType] = useState(PRESETS[0].resourceType);
+  const [resourceId, setResourceId] = useState(PRESETS[0].resourceId);
+  const [resourceAttrs, setResourceAttrs] = useState(PRESETS[0].resourceAttrs);
+  const [action, setAction] = useState(PRESETS[0].action);
+
+  const [result, setResult] = useState<PlaygroundEvaluateResponse | null>(null);
+  const [selectedNode, setSelectedNode] = useState<DecisionTreeNodeDto | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  // Plain-English to Cedar Authoring State
+  const [targetAppId, setTargetAppId] = useState("app_brand_dam");
+  const [nlPrompt, setNlPrompt] = useState(
+    "Users in roles 'Viewer', 'Editor', and 'ComplianceOfficer' have a 'departmentId' attribute. Assets live inside folders and have 'departmentId', 'status' ('Published' or 'Draft'), and 'legalHold' (boolean). Viewers can 'View' and 'Download' Published assets in their department. Editors can 'View', 'Upload', and 'Edit' assets in their department. Nobody can Edit or Delete when legalHold is true."
+  );
+  const [nlResult, setNlResult] = useState<GenerateCedarResponse | null>(null);
+  const [nlLoading, setNlLoading] = useState(false);
+
+  const applyPreset = (idx: number) => {
+    const p = PRESETS[idx];
+    setPresetIdx(idx);
+    setNamespace(p.namespace);
+    setPolicies(p.policies);
+    setPrincipalType(p.principalType);
+    setPrincipalId(p.principalId);
+    setRoles(p.roles);
+    setPrincipalAttrs(p.principalAttrs);
+    setResourceType(p.resourceType);
+    setResourceId(p.resourceId);
+    setResourceAttrs(p.resourceAttrs);
+    setAction(p.action);
+    setResult(null);
+    setSelectedNode(null);
+  };
+
+  const evaluate = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const pAttrs = JSON.parse(principalAttrs || "{}");
+      const rAttrs = JSON.parse(resourceAttrs || "{}");
+      const res = await fetch(`${API_BASE}/api/v1/playground/evaluate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          namespace,
+          policies,
+          schema: null,
+          principal: {
+            type: principalType,
+            id: principalId,
+            roles: roles.split(",").map((s) => s.trim()).filter(Boolean),
+            attributes: pAttrs
+          },
+          action,
+          resource: { type: resourceType, id: resourceId, parents: [], attributes: rAttrs }
+        })
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.detail || body.title || "Evaluation failed");
+      setResult(body);
+      setSelectedNode(body.decisionTree);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Invalid input or Cedar syntax");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const generateFromEnglish = async () => {
+    setNlLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/apps/${targetAppId}/policies/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-App-Id": targetAppId },
+        body: JSON.stringify({ description: nlPrompt, useExistingSchema: false, allowSchemaExtensions: true })
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.detail || "Generation failed");
+      setNlResult(body);
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setNlLoading(false);
+    }
+  };
+
+  const graph = useMemo(
+    () =>
+      result
+        ? buildDecisionFlowGraph(result.decisionTree, result.allowed, setSelectedNode)
+        : { nodes: [], edges: [] },
+    [result]
+  );
+
+  return (
+    <div className="h-screen flex flex-col bg-slate-50">
+      <header className="h-14 bg-indigo-950 text-white px-6 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <GitBranch className="w-5 h-5 text-amber-400" />
+          <span className="font-bold text-base">Sentinel RBAC v3 — Developer Policy Playground</span>
+          <div className="flex items-center gap-1 ml-3 bg-indigo-900/80 p-1 rounded-lg border border-indigo-800">
+            <button
+              onClick={() => setMode("sandbox")}
+              className={`px-2.5 py-1 text-xs font-semibold rounded ${
+                mode === "sandbox" ? "bg-indigo-600 text-white" : "text-indigo-200 hover:text-white"
+              }`}
+            >
+              Decision Tree Sandbox
+            </button>
+            <button
+              onClick={() => setMode("nl-generator")}
+              className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1 ${
+                mode === "nl-generator" ? "bg-indigo-600 text-white" : "text-indigo-200 hover:text-white"
+              }`}
+            >
+              <Sparkles className="w-3 h-3 text-amber-300" /> Plain-English to Cedar
+            </button>
+          </div>
+        </div>
+
+        {mode === "sandbox" && (
+          <select
+            value={presetIdx}
+            onChange={(e) => applyPreset(Number(e.target.value))}
+            className="bg-indigo-900 border border-indigo-700 text-xs rounded-md px-2.5 py-1.5 text-white"
+          >
+            {PRESETS.map((p, i) => (
+              <option key={p.name} value={i}>
+                Preset: {p.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </header>
+
+      {mode === "sandbox" ? (
+        <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200 overflow-hidden">
+          <section className="col-span-4 flex flex-col bg-white">
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">1. Cedar Policy DSL</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-500">Namespace:</span>
+                <input
+                  value={namespace}
+                  onChange={(e) => setNamespace(e.target.value)}
+                  className="border rounded px-2 py-0.5 text-xs font-mono w-32"
+                />
+              </div>
+            </div>
+            <div className="flex-1">
+              <Editor
+                beforeMount={registerCedarLanguage}
+                language="cedar"
+                value={policies}
+                onChange={(v) => setPolicies(v ?? "")}
+                options={{ minimap: { enabled: false }, fontSize: 12.5, wordWrap: "on" }}
+              />
+            </div>
+          </section>
+
+          <section className="col-span-3 p-4 space-y-4 overflow-y-auto bg-white">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 border-b pb-2">
+              2. Principal, Role & Resource
+            </h2>
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold">Principal Type & ID</label>
+              <div className="grid grid-cols-2 gap-2">
+                <input value={principalType} onChange={(e) => setPrincipalType(e.target.value)} className="border rounded-md px-2.5 py-1.5 text-xs font-mono" />
+                <input value={principalId} onChange={(e) => setPrincipalId(e.target.value)} className="border rounded-md px-2.5 py-1.5 text-xs font-mono" />
+              </div>
+              <label className="block text-xs font-semibold">Assigned Roles (comma-separated)</label>
+              <input value={roles} onChange={(e) => setRoles(e.target.value)} className="w-full border rounded-md px-2.5 py-1.5 text-xs font-mono" />
+              <label className="block text-xs font-semibold">Principal Attributes (JSON)</label>
+              <textarea rows={3} value={principalAttrs} onChange={(e) => setPrincipalAttrs(e.target.value)} className="w-full border rounded-md p-2 text-xs font-mono" />
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-slate-200">
+              <label className="block text-xs font-semibold">Resource Type & ID</label>
+              <div className="grid grid-cols-2 gap-2">
+                <input value={resourceType} onChange={(e) => setResourceType(e.target.value)} className="border rounded-md px-2.5 py-1.5 text-xs font-mono" />
+                <input value={resourceId} onChange={(e) => setResourceId(e.target.value)} className="border rounded-md px-2.5 py-1.5 text-xs font-mono" />
+              </div>
+              <label className="block text-xs font-semibold">Resource Attributes (JSON)</label>
+              <textarea rows={4} value={resourceAttrs} onChange={(e) => setResourceAttrs(e.target.value)} className="w-full border rounded-md p-2 text-xs font-mono" />
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-slate-200">
+              <label className="block text-xs font-semibold">Action</label>
+              <input value={action} onChange={(e) => setAction(e.target.value)} className="w-full border rounded-md px-2.5 py-1.5 text-xs font-mono" />
+            </div>
+
+            {errorMsg && <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">{errorMsg}</div>}
+
+            <button
+              onClick={evaluate}
+              disabled={loading}
+              className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm"
+            >
+              <Play className="w-4 h-4" />
+              {loading ? "Evaluating..." : "Evaluate & Render Decision Tree"}
+            </button>
+          </section>
+
+          <section className="col-span-5 flex flex-col bg-slate-50">
+            <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">3. Causal Policy Decision Tree</span>
+              {result && (
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${result.allowed ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
+                  {result.allowed ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+                  {result.allowed ? "ALLOWED" : "DENIED"} · {result.resolutionOutcome} ({result.evaluationDurationMs} ms)
+                </span>
+              )}
+            </div>
+            <div className="flex-1 relative">
+              {result ? (
+                <ReactFlow nodes={graph.nodes} edges={graph.edges} fitView>
+                  <Background />
+                  <Controls />
+                </ReactFlow>
+              ) : (
+                <div className="h-full flex items-center justify-center text-xs text-slate-400 px-8 text-center">
+                  Click "Evaluate & Render Decision Tree" to inspect the causal decision graph.
+                </div>
+              )}
+            </div>
+            {selectedNode && (
+              <div className="p-3 bg-white border-t border-slate-200 text-xs space-y-1 max-h-40 overflow-y-auto">
+                <div className="flex items-center justify-between font-bold">
+                  <span>Selected Node: {selectedNode.nodeType} ({selectedNode.label})</span>
+                  <span className={selectedNode.isOnCausalPath ? "text-indigo-700" : "text-slate-400"}>
+                    {selectedNode.isOnCausalPath ? "ON CAUSAL PATH" : "Non-Determining Branch"}
+                  </span>
+                </div>
+                {selectedNode.detail && <p className="text-slate-600 font-mono text-[11px]">{selectedNode.detail}</p>}
+                {selectedNode.resolvedValues && (
+                  <pre className="bg-slate-50 p-2 rounded border text-[11px] font-mono overflow-x-auto">
+                    {JSON.stringify(selectedNode.resolvedValues, null, 2)}
+                  </pre>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
+        <div className="flex-1 grid grid-cols-12 gap-6 p-6 bg-white">
+          <div className="col-span-5 flex flex-col space-y-3">
+            <h2 className="text-sm font-bold flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-indigo-600" /> Plain-English to Cedar Generator (Preview Only)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Describe your organization, roles, users, resources, and actions. Returns a compiler-verified Cedar policy
+              without applying or modifying live app state.
+            </p>
+            <label className="text-xs font-semibold">Registered App ID</label>
+            <input value={targetAppId} onChange={(e) => setTargetAppId(e.target.value)} className="border rounded-md px-3 py-1.5 text-xs font-mono" />
+            <label className="text-xs font-semibold">Plain-English Policy Description</label>
+            <textarea rows={10} value={nlPrompt} onChange={(e) => setNlPrompt(e.target.value)} className="border rounded-lg p-3 text-xs leading-relaxed" />
+            {errorMsg && <div className="text-xs text-rose-600">{errorMsg}</div>}
+            <button
+              onClick={generateFromEnglish}
+              disabled={nlLoading}
+              className="py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+            >
+              {nlLoading ? "Synthesizing & Compiling..." : "Generate Validated Cedar Policy"}
+            </button>
+          </div>
+          <div className="col-span-7 flex flex-col border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-2.5 bg-slate-50 border-b flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold">Generated Cedar Document</span>
+                {nlResult?.compilerValidated && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                    Cedar Compiler Verified · Not Applied
+                  </span>
+                )}
+              </div>
+              {nlResult && (
+                <button
+                  onClick={() => {
+                    setNamespace(nlResult.namespace);
+                    setPolicies(nlResult.generatedPolicies);
+                    setMode("sandbox");
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded bg-indigo-600 text-white text-xs font-semibold"
+                >
+                  Open in Decision Tree Sandbox <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="flex-1 min-h-[420px]">
+              <Editor
+                beforeMount={registerCedarLanguage}
+                language="cedar"
+                value={nlResult?.generatedPolicies ?? "// Click 'Generate Validated Cedar Policy' to preview"}
+                options={{ readOnly: true, minimap: { enabled: false }, fontSize: 12.5 }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

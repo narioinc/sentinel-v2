@@ -1,5 +1,5 @@
 {
-  "name": "policy-playground",
+  "name": "sentinel-policy-playground",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
-    "@rbac-v3/cedar-monaco-lang": "*",
     "@xyflow/react": "^12.4.2",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",

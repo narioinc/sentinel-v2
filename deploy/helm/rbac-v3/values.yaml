@@ -49,13 +49,19 @@ docsSite:
   enabled: true
   replicaCount: 1
 
-ingress:
+# Separate Ingress exposure: Internal-Only Admin Portal vs Developer-Facing Playground
+adminIngress:
   enabled: false
-  className: "nginx"
-  apiHost: "api.authz.platform.internal"
-  adminHost: "admin.authz.platform.internal"
-  playgroundHost: "playground.authz.platform.internal"
-  docsHost: "docs.authz.platform.internal"
+  className: "internal-nginx"
+  host: "admin.authz.internal"
+  annotations:
+    nginx.ingress.kubernetes.io/whitelist-source-range: "10.0.0.0/8,172.16.0.0/12"
+
+playgroundIngress:
+  enabled: false
+  className: "external-nginx"
+  host: "playground.authz.dev.platform.io"
+  annotations: {}
 
 auth:
   enableDevHeaders: false

@@ -6,7 +6,8 @@
 **/node_modules
 **/dist
 tests/
-ui/
+apps/
+docs-site/
 deploy/
 *.md
 .gemini/

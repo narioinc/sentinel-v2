@@ -57,8 +57,9 @@ TestResult.xml
 nunit-*.xml
 
 # Project build & UI outputs
-ui/**/node_modules/
-ui/**/dist/
+apps/**/node_modules/
+apps/**/dist/
+apps/**/tsconfig.tsbuildinfo
 docs-site/node_modules/
 docs-site/build/
 docs-site/.docusaurus/

@@ -5,13 +5,12 @@ import {
   ShieldCheck,
   History,
   RotateCcw,
-  Sparkles,
   Plus,
   Clock,
   KeyRound,
-  CheckCircle2,
   AlertTriangle,
-  Layers
+  Layers,
+  Lock
 } from "lucide-react";
 import {
   registerCedarLanguage,
@@ -19,9 +18,8 @@ import {
   PolicyVersionSummaryDto,
   PolicyVersionDetailDto,
   ActivationHistoryDto,
-  RoleGrantDto,
-  GenerateCedarResponse
-} from "@rbac-v3/cedar-monaco-lang";
+  RoleGrantDto
+} from "./cedar";
 
 const API_BASE = (import.meta as any).env?.VITE_API_BASE || "";
 const ADMIN_HEADERS = {
@@ -45,12 +43,11 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"versions" | "principals" | "studio">("versions");
+  const [activeTab, setActiveTab] = useState<"versions" | "principals">("versions");
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [diffMode, setDiffMode] = useState<boolean>(true);
   const [viewTarget, setViewTarget] = useState<"policies" | "schema">("policies");
 
-  // Modals & Form States
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [newAppId, setNewAppId] = useState("");
   const [newAppNs, setNewAppNs] = useState("");
@@ -63,12 +60,6 @@ export const App: React.FC = () => {
   const [pubSchema, setPubSchema] = useState("");
   const [pubPolicies, setPubPolicies] = useState("");
   const [pubNotes, setPubNotes] = useState("");
-
-  // NL-to-Cedar Studio state
-  const [nlPrompt, setNlPrompt] = useState(
-    "Users in roles 'Viewer', 'Editor', and 'ComplianceOfficer' have a 'departmentId' attribute. Assets live inside folders and have 'departmentId', 'status' ('Published' or 'Draft'), and 'legalHold' (boolean). Viewers can 'View' and 'Download' Published assets in their department. Editors can 'View', 'Upload', and 'Edit' assets in their department. ComplianceOfficers can perform all actions across the organization, except nobody can Edit or Delete when legalHold is true."
-  );
-  const [nlResult, setNlResult] = useState<GenerateCedarResponse | null>(null);
 
   // Temporary JIT Role state
   const [jitUser, setJitUser] = useState("bob");
@@ -163,15 +154,6 @@ export const App: React.FC = () => {
     }
   });
 
-  const generateMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<GenerateCedarResponse>(`/api/v1/apps/${effectiveAppId}/policies/generate`, {
-        method: "POST",
-        body: JSON.stringify({ description: nlPrompt, useExistingSchema: false, allowSchemaExtensions: true })
-      }),
-    onSuccess: (data) => setNlResult(data)
-  });
-
   const grantTempRoleMutation = useMutation({
     mutationFn: () =>
       apiFetch(`/api/v1/apps/${effectiveAppId}/principals/User/${jitUser}/temporary-roles`, {
@@ -186,13 +168,12 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
-      {/* Top Bar */}
       <header className="h-14 bg-slate-900 text-white px-6 flex items-center justify-between border-b border-slate-800">
         <div className="flex items-center gap-3">
           <ShieldCheck className="w-6 h-6 text-emerald-400" />
           <span className="font-bold tracking-tight text-base">Sentinel RBAC v3</span>
-          <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-            Platform Administrator Console
+          <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700/60">
+            <Lock className="w-3 h-3" /> Internal Platform Administration
           </span>
         </div>
         <button
@@ -204,14 +185,10 @@ export const App: React.FC = () => {
       </header>
 
       <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
-        {/* Left Pane: Registered Applications Directory */}
         <aside className="col-span-3 bg-white p-4 space-y-3 overflow-y-auto">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5" /> Registered Apps ({apps.length})
-            </h2>
-          </div>
-
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5" /> Registered Apps ({apps.length})
+          </h2>
           <div className="space-y-2">
             {apps.map((app) => {
               const selected = app.appId === effectiveAppId;
@@ -254,11 +231,9 @@ export const App: React.FC = () => {
           </div>
         </aside>
 
-        {/* Right Workspace */}
         <main className="col-span-9 flex flex-col bg-white">
           {currentApp ? (
             <>
-              {/* App Header & Sub-Navigation */}
               <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
                 <div>
                   <div className="flex items-center gap-2.5">
@@ -271,30 +246,29 @@ export const App: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {(["versions", "principals", "studio"] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      onClick={() => setActiveTab(tab)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
-                        activeTab === tab
-                          ? "bg-slate-900 text-white"
-                          : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
-                      }`}
-                    >
-                      {tab === "versions" && <History className="w-3.5 h-3.5" />}
-                      {tab === "principals" && <KeyRound className="w-3.5 h-3.5" />}
-                      {tab === "studio" && <Sparkles className="w-3.5 h-3.5" />}
-                      {tab === "versions"
-                        ? "Policy Versions & Rollback"
-                        : tab === "principals"
-                        ? "M2M & Temporary JIT Roles"
-                        : "Plain-English to Cedar"}
-                    </button>
-                  ))}
+                  <button
+                    onClick={() => setActiveTab("versions")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                      activeTab === "versions"
+                        ? "bg-slate-900 text-white"
+                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <History className="w-3.5 h-3.5" /> Policy Versions & Rollback
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("principals")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                      activeTab === "principals"
+                        ? "bg-slate-900 text-white"
+                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" /> M2M & Temporary JIT Roles
+                  </button>
                 </div>
               </div>
 
-              {/* TAB 1: API-Managed Policy Versions & Instant Rollback */}
               {activeTab === "versions" && (
                 <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
                   <div className="col-span-4 p-4 space-y-4 overflow-y-auto">
@@ -359,11 +333,7 @@ export const App: React.FC = () => {
                         {activations.slice(0, 6).map((act) => (
                           <div key={act.activationId} className="text-xs p-2.5 rounded bg-slate-50 border border-slate-200">
                             <div className="flex items-center justify-between font-semibold">
-                              <span
-                                className={
-                                  act.actionType === "Rollback" ? "text-amber-700" : "text-emerald-700"
-                                }
-                              >
+                              <span className={act.actionType === "Rollback" ? "text-amber-700" : "text-emerald-700"}>
                                 {act.actionType}: v{act.fromVersion} → v{act.toVersion}
                               </span>
                               <span className="text-[10px] text-slate-400">{act.actedBy}</span>
@@ -442,7 +412,6 @@ export const App: React.FC = () => {
                 </div>
               )}
 
-              {/* TAB 2: Non-User Principals & Temporary JIT Roles */}
               {activeTab === "principals" && (
                 <div className="p-6 grid grid-cols-12 gap-6">
                   <div className="col-span-5 border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
@@ -529,68 +498,6 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-
-              {/* TAB 3: Stateless Plain-English to Cedar Generator */}
-              {activeTab === "studio" && (
-                <div className="p-6 grid grid-cols-12 gap-6 flex-1">
-                  <div className="col-span-5 flex flex-col space-y-3">
-                    <h3 className="text-sm font-bold flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-indigo-600" /> Plain-English Policy Prompt
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Describe your organization, roles, users, resources, and actions. This endpoint{" "}
-                      <strong>returns the compiler-validated Cedar document only</strong> and never applies it automatically.
-                    </p>
-                    <textarea
-                      rows={10}
-                      value={nlPrompt}
-                      onChange={(e) => setNlPrompt(e.target.value)}
-                      className="w-full border border-slate-300 rounded-lg p-3 text-xs leading-relaxed"
-                    />
-                    <button
-                      onClick={() => generateMutation.mutate()}
-                      disabled={generateMutation.isPending}
-                      className="py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-                    >
-                      {generateMutation.isPending ? "Synthesizing & Type-Checking..." : "Generate Cedar Policy Document"}
-                    </button>
-                  </div>
-
-                  <div className="col-span-7 flex flex-col border border-slate-200 rounded-xl overflow-hidden">
-                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold">Generated Cedar Preview</span>
-                        {nlResult?.compilerValidated && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                            <CheckCircle2 className="w-3 h-3" /> Cedar Compiler Verified · Not Applied
-                          </span>
-                        )}
-                      </div>
-                      {nlResult && (
-                        <button
-                          onClick={() => {
-                            setPubSchema(nlResult.generatedSchema);
-                            setPubPolicies(nlResult.generatedPolicies);
-                            setPubNotes("Generated via Plain-English to Cedar Studio");
-                            setPublishOpen(true);
-                          }}
-                          className="px-2.5 py-1 rounded bg-slate-900 text-white text-xs font-semibold"
-                        >
-                          Review & Publish as v{currentApp.latestVersion + 1}
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex-1 min-h-[380px]">
-                      <Editor
-                        beforeMount={registerCedarLanguage}
-                        language="cedar"
-                        value={nlResult?.generatedPolicies ?? "// Click 'Generate Cedar Policy Document' to preview"}
-                        options={{ readOnly: true, minimap: { enabled: false }, fontSize: 12 }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
             </>
           ) : (
             <div className="flex-1 flex items-center justify-center text-sm text-slate-400">
@@ -600,7 +507,6 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Rollback Confirmation Modal */}
       {rollbackModalOpen && selectedDetail && activeDetail && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
@@ -616,7 +522,7 @@ export const App: React.FC = () => {
               rows={3}
               value={rollbackReason}
               onChange={(e) => setRollbackReason(e.target.value)}
-              placeholder="Mandatory audit reason (e.g., Rolling back regression in v2)..."
+              placeholder="Mandatory audit reason..."
               className="w-full border rounded-lg p-2.5 text-xs"
             />
             <div className="flex justify-end gap-2">
@@ -635,12 +541,11 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Publish New Version Modal (No Client Version Field!) */}
       {publishOpen && currentApp && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl max-w-3xl w-full p-6 space-y-3 shadow-xl">
             <h3 className="text-base font-bold">
-              Publish New Policy Bundle for {currentApp.displayName} (Server will assign v{currentApp.latestVersion + 1})
+              Publish New Policy Bundle for {currentApp.displayName} (Server assigns v{currentApp.latestVersion + 1})
             </h3>
             <input
               value={pubNotes}
@@ -687,7 +592,6 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Register New Application Modal */}
       {registerModalOpen && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl max-w-md w-full p-6 space-y-3 shadow-xl">
