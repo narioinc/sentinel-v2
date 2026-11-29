@@ -15,6 +15,7 @@ const API_BASE = (import.meta as any).env?.VITE_API_BASE || "";
 interface Preset {
   name: string;
   namespace: string;
+  schema: string;
   policies: string;
   principalType: string;
   principalId: string;
@@ -30,6 +31,22 @@ const PRESETS: Preset[] = [
   {
     name: "1. RBAC + Legal-Hold Forbid Override",
     namespace: "FleetMediaApp",
+    schema: `namespace FleetMediaApp {
+  entity Role;
+  entity User in [Role] {
+    departmentId: String
+  };
+  entity Asset {
+    departmentId: String,
+    status: String,
+    legalHold: Bool
+  };
+
+  action "View", "Edit", "Delete" appliesTo {
+    principal: [User],
+    resource: [Asset]
+  };
+}`,
     policies: `@id("editor-dept-edit")\npermit (\n  principal in FleetMediaApp::Role::"Editor",\n  action in [FleetMediaApp::Action::"View", FleetMediaApp::Action::"Edit"],\n  resource is FleetMediaApp::Asset\n)\nwhen {\n  principal.departmentId == resource.departmentId &&\n  resource.status == "Draft"\n};\n\n@id("legal-hold-forbid")\nforbid (\n  principal,\n  action in [FleetMediaApp::Action::"Edit", FleetMediaApp::Action::"Delete"],\n  resource is FleetMediaApp::Asset\n)\nwhen {\n  resource.legalHold == true\n};`,
     principalType: "User",
     principalId: "alice",
@@ -43,6 +60,21 @@ const PRESETS: Preset[] = [
   {
     name: "2. Pure ABAC Clearance & Region Match",
     namespace: "GridTelemetryApp",
+    schema: `namespace GridTelemetryApp {
+  entity Operator {
+    clearanceLevel: Long,
+    region: String
+  };
+  entity SubstationAsset {
+    classificationLevel: Long,
+    region: String
+  };
+
+  action "ReadTelemetry", "DispatchCommand" appliesTo {
+    principal: [Operator],
+    resource: [SubstationAsset]
+  };
+}`,
     policies: `@id("abac-clearance-read")\npermit (\n  principal is GridTelemetryApp::Operator,\n  action == GridTelemetryApp::Action::"ReadTelemetry",\n  resource is GridTelemetryApp::SubstationAsset\n)\nwhen {\n  principal.clearanceLevel >= resource.classificationLevel &&\n  principal.region == resource.region\n};`,
     principalType: "Operator",
     principalId: "op_19",
@@ -56,6 +88,18 @@ const PRESETS: Preset[] = [
   {
     name: "3. App-to-App (M2M) ExternalApp Check",
     namespace: "MediaVaultApp",
+    schema: `namespace MediaVaultApp {
+  entity Role;
+  entity ExternalApp in [Role];
+  entity Asset {
+    classification: String
+  };
+
+  action "ReadMetadata", "ReadAsset" appliesTo {
+    principal: [ExternalApp],
+    resource: [Asset]
+  };
+}`,
     policies: `@id("m2m-analytics-sync")\npermit (\n  principal is MediaVaultApp::ExternalApp,\n  action == MediaVaultApp::Action::"ReadMetadata",\n  resource is MediaVaultApp::Asset\n)\nwhen {\n  principal in MediaVaultApp::Role::"CrossAppAnalytics" &&\n  resource.classification != "Restricted"\n};`,
     principalType: "ExternalApp",
     principalId: "app_analytics_02",
@@ -152,8 +196,12 @@ function buildDecisionFlowGraph(
 
 export const PolicyPlaygroundApp: React.FC = () => {
   const [mode, setMode] = useState<"sandbox" | "nl-generator">("sandbox");
+  const [editorView, setEditorView] = useState<"split" | "policies" | "schema">("split");
+  const [validateSchema, setValidateSchema] = useState(true);
+  const [nlPreviewTab, setNlPreviewTab] = useState<"policies" | "schema">("policies");
   const [presetIdx, setPresetIdx] = useState(0);
   const [namespace, setNamespace] = useState(PRESETS[0].namespace);
+  const [schema, setSchema] = useState(PRESETS[0].schema);
   const [policies, setPolicies] = useState(PRESETS[0].policies);
   const [principalType, setPrincipalType] = useState(PRESETS[0].principalType);
   const [principalId, setPrincipalId] = useState(PRESETS[0].principalId);
@@ -181,6 +229,7 @@ export const PolicyPlaygroundApp: React.FC = () => {
     const p = PRESETS[idx];
     setPresetIdx(idx);
     setNamespace(p.namespace);
+    setSchema(p.schema);
     setPolicies(p.policies);
     setPrincipalType(p.principalType);
     setPrincipalId(p.principalId);
@@ -206,7 +255,7 @@ export const PolicyPlaygroundApp: React.FC = () => {
         body: JSON.stringify({
           namespace,
           policies,
-          schema: null,
+          schema: validateSchema && schema.trim() ? schema : null,
           principal: {
             type: principalType,
             id: principalId,
@@ -218,7 +267,10 @@ export const PolicyPlaygroundApp: React.FC = () => {
         })
       });
       const body = await res.json();
-      if (!res.ok) throw new Error(body.detail || body.title || "Evaluation failed");
+      if (!res.ok) {
+        const errs = Array.isArray(body.errors) && body.errors.length > 0 ? `: ${body.errors.join("; ")}` : "";
+        throw new Error((body.detail || body.title || "Evaluation failed") + errs);
+      }
       setResult(body);
       setSelectedNode(body.decisionTree);
     } catch (err: any) {
@@ -298,26 +350,81 @@ export const PolicyPlaygroundApp: React.FC = () => {
 
       {mode === "sandbox" ? (
         <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200 overflow-hidden">
-          <section className="col-span-4 flex flex-col bg-white">
-            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">1. Cedar Policy DSL</span>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-500">Namespace:</span>
+          <section className="col-span-4 flex flex-col bg-white overflow-hidden">
+            <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-md">
+                {(["split", "schema", "policies"] as const).map((v) => (
+                  <button
+                    key={v}
+                    onClick={() => setEditorView(v)}
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded transition ${
+                      editorView === v ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {v === "split" ? "Split" : v === "schema" ? "Schema" : "Policies"}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer" title="Strictly validate policies against the Cedar schema">
+                  <input
+                    type="checkbox"
+                    checked={validateSchema}
+                    onChange={(e) => setValidateSchema(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  Strict Schema
+                </label>
                 <input
                   value={namespace}
                   onChange={(e) => setNamespace(e.target.value)}
-                  className="border rounded px-2 py-0.5 text-xs font-mono w-32"
+                  title="Cedar Namespace"
+                  className="border rounded px-2 py-0.5 text-xs font-mono w-28"
                 />
               </div>
             </div>
-            <div className="flex-1">
-              <Editor
-                beforeMount={registerCedarLanguage}
-                language="cedar"
-                value={policies}
-                onChange={(v) => setPolicies(v ?? "")}
-                options={{ minimap: { enabled: false }, fontSize: 12.5, wordWrap: "on" }}
-              />
+
+            <div className="flex-1 flex flex-col divide-y divide-slate-200 overflow-hidden">
+              {(editorView === "split" || editorView === "schema") && (
+                <div className={`flex flex-col ${editorView === "split" ? "h-1/2" : "flex-1"} min-h-0`}>
+                  <div className="px-3 py-1 bg-indigo-50/60 border-b border-slate-200 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-800">
+                      1a. Cedar Schema (.cedarschema)
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      {validateSchema ? "Active in compiler validation" : "Disabled (schemaless)"}
+                    </span>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <Editor
+                      beforeMount={registerCedarLanguage}
+                      language="cedar"
+                      value={schema}
+                      onChange={(v) => setSchema(v ?? "")}
+                      options={{ minimap: { enabled: false }, fontSize: 12, wordWrap: "on" }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {(editorView === "split" || editorView === "policies") && (
+                <div className={`flex flex-col ${editorView === "split" ? "h-1/2" : "flex-1"} min-h-0`}>
+                  <div className="px-3 py-1 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      1b. Cedar Policies (.cedar)
+                    </span>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <Editor
+                      beforeMount={registerCedarLanguage}
+                      language="cedar"
+                      value={policies}
+                      onChange={(v) => setPolicies(v ?? "")}
+                      options={{ minimap: { enabled: false }, fontSize: 12, wordWrap: "on" }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 
@@ -430,7 +537,21 @@ export const PolicyPlaygroundApp: React.FC = () => {
           <div className="col-span-7 flex flex-col border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-4 py-2.5 bg-slate-50 border-b flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold">Generated Cedar Document</span>
+                <span className="text-xs font-bold">Generated Cedar</span>
+                <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-md">
+                  <button
+                    onClick={() => setNlPreviewTab("policies")}
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded ${nlPreviewTab === "policies" ? "bg-white text-indigo-700" : "text-slate-600"}`}
+                  >
+                    Policies (.cedar)
+                  </button>
+                  <button
+                    onClick={() => setNlPreviewTab("schema")}
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded ${nlPreviewTab === "schema" ? "bg-white text-indigo-700" : "text-slate-600"}`}
+                  >
+                    Schema (.cedarschema)
+                  </button>
+                </div>
                 {nlResult?.compilerValidated && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                     Cedar Compiler Verified · Not Applied
@@ -441,12 +562,15 @@ export const PolicyPlaygroundApp: React.FC = () => {
                 <button
                   onClick={() => {
                     setNamespace(nlResult.namespace);
+                    setSchema(nlResult.generatedSchema);
                     setPolicies(nlResult.generatedPolicies);
+                    setValidateSchema(true);
+                    setEditorView("split");
                     setMode("sandbox");
                   }}
                   className="inline-flex items-center gap-1 px-3 py-1 rounded bg-indigo-600 text-white text-xs font-semibold"
                 >
-                  Open in Decision Tree Sandbox <ArrowRight className="w-3.5 h-3.5" />
+                  Open Schema + Policies in Sandbox <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
@@ -454,7 +578,11 @@ export const PolicyPlaygroundApp: React.FC = () => {
               <Editor
                 beforeMount={registerCedarLanguage}
                 language="cedar"
-                value={nlResult?.generatedPolicies ?? "// Click 'Generate Validated Cedar Policy' to preview"}
+                value={
+                  nlPreviewTab === "schema"
+                    ? (nlResult?.generatedSchema ?? "// Click 'Generate Validated Cedar Policy' to preview schema")
+                    : (nlResult?.generatedPolicies ?? "// Click 'Generate Validated Cedar Policy' to preview policies")
+                }
                 options={{ readOnly: true, minimap: { enabled: false }, fontSize: 12.5 }}
               />
             </div>
