@@ -4,6 +4,8 @@
 
 # Sentinel — Multi-Tenant Cedar Authorization Platform (.NET 10)
 
+> **Live Documentation**: https://narioinc.github.io/sentinel-v2/
+
 A high-availability, sub-millisecond multi-tenant authorization service built on **.NET 10** and **AWS Cedar** (`MonoCloud.Cedar` native Rust FFI) for external applications and Platform-as-a-Service (PaaS) ecosystems.
 
 ## Key Capabilities
