@@ -1,0 +1,111 @@
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repositoryPrefix: "ghcr.io/narioinc/sentinel-v2"
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+pdpApi:
+  replicaCount: 3
+  resources:
+    requests: { cpu: "250m", memory: "256Mi" }
+    limits: { cpu: "2000m", memory: "768Mi" }
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 30
+    targetCPUUtilizationPercentage: 65
+  pdb:
+    enabled: true
+    minAvailable: 2
+
+controlApi:
+  replicaCount: 2
+  resources:
+    requests: { cpu: "250m", memory: "256Mi" }
+    limits: { cpu: "1500m", memory: "768Mi" }
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+worker:
+  replicaCount: 2
+  resources:
+    requests: { cpu: "200m", memory: "192Mi" }
+    limits: { cpu: "1000m", memory: "512Mi" }
+
+adminUi:
+  enabled: true
+  replicaCount: 2
+
+playgroundUi:
+  enabled: true
+  replicaCount: 2
+
+docsSite:
+  enabled: true
+  replicaCount: 1
+
+ingress:
+  enabled: false
+  className: "nginx"
+  apiHost: "api.authz.platform.internal"
+  adminHost: "admin.authz.platform.internal"
+  playgroundHost: "playground.authz.platform.internal"
+  docsHost: "docs.authz.platform.internal"
+
+auth:
+  enableDevHeaders: false
+  authority: ""
+  audience: "sentinel-rbac-v3"
+
+# ---------------------------------------------------------------------------
+# Optional Backing Infrastructure: Defaults to FALSE (Bring-Your-Own Infra)
+# ---------------------------------------------------------------------------
+postgresql:
+  enabled: false
+
+externalPostgresql:
+  readWriteHost: "pg-rw.platform-db.svc.cluster.local"
+  readOnlyHost: "pg-ro.platform-db.svc.cluster.local"
+  port: 5432
+  database: "rbac_v3"
+  username: "authz_app"
+  password: ""
+  existingSecret: "platform-existing-postgres-creds"
+  readWriteConnectionKey: "connection-string-rw"
+  readOnlyConnectionKey: "connection-string-ro"
+
+redis:
+  enabled: false
+
+externalRedis:
+  enabled: true
+  endpoints: "redis.platform-cache.svc.cluster.local:6379"
+  channelPrefix: "rbac_v3:"
+  existingSecret: "platform-existing-redis-creds"
+  connectionStringKey: "redis-connection"
+
+kafka:
+  enabled: false
+
+externalKafka:
+  enabled: true
+  bootstrapServers: "kafka-bootstrap.platform-messaging.svc.cluster.local:9092"
+  topicAssetEvents: "platform.asset-management.lifecycle.v1"
+  consumerGroupId: "rbac-v3-asset-projector"
+  securityProtocol: "SASL_SSL"
+  saslMechanism: "SCRAM-SHA-512"
+  existingSecret: "platform-existing-kafka-sasl"
+  saslUsernameKey: "username"
+  saslPasswordKey: "password"
+
+aiAuthoring:
+  enabled: true
+  endpoint: "https://ai-gateway.platform.internal/v1"
+  modelId: "gpt-4o-mini"
+  existingSecret: "platform-existing-llm-creds"
+  apiKeySecretKey: "api-key"

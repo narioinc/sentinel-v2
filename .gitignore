@@ -55,3 +55,12 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+# Project build & UI outputs
+ui/**/node_modules/
+ui/**/dist/
+docs-site/node_modules/
+docs-site/build/
+docs-site/.docusaurus/
+TestResults/
+coverage/

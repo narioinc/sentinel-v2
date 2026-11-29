@@ -1,0 +1,34 @@
+import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
+
+const sidebars: SidebarsConfig = {
+  docsSidebar: [
+    'intro',
+    {
+      type: 'category',
+      label: 'Developer Integration Guide',
+      collapsed: false,
+      items: [
+        'developers/quickstart',
+        'developers/modeling-cedar-dsl',
+        'developers/integrating-can-and-permissions',
+        'developers/debugging-explain-and-playground',
+        'developers/ai-nl-to-cedar',
+        'developers/m2m-and-temporary-roles',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Cloud & Platform Administrator Guide',
+      collapsed: false,
+      items: [
+        'administrators/architecture-and-clustering',
+        'administrators/kubernetes-helm-byoi',
+        'administrators/docker-compose-cluster',
+        'administrators/admin-portal-and-rollback',
+        'administrators/security-containers-and-audit',
+      ],
+    },
+  ],
+};
+
+export default sidebars;

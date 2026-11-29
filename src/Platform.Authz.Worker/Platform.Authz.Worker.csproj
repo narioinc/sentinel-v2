@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <PropertyGroup>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Platform.Authz.Contracts\Platform.Authz.Contracts.csproj" />
+    <ProjectReference Include="..\Platform.Authz.Domain\Platform.Authz.Domain.csproj" />
+    <ProjectReference Include="..\Platform.Authz.Application\Platform.Authz.Application.csproj" />
+    <ProjectReference Include="..\Platform.Authz.Infrastructure\Platform.Authz.Infrastructure.csproj" />
+    <ProjectReference Include="..\Platform.Authz.Messaging.Kafka\Platform.Authz.Messaging.Kafka.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <TrimmerRootAssembly Include="MonoCloud.Cedar" />
+    <TrimmerRootAssembly Include="Dapper" />
+    <TrimmerRootAssembly Include="Confluent.Kafka" />
+    <TrimmerRootAssembly Include="Platform.Authz.Contracts" />
+  </ItemGroup>
+</Project>

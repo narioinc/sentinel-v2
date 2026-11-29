@@ -1,0 +1,14 @@
+{
+  "name": "rbac-v3-ui-workspace",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "platform-admin-portal",
+    "policy-playground"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=platform-admin-portal && npm run build --workspace=policy-playground",
+    "dev:admin": "npm run dev --workspace=platform-admin-portal",
+    "dev:playground": "npm run dev --workspace=policy-playground"
+  }
+}

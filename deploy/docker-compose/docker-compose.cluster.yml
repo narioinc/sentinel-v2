@@ -1,0 +1,217 @@
+name: sentinel-rbac-v3-cluster
+
+services:
+  gateway:
+    image: envoyproxy/envoy:v1.31-latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    depends_on:
+      authz-pdp-api:
+        condition: service_healthy
+      authz-control-api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  authz-pdp-api:
+    build:
+      context: ../../
+      dockerfile: src/Platform.Authz.Api/Dockerfile
+    environment:
+      AUTHZ_SERVER_ROLE: "DataPlane"
+      SeedDemoData: "false"
+      Storage__Provider: "Postgres"
+      ASPNETCORE_URLS: "http://+:8080"
+      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:-dev_pg_password}"
+      ConnectionStrings__PostgresReadOnly: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:-dev_pg_password}"
+      ConnectionStrings__Redis: "redis-primary:6379,redis-replica:6379"
+    deploy:
+      replicas: 3
+    healthcheck:
+      test: ["CMD", "/app/Platform.Authz.Api", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      redis-primary:
+        condition: service_healthy
+    restart: unless-stopped
+
+  authz-control-api:
+    build:
+      context: ../../
+      dockerfile: src/Platform.Authz.Api/Dockerfile
+    environment:
+      AUTHZ_SERVER_ROLE: "ControlPlane"
+      SeedDemoData: "true"
+      Storage__Provider: "Postgres"
+      ASPNETCORE_URLS: "http://+:8080"
+      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:-dev_pg_password}"
+      ConnectionStrings__Redis: "redis-primary:6379"
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: ["CMD", "/app/Platform.Authz.Api", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      redis-primary:
+        condition: service_healthy
+    restart: unless-stopped
+
+  authz-worker:
+    build:
+      context: ../../
+      dockerfile: src/Platform.Authz.Worker/Dockerfile
+    environment:
+      Storage__Provider: "Postgres"
+      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:-dev_pg_password}"
+      ConnectionStrings__Redis: "redis-primary:6379"
+      Kafka__Enabled: "true"
+      Kafka__BootstrapServers: "kafka-1:9092,kafka-2:9092,kafka-3:9092"
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: ["CMD", "/app/Platform.Authz.Worker", "--healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      kafka-1:
+        condition: service_started
+    restart: unless-stopped
+
+  platform-admin-portal:
+    build:
+      context: ../../ui
+      dockerfile: platform-admin-portal/Dockerfile
+    ports:
+      - "3000:8080"
+    restart: unless-stopped
+
+  policy-playground:
+    build:
+      context: ../../ui
+      dockerfile: policy-playground/Dockerfile
+    ports:
+      - "3001:8080"
+    restart: unless-stopped
+
+  docs-site:
+    build:
+      context: ../../docs-site
+      dockerfile: Dockerfile
+    ports:
+      - "3002:8080"
+    restart: unless-stopped
+
+  postgres-primary:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rbac_v3
+      POSTGRES_USER: authz_app
+      POSTGRES_PASSWORD: "${PG_PASS:-dev_pg_password}"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U authz_app -d rbac_v3"]
+      interval: 5s
+      retries: 5
+    restart: unless-stopped
+
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    environment:
+      DATABASE_URL: "postgres://authz_app:${PG_PASS:-dev_pg_password}@postgres-primary:5432/rbac_v3"
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 1000
+      DEFAULT_POOL_SIZE: 50
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis-primary:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis-replica:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--replicaof", "redis-primary", "6379"]
+    depends_on:
+      redis-primary:
+        condition: service_healthy
+    restart: unless-stopped
+
+  kafka-1:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-1:9092"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    volumes:
+      - kafka1_data:/var/lib/kafka/data
+    restart: unless-stopped
+
+  kafka-2:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-2:9092"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    volumes:
+      - kafka2_data:/var/lib/kafka/data
+    restart: unless-stopped
+
+  kafka-3:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 3
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-3:9092"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    volumes:
+      - kafka3_data:/var/lib/kafka/data
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  redis_data:
+  kafka1_data:
+  kafka2_data:
+  kafka3_data:

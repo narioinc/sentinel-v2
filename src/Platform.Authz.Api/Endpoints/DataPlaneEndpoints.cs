@@ -1,0 +1,62 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Platform.Authz.Api.Auth;
+using Platform.Authz.Contracts.Dtos;
+using Platform.Authz.Domain.Abstractions;
+
+namespace Platform.Authz.Api.Endpoints;
+
+public static class DataPlaneEndpoints
+{
+    public static IEndpointRouteBuilder MapDataPlaneEndpoints(this IEndpointRouteBuilder app)
+    {
+        var store = app.ServiceProvider.GetRequiredService<IAuthzStore>();
+
+        var authzGroup = app.MapGroup("/api/v1/apps/{appId}/authorize")
+            .RequireAuthorization()
+            .AddEndpointFilter(new AppScopeEndpointFilter(store, allowRegisteredM2mCallers: true));
+
+        authzGroup.MapPost("/can", async (
+            string appId,
+            CanRequest req,
+            IAuthorizationEngine engine,
+            CancellationToken ct) =>
+            Results.Ok(await engine.CheckCanAsync(appId, req, ct)))
+            .WithName("CheckCan");
+
+        authzGroup.MapPost("/can-batch", async (
+            string appId,
+            CanBatchRequest req,
+            IAuthorizationEngine engine,
+            CancellationToken ct) =>
+            Results.Ok(await engine.CheckCanBatchAsync(appId, req, ct)))
+            .WithName("CheckCanBatch");
+
+        authzGroup.MapPost("/permissions", async (
+            string appId,
+            PermissionsRequest req,
+            IAuthorizationEngine engine,
+            CancellationToken ct) =>
+            Results.Ok(await engine.GetPermissionsOnResourceAsync(appId, req, ct)))
+            .WithName("GetPermissionsOnResource");
+
+        authzGroup.MapPost("/explain", async (
+            string appId,
+            ExplainRequest req,
+            IAuthorizationEngine engine,
+            CancellationToken ct) =>
+            Results.Ok(await engine.ExplainDecisionAsync(appId, req, ct)))
+            .WithName("ExplainDecision");
+
+        // Stateless Policy Playground Sandbox (returns Decision + Hierarchical AST Decision Tree)
+        app.MapPost("/api/v1/playground/evaluate", async (
+            PlaygroundEvaluateRequest req,
+            IAuthorizationEngine engine,
+            CancellationToken ct) =>
+            Results.Ok(await engine.EvaluatePlaygroundAsync(req, ct)))
+            .WithName("EvaluatePolicyPlayground");
+
+        return app;
+    }
+}

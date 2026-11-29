@@ -1,0 +1,730 @@
+import React, { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { DiffEditor, Editor } from "@monaco-editor/react";
+import {
+  ShieldCheck,
+  History,
+  RotateCcw,
+  Sparkles,
+  Plus,
+  Clock,
+  KeyRound,
+  CheckCircle2,
+  AlertTriangle,
+  Layers
+} from "lucide-react";
+import {
+  registerCedarLanguage,
+  AppSummaryDto,
+  PolicyVersionSummaryDto,
+  PolicyVersionDetailDto,
+  ActivationHistoryDto,
+  RoleGrantDto,
+  GenerateCedarResponse
+} from "@rbac-v3/cedar-monaco-lang";
+
+const API_BASE = (import.meta as any).env?.VITE_API_BASE || "";
+const ADMIN_HEADERS = {
+  "Content-Type": "application/json",
+  "X-Platform-Admin-Key": "dev-platform-admin-key",
+  "X-Actor": "admin@platform.io"
+};
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { ...ADMIN_HEADERS, ...(init?.headers || {}) }
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || err.title || "API request failed");
+  }
+  return res.json();
+}
+
+export const App: React.FC = () => {
+  const queryClient = useQueryClient();
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"versions" | "principals" | "studio">("versions");
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const [diffMode, setDiffMode] = useState<boolean>(true);
+  const [viewTarget, setViewTarget] = useState<"policies" | "schema">("policies");
+
+  // Modals & Form States
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [newAppId, setNewAppId] = useState("");
+  const [newAppNs, setNewAppNs] = useState("");
+  const [newAppName, setNewAppName] = useState("");
+
+  const [rollbackModalOpen, setRollbackModalOpen] = useState(false);
+  const [rollbackReason, setRollbackReason] = useState("");
+
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [pubSchema, setPubSchema] = useState("");
+  const [pubPolicies, setPubPolicies] = useState("");
+  const [pubNotes, setPubNotes] = useState("");
+
+  // NL-to-Cedar Studio state
+  const [nlPrompt, setNlPrompt] = useState(
+    "Users in roles 'Viewer', 'Editor', and 'ComplianceOfficer' have a 'departmentId' attribute. Assets live inside folders and have 'departmentId', 'status' ('Published' or 'Draft'), and 'legalHold' (boolean). Viewers can 'View' and 'Download' Published assets in their department. Editors can 'View', 'Upload', and 'Edit' assets in their department. ComplianceOfficers can perform all actions across the organization, except nobody can Edit or Delete when legalHold is true."
+  );
+  const [nlResult, setNlResult] = useState<GenerateCedarResponse | null>(null);
+
+  // Temporary JIT Role state
+  const [jitUser, setJitUser] = useState("bob");
+  const [jitRole, setJitRole] = useState("EmergencyReleaseApprover");
+  const [jitMins, setJitMins] = useState(30);
+  const [jitReason, setJitReason] = useState("INC-4821: Urgent production asset hotfix");
+
+  const { data: apps = [] } = useQuery<AppSummaryDto[]>({
+    queryKey: ["admin-apps"],
+    queryFn: () => apiFetch("/api/v1/admin/apps")
+  });
+
+  const currentApp = apps.find((a) => a.appId === selectedAppId) || apps[0] || null;
+  const effectiveAppId = currentApp?.appId ?? null;
+
+  const { data: versions = [] } = useQuery<PolicyVersionSummaryDto[]>({
+    queryKey: ["app-versions", effectiveAppId],
+    enabled: !!effectiveAppId,
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/versions`)
+  });
+
+  const { data: activations = [] } = useQuery<ActivationHistoryDto[]>({
+    queryKey: ["app-activations", effectiveAppId],
+    enabled: !!effectiveAppId,
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/activations`)
+  });
+
+  const { data: grants = [] } = useQuery<RoleGrantDto[]>({
+    queryKey: ["app-grants", effectiveAppId],
+    enabled: !!effectiveAppId && activeTab === "principals",
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/role-grants`)
+  });
+
+  const activeVerNum = versions.find((v) => v.isActive)?.version ?? null;
+  const targetVerNum = selectedVersion ?? activeVerNum;
+
+  const { data: activeDetail } = useQuery<PolicyVersionDetailDto>({
+    queryKey: ["version-detail", effectiveAppId, activeVerNum],
+    enabled: !!effectiveAppId && !!activeVerNum,
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/versions/${activeVerNum}`)
+  });
+
+  const { data: selectedDetail } = useQuery<PolicyVersionDetailDto>({
+    queryKey: ["version-detail", effectiveAppId, targetVerNum],
+    enabled: !!effectiveAppId && !!targetVerNum,
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/versions/${targetVerNum}`)
+  });
+
+  const registerAppMutation = useMutation({
+    mutationFn: () =>
+      apiFetch("/api/v1/admin/apps", {
+        method: "POST",
+        body: JSON.stringify({ appId: newAppId, namespace: newAppNs, displayName: newAppName })
+      }),
+    onSuccess: () => {
+      setRegisterModalOpen(false);
+      setSelectedAppId(newAppId);
+      setNewAppId("");
+      setNewAppNs("");
+      setNewAppName("");
+      queryClient.invalidateQueries({ queryKey: ["admin-apps"] });
+    }
+  });
+
+  const activateVersionMutation = useMutation({
+    mutationFn: (version: number) =>
+      apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/versions/${version}/activate`, {
+        method: "POST",
+        body: JSON.stringify({ reason: rollbackReason })
+      }),
+    onSuccess: () => {
+      setRollbackModalOpen(false);
+      setRollbackReason("");
+      queryClient.invalidateQueries({ queryKey: ["admin-apps"] });
+      queryClient.invalidateQueries({ queryKey: ["app-versions", effectiveAppId] });
+      queryClient.invalidateQueries({ queryKey: ["app-activations", effectiveAppId] });
+    }
+  });
+
+  const publishMutation = useMutation({
+    mutationFn: () =>
+      apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles`, {
+        method: "POST",
+        body: JSON.stringify({ schema: pubSchema, policies: pubPolicies, changeNotes: pubNotes })
+      }),
+    onSuccess: () => {
+      setPublishOpen(false);
+      setSelectedVersion(null);
+      queryClient.invalidateQueries({ queryKey: ["admin-apps"] });
+      queryClient.invalidateQueries({ queryKey: ["app-versions", effectiveAppId] });
+      queryClient.invalidateQueries({ queryKey: ["app-activations", effectiveAppId] });
+    }
+  });
+
+  const generateMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<GenerateCedarResponse>(`/api/v1/apps/${effectiveAppId}/policies/generate`, {
+        method: "POST",
+        body: JSON.stringify({ description: nlPrompt, useExistingSchema: false, allowSchemaExtensions: true })
+      }),
+    onSuccess: (data) => setNlResult(data)
+  });
+
+  const grantTempRoleMutation = useMutation({
+    mutationFn: () =>
+      apiFetch(`/api/v1/apps/${effectiveAppId}/principals/User/${jitUser}/temporary-roles`, {
+        method: "POST",
+        body: JSON.stringify({ roleId: jitRole, durationMinutes: jitMins, reason: jitReason })
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["app-grants", effectiveAppId] })
+  });
+
+  const isViewingHistorical =
+    selectedDetail && activeDetail && selectedDetail.version !== activeDetail.version;
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50">
+      {/* Top Bar */}
+      <header className="h-14 bg-slate-900 text-white px-6 flex items-center justify-between border-b border-slate-800">
+        <div className="flex items-center gap-3">
+          <ShieldCheck className="w-6 h-6 text-emerald-400" />
+          <span className="font-bold tracking-tight text-base">Sentinel RBAC v3</span>
+          <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+            Platform Administrator Console
+          </span>
+        </div>
+        <button
+          onClick={() => setRegisterModalOpen(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold transition"
+        >
+          <Plus className="w-4 h-4" /> Register Application
+        </button>
+      </header>
+
+      <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
+        {/* Left Pane: Registered Applications Directory */}
+        <aside className="col-span-3 bg-white p-4 space-y-3 overflow-y-auto">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5" /> Registered Apps ({apps.length})
+            </h2>
+          </div>
+
+          <div className="space-y-2">
+            {apps.map((app) => {
+              const selected = app.appId === effectiveAppId;
+              return (
+                <button
+                  key={app.appId}
+                  onClick={() => {
+                    setSelectedAppId(app.appId);
+                    setSelectedVersion(null);
+                  }}
+                  className={`w-full text-left p-3 rounded-xl border transition ${
+                    selected
+                      ? "border-indigo-600 bg-indigo-50/60 shadow-xs"
+                      : "border-slate-200 hover:border-slate-300 bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm text-slate-900 truncate">{app.displayName}</span>
+                    <span className="shrink-0 px-2 py-0.5 text-[11px] font-mono font-bold rounded-full bg-emerald-100 text-emerald-800">
+                      v{app.activeVersion} ACTIVE
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 mt-1 text-xs font-mono text-slate-500">
+                    <span>{app.appId}</span>
+                    <span>·</span>
+                    <span className="text-indigo-700">{app.namespace}</span>
+                  </div>
+                  {app.isRolledBack && (
+                    <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                      <AlertTriangle className="w-3 h-3" /> Rolled back (Latest: v{app.latestVersion})
+                    </div>
+                  )}
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>{app.totalVersions} version(s)</span>
+                    <span>24h Checks: {app.metrics24h.totalChecks}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Right Workspace */}
+        <main className="col-span-9 flex flex-col bg-white">
+          {currentApp ? (
+            <>
+              {/* App Header & Sub-Navigation */}
+              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h1 className="text-lg font-bold text-slate-900">{currentApp.displayName}</h1>
+                    <span className="px-2 py-0.5 text-xs font-mono rounded bg-indigo-100 text-indigo-800">
+                      namespace {currentApp.namespace}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">{currentApp.description}</p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {(["versions", "principals", "studio"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      onClick={() => setActiveTab(tab)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                        activeTab === tab
+                          ? "bg-slate-900 text-white"
+                          : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {tab === "versions" && <History className="w-3.5 h-3.5" />}
+                      {tab === "principals" && <KeyRound className="w-3.5 h-3.5" />}
+                      {tab === "studio" && <Sparkles className="w-3.5 h-3.5" />}
+                      {tab === "versions"
+                        ? "Policy Versions & Rollback"
+                        : tab === "principals"
+                        ? "M2M & Temporary JIT Roles"
+                        : "Plain-English to Cedar"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* TAB 1: API-Managed Policy Versions & Instant Rollback */}
+              {activeTab === "versions" && (
+                <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
+                  <div className="col-span-4 p-4 space-y-4 overflow-y-auto">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Immutable Versions (API-Owned)
+                      </span>
+                      <button
+                        onClick={() => {
+                          setPubSchema(activeDetail?.schema ?? `namespace ${currentApp.namespace} {\n  entity User;\n  entity Asset;\n  action "View" appliesTo { principal: [User], resource: [Asset] };\n}`);
+                          setPubPolicies(activeDetail?.policies ?? "");
+                          setPubNotes("");
+                          setPublishOpen(true);
+                        }}
+                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                      >
+                        + Publish Next (v{currentApp.latestVersion + 1})
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {versions.map((v) => (
+                        <button
+                          key={v.version}
+                          onClick={() => setSelectedVersion(v.version)}
+                          className={`w-full text-left p-3 rounded-lg border transition ${
+                            targetVerNum === v.version
+                              ? "border-indigo-600 bg-indigo-50/40"
+                              : "border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-bold text-sm">v{v.version}</span>
+                            <div className="flex items-center gap-1">
+                              {v.isActive && (
+                                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800">
+                                  ACTIVE
+                                </span>
+                              )}
+                              {v.isLatest && !v.isActive && (
+                                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-200 text-slate-700">
+                                  LATEST
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                            {v.changeNotes || "Policy bundle update"}
+                          </p>
+                          <p className="text-[11px] text-slate-400 mt-1 font-mono">
+                            {v.checksumSha256.slice(0, 12)} · {v.createdBy}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+
+                    {activations.length > 0 && (
+                      <div className="pt-4 border-t border-slate-200 space-y-2">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Activation & Rollback Audit Log
+                        </h3>
+                        {activations.slice(0, 6).map((act) => (
+                          <div key={act.activationId} className="text-xs p-2.5 rounded bg-slate-50 border border-slate-200">
+                            <div className="flex items-center justify-between font-semibold">
+                              <span
+                                className={
+                                  act.actionType === "Rollback" ? "text-amber-700" : "text-emerald-700"
+                                }
+                              >
+                                {act.actionType}: v{act.fromVersion} → v{act.toVersion}
+                              </span>
+                              <span className="text-[10px] text-slate-400">{act.actedBy}</span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 mt-0.5">{act.reason}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="col-span-8 flex flex-col">
+                    <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setViewTarget("policies")}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded ${
+                            viewTarget === "policies" ? "bg-indigo-600 text-white" : "text-slate-600"
+                          }`}
+                        >
+                          Policies (.cedar)
+                        </button>
+                        <button
+                          onClick={() => setViewTarget("schema")}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded ${
+                            viewTarget === "schema" ? "bg-indigo-600 text-white" : "text-slate-600"
+                          }`}
+                        >
+                          Schema (.cedarschema)
+                        </button>
+                      </div>
+
+                      {isViewingHistorical && activeDetail && selectedDetail && (
+                        <div className="flex items-center gap-3">
+                          <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={diffMode}
+                              onChange={(e) => setDiffMode(e.target.checked)}
+                            />
+                            Diff vs Active (v{activeDetail.version})
+                          </label>
+                          <button
+                            onClick={() => setRollbackModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-md shadow-xs"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" /> Set v{selectedDetail.version} as Active
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-h-[480px]">
+                      {isViewingHistorical && diffMode && activeDetail && selectedDetail ? (
+                        <DiffEditor
+                          beforeMount={registerCedarLanguage}
+                          language="cedar"
+                          original={viewTarget === "policies" ? activeDetail.policies : activeDetail.schema}
+                          modified={viewTarget === "policies" ? selectedDetail.policies : selectedDetail.schema}
+                          options={{ readOnly: true, renderSideBySide: true, minimap: { enabled: false } }}
+                        />
+                      ) : (
+                        <Editor
+                          beforeMount={registerCedarLanguage}
+                          language="cedar"
+                          value={
+                            viewTarget === "policies"
+                              ? selectedDetail?.policies ?? ""
+                              : selectedDetail?.schema ?? ""
+                          }
+                          options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13 }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: Non-User Principals & Temporary JIT Roles */}
+              {activeTab === "principals" && (
+                <div className="p-6 grid grid-cols-12 gap-6">
+                  <div className="col-span-5 border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
+                    <h3 className="text-sm font-bold flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-indigo-600" /> Grant Short-Lived Temporary (JIT) Role
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Temporary roles take effect immediately and are excluded at the exact millisecond{" "}
+                      <code>expiresAtUtc</code> passes (zero cron drift).
+                    </p>
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold">User Principal ID</label>
+                      <input
+                        value={jitUser}
+                        onChange={(e) => setJitUser(e.target.value)}
+                        className="w-full border rounded-md px-3 py-1.5 text-sm font-mono"
+                      />
+                      <label className="block text-xs font-semibold">Temporary Role Name</label>
+                      <input
+                        value={jitRole}
+                        onChange={(e) => setJitRole(e.target.value)}
+                        className="w-full border rounded-md px-3 py-1.5 text-sm font-mono"
+                      />
+                      <label className="block text-xs font-semibold">Duration (Minutes)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={4320}
+                        value={jitMins}
+                        onChange={(e) => setJitMins(Number(e.target.value))}
+                        className="w-full border rounded-md px-3 py-1.5 text-sm"
+                      />
+                      <label className="block text-xs font-semibold">Ticket / Justification</label>
+                      <input
+                        value={jitReason}
+                        onChange={(e) => setJitReason(e.target.value)}
+                        className="w-full border rounded-md px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <button
+                      onClick={() => grantTempRoleMutation.mutate()}
+                      disabled={grantTempRoleMutation.isPending}
+                      className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                    >
+                      {grantTempRoleMutation.isPending ? "Granting..." : "Grant Temporary Role"}
+                    </button>
+                  </div>
+
+                  <div className="col-span-7 border border-slate-200 rounded-xl p-5 space-y-3">
+                    <h3 className="text-sm font-bold">Active & Historical Role Grants ({grants.length})</h3>
+                    <div className="space-y-2 max-h-[460px] overflow-y-auto">
+                      {grants.map((g) => (
+                        <div
+                          key={g.grantId}
+                          className="p-3 rounded-lg border border-slate-200 flex items-center justify-between text-xs"
+                        >
+                          <div>
+                            <div className="font-mono font-semibold text-slate-900">
+                              {g.principalType}::"{g.principalId}" → Role::"{g.roleId}"
+                            </div>
+                            <div className="text-slate-500 mt-0.5">
+                              {g.grantType} · {g.reason || "Assigned role"}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                g.status === "Active"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {g.status}
+                            </span>
+                            {g.remainingSeconds != null && g.status === "Active" && (
+                              <div className="text-[11px] font-mono text-amber-700 mt-1">
+                                {Math.ceil(g.remainingSeconds / 60)}m remaining
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: Stateless Plain-English to Cedar Generator */}
+              {activeTab === "studio" && (
+                <div className="p-6 grid grid-cols-12 gap-6 flex-1">
+                  <div className="col-span-5 flex flex-col space-y-3">
+                    <h3 className="text-sm font-bold flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-indigo-600" /> Plain-English Policy Prompt
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Describe your organization, roles, users, resources, and actions. This endpoint{" "}
+                      <strong>returns the compiler-validated Cedar document only</strong> and never applies it automatically.
+                    </p>
+                    <textarea
+                      rows={10}
+                      value={nlPrompt}
+                      onChange={(e) => setNlPrompt(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg p-3 text-xs leading-relaxed"
+                    />
+                    <button
+                      onClick={() => generateMutation.mutate()}
+                      disabled={generateMutation.isPending}
+                      className="py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                    >
+                      {generateMutation.isPending ? "Synthesizing & Type-Checking..." : "Generate Cedar Policy Document"}
+                    </button>
+                  </div>
+
+                  <div className="col-span-7 flex flex-col border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold">Generated Cedar Preview</span>
+                        {nlResult?.compilerValidated && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            <CheckCircle2 className="w-3 h-3" /> Cedar Compiler Verified · Not Applied
+                          </span>
+                        )}
+                      </div>
+                      {nlResult && (
+                        <button
+                          onClick={() => {
+                            setPubSchema(nlResult.generatedSchema);
+                            setPubPolicies(nlResult.generatedPolicies);
+                            setPubNotes("Generated via Plain-English to Cedar Studio");
+                            setPublishOpen(true);
+                          }}
+                          className="px-2.5 py-1 rounded bg-slate-900 text-white text-xs font-semibold"
+                        >
+                          Review & Publish as v{currentApp.latestVersion + 1}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex-1 min-h-[380px]">
+                      <Editor
+                        beforeMount={registerCedarLanguage}
+                        language="cedar"
+                        value={nlResult?.generatedPolicies ?? "// Click 'Generate Cedar Policy Document' to preview"}
+                        options={{ readOnly: true, minimap: { enabled: false }, fontSize: 12 }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex-1 flex items-center justify-center text-sm text-slate-400">
+              Select or register an application to inspect policies.
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Rollback Confirmation Modal */}
+      {rollbackModalOpen && selectedDetail && activeDetail && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold">
+              Activate Policy Version v{selectedDetail.version} for {currentApp?.displayName}?
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Live <code>/can</code> and <code>/permissions</code> evaluations will immediately switch from{" "}
+              <strong>v{activeDetail.version}</strong> to <strong>v{selectedDetail.version}</strong> across all clustered
+              pods. Version v{activeDetail.version} remains preserved in history.
+            </p>
+            <textarea
+              rows={3}
+              value={rollbackReason}
+              onChange={(e) => setRollbackReason(e.target.value)}
+              placeholder="Mandatory audit reason (e.g., Rolling back regression in v2)..."
+              className="w-full border rounded-lg p-2.5 text-xs"
+            />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setRollbackModalOpen(false)} className="px-3 py-1.5 text-xs border rounded-md">
+                Cancel
+              </button>
+              <button
+                disabled={!rollbackReason.trim() || activateVersionMutation.isPending}
+                onClick={() => activateVersionMutation.mutate(selectedDetail.version)}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-amber-600 rounded-md disabled:opacity-50"
+              >
+                Confirm Activate v{selectedDetail.version}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Publish New Version Modal (No Client Version Field!) */}
+      {publishOpen && currentApp && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl max-w-3xl w-full p-6 space-y-3 shadow-xl">
+            <h3 className="text-base font-bold">
+              Publish New Policy Bundle for {currentApp.displayName} (Server will assign v{currentApp.latestVersion + 1})
+            </h3>
+            <input
+              value={pubNotes}
+              onChange={(e) => setPubNotes(e.target.value)}
+              placeholder="Change notes..."
+              className="w-full border rounded-md px-3 py-1.5 text-xs"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold block mb-1">Schema (.cedarschema)</label>
+                <textarea
+                  rows={10}
+                  value={pubSchema}
+                  onChange={(e) => setPubSchema(e.target.value)}
+                  className="w-full border rounded-md p-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold block mb-1">Policies (.cedar)</label>
+                <textarea
+                  rows={10}
+                  value={pubPolicies}
+                  onChange={(e) => setPubPolicies(e.target.value)}
+                  className="w-full border rounded-md p-2 text-xs font-mono"
+                />
+              </div>
+            </div>
+            {publishMutation.isError && (
+              <p className="text-xs text-rose-600">{(publishMutation.error as Error).message}</p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setPublishOpen(false)} className="px-3 py-1.5 text-xs border rounded-md">
+                Cancel
+              </button>
+              <button
+                onClick={() => publishMutation.mutate()}
+                disabled={publishMutation.isPending}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-md"
+              >
+                Validate & Publish
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Register New Application Modal */}
+      {registerModalOpen && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 space-y-3 shadow-xl">
+            <h3 className="text-base font-bold">Register New Platform Application</h3>
+            <input
+              value={newAppId}
+              onChange={(e) => setNewAppId(e.target.value)}
+              placeholder="appId (e.g. app_logistics_01)"
+              className="w-full border rounded-md px-3 py-1.5 text-xs font-mono"
+            />
+            <input
+              value={newAppNs}
+              onChange={(e) => setNewAppNs(e.target.value)}
+              placeholder="Cedar Namespace (e.g. LogisticsApp)"
+              className="w-full border rounded-md px-3 py-1.5 text-xs font-mono"
+            />
+            <input
+              value={newAppName}
+              onChange={(e) => setNewAppName(e.target.value)}
+              placeholder="Display Name"
+              className="w-full border rounded-md px-3 py-1.5 text-xs"
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setRegisterModalOpen(false)} className="px-3 py-1.5 text-xs border rounded-md">
+                Cancel
+              </button>
+              <button
+                onClick={() => registerAppMutation.mutate()}
+                disabled={!newAppId || !newAppNs}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-md disabled:opacity-50"
+              >
+                Register
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

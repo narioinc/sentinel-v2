@@ -1,0 +1,578 @@
+using System.Reflection;
+using System.Text.Json;
+using Dapper;
+using Npgsql;
+using Platform.Authz.Contracts.Dtos;
+using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Domain.Entities;
+
+namespace Platform.Authz.Infrastructure.Persistence;
+
+public sealed class PostgresAuthzStore(
+    NpgsqlDataSource rwDataSource,
+    NpgsqlDataSource? roDataSource = null) : IAuthzStore
+{
+    private readonly NpgsqlDataSource _ro = roDataSource ?? rwDataSource;
+
+    public async Task InitializeAsync(CancellationToken ct = default)
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        var resourceName = asm.GetManifestResourceNames()
+            .First(n => n.EndsWith("001_init_schema.sql", StringComparison.Ordinal));
+
+        using var stream = asm.GetManifestResourceStream(resourceName)!;
+        using var reader = new StreamReader(stream);
+        var sql = await reader.ReadToEndAsync(ct);
+
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(sql);
+    }
+
+    public async Task<RegisteredApp> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleAsync<AppRow>(
+            """
+            INSERT INTO apps (app_id, namespace, display_name, description)
+            VALUES (@AppId, @Namespace, @DisplayName, @Description)
+            RETURNING app_id AS AppId, namespace AS Namespace, display_name AS DisplayName,
+                      description AS Description, engine_type AS EngineType,
+                      active_version AS ActiveVersion, latest_version AS LatestVersion,
+                      created_at_utc AS CreatedAtUtc, updated_at_utc AS UpdatedAtUtc;
+            """,
+            new
+            {
+                AppId = request.AppId.Trim(),
+                Namespace = request.Namespace.Trim(),
+                DisplayName = string.IsNullOrWhiteSpace(request.DisplayName) ? request.AppId.Trim() : request.DisplayName.Trim(),
+                request.Description
+            });
+        return row.ToDomain();
+    }
+
+    public async Task<RegisteredApp?> GetAppAsync(string appId, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleOrDefaultAsync<AppRow>(
+            """
+            SELECT app_id AS AppId, namespace AS Namespace, display_name AS DisplayName,
+                   description AS Description, engine_type AS EngineType,
+                   active_version AS ActiveVersion, latest_version AS LatestVersion,
+                   created_at_utc AS CreatedAtUtc, updated_at_utc AS UpdatedAtUtc
+            FROM apps WHERE app_id = @AppId;
+            """,
+            new { AppId = appId });
+        return row?.ToDomain();
+    }
+
+    public async Task<IReadOnlyList<RegisteredApp>> ListAppsAsync(CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<AppRow>(
+            """
+            SELECT app_id AS AppId, namespace AS Namespace, display_name AS DisplayName,
+                   description AS Description, engine_type AS EngineType,
+                   active_version AS ActiveVersion, latest_version AS LatestVersion,
+                   created_at_utc AS CreatedAtUtc, updated_at_utc AS UpdatedAtUtc
+            FROM apps ORDER BY app_id;
+            """);
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<PolicyBundleVersion> PublishNextVersionAsync(
+        string appId,
+        string schemaSource,
+        string normalizedSchemaJson,
+        string policiesSource,
+        string? changeNotes,
+        string checksumSha256,
+        IReadOnlyList<string> entityTypes,
+        IReadOnlyList<string> actions,
+        string actor,
+        CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        var state = await conn.QuerySingleOrDefaultAsync<(long LatestVersion, long ActiveVersion)>(
+            "SELECT latest_version, active_version FROM apps WHERE app_id = @AppId FOR UPDATE;",
+            new { AppId = appId }, tx)
+            ;
+
+        var nextVersion = state.LatestVersion + 1;
+        var entityTypesJson = JsonSerializer.Serialize(entityTypes);
+        var actionsJson = JsonSerializer.Serialize(actions);
+
+        var createdAt = await conn.ExecuteScalarAsync<DateTimeOffset>(
+            """
+            INSERT INTO policy_bundle_versions
+                (app_id, version, schema_source, schema_json, policies_source, change_notes,
+                 checksum_sha256, registered_entity_types, registered_actions, created_by)
+            VALUES
+                (@AppId, @Version, @SchemaSource, @SchemaJson::jsonb, @PoliciesSource, @ChangeNotes,
+                 @Checksum, @EntityTypes::jsonb, @Actions::jsonb, @Actor)
+            RETURNING created_at_utc;
+            """,
+            new
+            {
+                AppId = appId,
+                Version = nextVersion,
+                SchemaSource = schemaSource,
+                SchemaJson = normalizedSchemaJson,
+                PoliciesSource = policiesSource,
+                ChangeNotes = changeNotes,
+                Checksum = checksumSha256,
+                EntityTypes = entityTypesJson,
+                Actions = actionsJson,
+                Actor = actor
+            }, tx);
+
+        await conn.ExecuteAsync(
+            """
+            UPDATE apps
+            SET latest_version = @Version, active_version = @Version, updated_at_utc = now()
+            WHERE app_id = @AppId;
+
+            INSERT INTO policy_activation_history
+                (app_id, from_version, to_version, action_type, reason, acted_by)
+            VALUES
+                (@AppId, @FromVersion, @Version, 'Publish', @Reason, @Actor);
+            """,
+            new
+            {
+                AppId = appId,
+                Version = nextVersion,
+                FromVersion = state.ActiveVersion,
+                Reason = string.IsNullOrWhiteSpace(changeNotes) ? "Policy bundle published" : changeNotes,
+                Actor = actor
+            }, tx);
+
+        await tx.CommitAsync(ct);
+        return new PolicyBundleVersion(
+            appId, nextVersion, schemaSource, normalizedSchemaJson, policiesSource,
+            changeNotes, checksumSha256, entityTypes, actions, actor, createdAt);
+    }
+
+    public async Task<PolicyBundleVersion?> GetPolicyVersionAsync(string appId, long version, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleOrDefaultAsync<VersionRow>(
+            """
+            SELECT app_id AS AppId, version AS Version, schema_source AS SchemaSource,
+                   schema_json::text AS NormalizedSchemaJson, policies_source AS PoliciesSource,
+                   change_notes AS ChangeNotes, checksum_sha256 AS ChecksumSha256,
+                   registered_entity_types::text AS EntityTypesJson, registered_actions::text AS ActionsJson,
+                   created_by AS CreatedBy, created_at_utc AS CreatedAtUtc
+            FROM policy_bundle_versions
+            WHERE app_id = @AppId AND version = @Version;
+            """,
+            new { AppId = appId, Version = version });
+        return row?.ToDomain();
+    }
+
+    public async Task<IReadOnlyList<PolicyBundleVersion>> ListPolicyVersionsAsync(string appId, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<VersionRow>(
+            """
+            SELECT app_id AS AppId, version AS Version, schema_source AS SchemaSource,
+                   schema_json::text AS NormalizedSchemaJson, policies_source AS PoliciesSource,
+                   change_notes AS ChangeNotes, checksum_sha256 AS ChecksumSha256,
+                   registered_entity_types::text AS EntityTypesJson, registered_actions::text AS ActionsJson,
+                   created_by AS CreatedBy, created_at_utc AS CreatedAtUtc
+            FROM policy_bundle_versions
+            WHERE app_id = @AppId
+            ORDER BY version DESC;
+            """,
+            new { AppId = appId });
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<PolicyActivationRecord> ActivateVersionAsync(
+        string appId,
+        long targetVersion,
+        string reason,
+        string actor,
+        CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        var state = await conn.QuerySingleAsync<(long LatestVersion, long ActiveVersion)>(
+            "SELECT latest_version, active_version FROM apps WHERE app_id = @AppId FOR UPDATE;",
+            new { AppId = appId }, tx);
+
+        var exists = await conn.ExecuteScalarAsync<bool>(
+            "SELECT EXISTS(SELECT 1 FROM policy_bundle_versions WHERE app_id = @AppId AND version = @Version);",
+            new { AppId = appId, Version = targetVersion }, tx);
+
+        if (!exists)
+            throw new KeyNotFoundException($"Policy version v{targetVersion} does not exist for app '{appId}'.");
+
+        var actionType = targetVersion < state.ActiveVersion
+            ? "Rollback"
+            : targetVersion > state.ActiveVersion ? "RollForward" : "ReActivate";
+
+        await conn.ExecuteAsync(
+            "UPDATE apps SET active_version = @TargetVersion, updated_at_utc = now() WHERE app_id = @AppId;",
+            new { AppId = appId, TargetVersion = targetVersion }, tx);
+
+        var row = await conn.QuerySingleAsync<PolicyActivationRecord>(
+            """
+            INSERT INTO policy_activation_history
+                (app_id, from_version, to_version, action_type, reason, acted_by)
+            VALUES
+                (@AppId, @FromVersion, @ToVersion, @ActionType, @Reason, @ActedBy)
+            RETURNING activation_id AS ActivationId, app_id AS AppId, from_version AS FromVersion,
+                      to_version AS ToVersion, action_type AS ActionType, reason AS Reason,
+                      acted_by AS ActedBy, acted_at_utc AS ActedAtUtc;
+            """,
+            new
+            {
+                AppId = appId,
+                FromVersion = state.ActiveVersion,
+                ToVersion = targetVersion,
+                ActionType = actionType,
+                Reason = reason,
+                ActedBy = actor
+            }, tx);
+
+        await tx.CommitAsync(ct);
+        return row;
+    }
+
+    public async Task<IReadOnlyList<PolicyActivationRecord>> ListActivationHistoryAsync(string appId, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<PolicyActivationRecord>(
+            """
+            SELECT activation_id AS ActivationId, app_id AS AppId, from_version AS FromVersion,
+                   to_version AS ToVersion, action_type AS ActionType, reason AS Reason,
+                   acted_by AS ActedBy, acted_at_utc AS ActedAtUtc
+            FROM policy_activation_history
+            WHERE app_id = @AppId
+            ORDER BY acted_at_utc DESC, activation_id DESC;
+            """,
+            new { AppId = appId });
+        return rows.ToList();
+    }
+
+    public async Task<long> UpsertEntitiesAsync(string appId, IReadOnlyList<EntityInputDto> entities, CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        long maxRev = 0;
+
+        foreach (var e in entities)
+        {
+            var rev = await conn.ExecuteScalarAsync<long>(
+                """
+                INSERT INTO authz_entities (app_id, entity_type, entity_id, parent_refs, attributes, revision, updated_at_utc)
+                VALUES (@AppId, @Type, @Id, @Parents::jsonb, @Attrs::jsonb, 1, now())
+                ON CONFLICT (app_id, entity_type, entity_id)
+                DO UPDATE SET parent_refs = EXCLUDED.parent_refs,
+                              attributes = EXCLUDED.attributes,
+                              revision = authz_entities.revision + 1,
+                              updated_at_utc = now()
+                RETURNING revision;
+                """,
+                new
+                {
+                    AppId = appId,
+                    e.Type,
+                    e.Id,
+                    Parents = JsonSerializer.Serialize(e.Parents ?? []),
+                    Attrs = JsonSerializer.Serialize(e.Attributes ?? new Dictionary<string, object?>())
+                }, tx);
+
+            if (rev > maxRev) maxRev = rev;
+        }
+
+        await tx.CommitAsync(ct);
+        return maxRev;
+    }
+
+    public async Task<StoredEntity?> GetEntityAsync(string appId, string entityType, string entityId, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleOrDefaultAsync<EntityRow>(
+            """
+            SELECT app_id AS AppId, entity_type AS EntityType, entity_id AS EntityId,
+                   parent_refs::text AS ParentRefsJson, attributes::text AS AttributesJson,
+                   revision AS Revision, updated_at_utc AS UpdatedAtUtc
+            FROM authz_entities
+            WHERE app_id = @AppId AND entity_type = @Type AND entity_id = @Id;
+            """,
+            new { AppId = appId, Type = entityType, Id = entityId });
+        return row?.ToDomain();
+    }
+
+    public async Task<IReadOnlyList<StoredEntity>> GetEntityWithAncestorsAsync(
+        string appId,
+        string entityType,
+        string entityId,
+        int maxDepth = 15,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<EntityRow>(
+            """
+            WITH RECURSIVE graph AS (
+                SELECT e.app_id, e.entity_type, e.entity_id, e.parent_refs, e.attributes, e.revision, e.updated_at_utc, 0 AS depth
+                FROM authz_entities e
+                WHERE e.app_id = @AppId AND e.entity_type = @Type AND e.entity_id = @Id
+                UNION
+                SELECT p.app_id, p.entity_type, p.entity_id, p.parent_refs, p.attributes, p.revision, p.updated_at_utc, g.depth + 1
+                FROM graph g
+                CROSS JOIN LATERAL jsonb_to_recordset(g.parent_refs) AS ref("Type" text, "Id" text)
+                JOIN authz_entities p
+                  ON p.app_id = g.app_id AND p.entity_type = COALESCE(ref."Type", '') AND p.entity_id = COALESCE(ref."Id", '')
+                WHERE g.depth < @MaxDepth
+            )
+            SELECT app_id AS AppId, entity_type AS EntityType, entity_id AS EntityId,
+                   parent_refs::text AS ParentRefsJson, attributes::text AS AttributesJson,
+                   revision AS Revision, updated_at_utc AS UpdatedAtUtc
+            FROM graph;
+            """,
+            new { AppId = appId, Type = entityType, Id = entityId, MaxDepth = maxDepth });
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<IReadOnlyList<StoredEntity>> ListEntitiesAsync(string appId, string? entityType = null, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<EntityRow>(
+            """
+            SELECT app_id AS AppId, entity_type AS EntityType, entity_id AS EntityId,
+                   parent_refs::text AS ParentRefsJson, attributes::text AS AttributesJson,
+                   revision AS Revision, updated_at_utc AS UpdatedAtUtc
+            FROM authz_entities
+            WHERE app_id = @AppId AND (@Type IS NULL OR entity_type = @Type)
+            ORDER BY entity_type, entity_id;
+            """,
+            new { AppId = appId, Type = entityType });
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<M2mClientRegistration> UpsertM2mClientAsync(
+        string targetAppId,
+        string oauthClientId,
+        string principalType,
+        string principalId,
+        CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        return await conn.QuerySingleAsync<M2mClientRegistration>(
+            """
+            INSERT INTO app_m2m_clients (target_app_id, oauth_client_id, principal_type, principal_id, enabled)
+            VALUES (@TargetAppId, @OAuthClientId, @PrincipalType, @PrincipalId, true)
+            ON CONFLICT (target_app_id, oauth_client_id)
+            DO UPDATE SET principal_type = EXCLUDED.principal_type, principal_id = EXCLUDED.principal_id, enabled = true
+            RETURNING target_app_id AS TargetAppId, oauth_client_id AS OAuthClientId,
+                      principal_type AS PrincipalType, principal_id AS PrincipalId,
+                      enabled AS Enabled, created_at_utc AS CreatedAtUtc;
+            """,
+            new { TargetAppId = targetAppId, OAuthClientId = oauthClientId, PrincipalType = principalType, PrincipalId = principalId });
+    }
+
+    public async Task<M2mClientRegistration?> GetM2mClientAsync(string targetAppId, string oauthClientId, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        return await conn.QuerySingleOrDefaultAsync<M2mClientRegistration>(
+            """
+            SELECT target_app_id AS TargetAppId, oauth_client_id AS OAuthClientId,
+                   principal_type AS PrincipalType, principal_id AS PrincipalId,
+                   enabled AS Enabled, created_at_utc AS CreatedAtUtc
+            FROM app_m2m_clients
+            WHERE target_app_id = @TargetAppId AND oauth_client_id = @OAuthClientId AND enabled = true;
+            """,
+            new { TargetAppId = targetAppId, OAuthClientId = oauthClientId });
+    }
+
+    public async Task<IReadOnlyList<M2mClientRegistration>> ListM2mClientsAsync(string targetAppId, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<M2mClientRegistration>(
+            """
+            SELECT target_app_id AS TargetAppId, oauth_client_id AS OAuthClientId,
+                   principal_type AS PrincipalType, principal_id AS PrincipalId,
+                   enabled AS Enabled, created_at_utc AS CreatedAtUtc
+            FROM app_m2m_clients WHERE target_app_id = @TargetAppId;
+            """,
+            new { TargetAppId = targetAppId });
+        return rows.ToList();
+    }
+
+    public async Task<PrincipalRoleGrant> CreateRoleGrantAsync(PrincipalRoleGrant grant, CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO principal_role_grants
+                (grant_id, app_id, principal_type, principal_id, role_id, grant_type, status,
+                 valid_from_utc, expires_at_utc, reason, granted_by, updated_at_utc)
+            VALUES
+                (@GrantId, @AppId, @PrincipalType, @PrincipalId, @RoleId, @GrantType, @Status,
+                 @ValidFromUtc, @ExpiresAtUtc, @Reason, @GrantedBy, @UpdatedAtUtc);
+            """,
+            grant);
+        return grant;
+    }
+
+    public async Task<bool> RevokeRoleGrantAsync(string appId, string grantId, CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        var affected = await conn.ExecuteAsync(
+            """
+            UPDATE principal_role_grants
+            SET status = 'Revoked', updated_at_utc = now()
+            WHERE app_id = @AppId AND grant_id = @GrantId AND status = 'Active';
+            """,
+            new { AppId = appId, GrantId = grantId });
+        return affected > 0;
+    }
+
+    public async Task<IReadOnlyList<PrincipalRoleGrant>> GetPrincipalRoleGrantsAsync(
+        string appId,
+        string principalType,
+        string principalId,
+        DateTimeOffset recentExpiredCutoffUtc,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<PrincipalRoleGrant>(
+            """
+            SELECT grant_id AS GrantId, app_id AS AppId, principal_type AS PrincipalType,
+                   principal_id AS PrincipalId, role_id AS RoleId, grant_type AS GrantType,
+                   status AS Status, valid_from_utc AS ValidFromUtc, expires_at_utc AS ExpiresAtUtc,
+                   reason AS Reason, granted_by AS GrantedBy, updated_at_utc AS UpdatedAtUtc
+            FROM principal_role_grants
+            WHERE app_id = @AppId
+              AND principal_type = @Type
+              AND principal_id = @Id
+              AND status IN ('Active', 'Expired')
+              AND (expires_at_utc IS NULL OR expires_at_utc >= @Cutoff);
+            """,
+            new { AppId = appId, Type = principalType, Id = principalId, Cutoff = recentExpiredCutoffUtc });
+        return rows.ToList();
+    }
+
+    public async Task<IReadOnlyList<PrincipalRoleGrant>> ListAppRoleGrantsAsync(string appId, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<PrincipalRoleGrant>(
+            """
+            SELECT grant_id AS GrantId, app_id AS AppId, principal_type AS PrincipalType,
+                   principal_id AS PrincipalId, role_id AS RoleId, grant_type AS GrantType,
+                   status AS Status, valid_from_utc AS ValidFromUtc, expires_at_utc AS ExpiresAtUtc,
+                   reason AS Reason, granted_by AS GrantedBy, updated_at_utc AS UpdatedAtUtc
+            FROM principal_role_grants
+            WHERE app_id = @AppId
+            ORDER BY updated_at_utc DESC;
+            """,
+            new { AppId = appId });
+        return rows.ToList();
+    }
+
+    public async Task<IReadOnlyList<(string AppId, string PrincipalType, string PrincipalId, string RoleId)>> ReapExpiredTemporaryRolesAsync(
+        DateTimeOffset nowUtc,
+        int batchSize = 250,
+        CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<(string AppId, string PrincipalType, string PrincipalId, string RoleId)>(
+            """
+            WITH due AS (
+                SELECT grant_id
+                FROM principal_role_grants
+                WHERE status = 'Active'
+                  AND expires_at_utc IS NOT NULL
+                  AND expires_at_utc <= @NowUtc
+                ORDER BY expires_at_utc
+                LIMIT @BatchSize
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE principal_role_grants g
+            SET status = 'Expired', updated_at_utc = @NowUtc
+            FROM due
+            WHERE g.grant_id = due.grant_id
+            RETURNING g.app_id, g.principal_type, g.principal_id, g.role_id;
+            """,
+            new { NowUtc = nowUtc, BatchSize = batchSize });
+        return rows.ToList();
+    }
+
+    public async Task AppendAuditBatchAsync(IReadOnlyList<AuditDecisionRecord> records, CancellationToken ct = default)
+    {
+        if (records.Count == 0) return;
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        foreach (var r in records)
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO audit_decisions
+                    (timestamp_utc, app_id, policy_version, principal_uid, action_name, resource_uid, allowed, determining_policies, duration_ms)
+                VALUES
+                    (@TimestampUtc, @AppId, @PolicyVersion, @PrincipalUid, @Action, @ResourceUid, @Allowed, @Policies::jsonb, @DurationMs);
+                """,
+                new
+                {
+                    r.TimestampUtc,
+                    r.AppId,
+                    r.PolicyVersion,
+                    r.PrincipalUid,
+                    r.Action,
+                    r.ResourceUid,
+                    r.Allowed,
+                    Policies = JsonSerializer.Serialize(r.DeterminingPolicies),
+                    r.DurationMs
+                });
+        }
+    }
+
+    public async Task<AppMetrics24hDto> GetAppMetrics24hAsync(string appId, DateTimeOffset sinceUtc, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleAsync<(long Total, long Allowed, long Denied)>(
+            """
+            SELECT COUNT(*),
+                   COUNT(*) FILTER (WHERE allowed = true),
+                   COUNT(*) FILTER (WHERE allowed = false)
+            FROM audit_decisions
+            WHERE app_id = @AppId AND timestamp_utc >= @SinceUtc;
+            """,
+            new { AppId = appId, SinceUtc = sinceUtc });
+        return new AppMetrics24hDto(row.Total, row.Allowed, row.Denied);
+    }
+
+    private sealed record AppRow(
+        string AppId, string Namespace, string DisplayName, string? Description,
+        string EngineType, long ActiveVersion, long LatestVersion,
+        DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc)
+    {
+        public RegisteredApp ToDomain() => new(AppId, Namespace, DisplayName, Description, EngineType, ActiveVersion, LatestVersion, CreatedAtUtc, UpdatedAtUtc);
+    }
+
+    private sealed record VersionRow(
+        string AppId, long Version, string SchemaSource, string NormalizedSchemaJson,
+        string PoliciesSource, string? ChangeNotes, string ChecksumSha256,
+        string EntityTypesJson, string ActionsJson, string CreatedBy, DateTimeOffset CreatedAtUtc)
+    {
+        public PolicyBundleVersion ToDomain() => new(
+            AppId, Version, SchemaSource, NormalizedSchemaJson, PoliciesSource, ChangeNotes, ChecksumSha256,
+            JsonSerializer.Deserialize<List<string>>(EntityTypesJson) ?? [],
+            JsonSerializer.Deserialize<List<string>>(ActionsJson) ?? [],
+            CreatedBy, CreatedAtUtc);
+    }
+
+    private sealed record EntityRow(
+        string AppId, string EntityType, string EntityId,
+        string ParentRefsJson, string AttributesJson, long Revision, DateTimeOffset UpdatedAtUtc)
+    {
+        public StoredEntity ToDomain() => new(
+            AppId, EntityType, EntityId,
+            JsonSerializer.Deserialize<List<EntityRefDto>>(ParentRefsJson) ?? [],
+            JsonSerializer.Deserialize<Dictionary<string, object?>>(AttributesJson) ?? [],
+            Revision, UpdatedAtUtc);
+    }
+}

@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+option csharp_namespace = "Platform.Authz.Contracts.Grpc";
+
+package platform.authz.v1;
+
+service InternalAuthz {
+  rpc CheckCan (GrpcCanRequest) returns (GrpcCanResponse);
+  rpc CheckCanBatch (GrpcCanBatchRequest) returns (GrpcCanBatchResponse);
+}
+
+message GrpcEntityRef {
+  string type = 1;
+  string id = 2;
+}
+
+message GrpcCanRequest {
+  string app_id = 1;
+  GrpcEntityRef principal = 2;
+  string action = 3;
+  GrpcEntityRef resource = 4;
+  string context_json = 5;
+  string transient_resource_attrs_json = 6;
+}
+
+message GrpcCanResponse {
+  bool allowed = 1;
+  int64 policy_version = 2;
+  repeated string determining_policies = 3;
+  double evaluation_duration_ms = 4;
+}
+
+message GrpcCanBatchItem {
+  string correlation_id = 1;
+  GrpcEntityRef resource = 2;
+  string action = 3;
+  string transient_resource_attrs_json = 4;
+}
+
+message GrpcCanBatchRequest {
+  string app_id = 1;
+  GrpcEntityRef principal = 2;
+  string context_json = 3;
+  repeated GrpcCanBatchItem items = 4;
+}
+
+message GrpcCanBatchItemResult {
+  string correlation_id = 1;
+  bool allowed = 2;
+  repeated string determining_policies = 3;
+}
+
+message GrpcCanBatchResponse {
+  int64 policy_version = 1;
+  repeated GrpcCanBatchItemResult results = 2;
+  double evaluation_duration_ms = 3;
+}

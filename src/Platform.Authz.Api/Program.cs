@@ -1,0 +1,169 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics;
+using Platform.Authz.Api.Auth;
+using Platform.Authz.Api.Endpoints;
+using Platform.Authz.Api.Grpc;
+using Platform.Authz.Application.Services;
+using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Infrastructure;
+using Platform.Authz.Infrastructure.Caching;
+using Platform.Authz.Infrastructure.Persistence;
+
+// Built-in zero-curl CLI healthcheck mode for distroless chiseled containers
+if (args.Length > 0 && args[0] == "--healthcheck")
+{
+    var port = Environment.GetEnvironmentVariable("HEALTHCHECK_PORT") ?? "8080";
+    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+    try
+    {
+        var resp = await http.GetAsync($"http://127.0.0.1:{port}/healthz/ready");
+        return resp.IsSuccessStatusCode ? 0 : 1;
+    }
+    catch
+    {
+        return 1;
+    }
+}
+
+var builder = WebApplication.CreateBuilder(args);
+
+var serverRole = builder.Configuration["AUTHZ_SERVER_ROLE"] ?? "All"; // "All" | "DataPlane" | "ControlPlane"
+bool enableDataPlane = serverRole.Equals("All", StringComparison.OrdinalIgnoreCase) ||
+                       serverRole.Equals("DataPlane", StringComparison.OrdinalIgnoreCase);
+bool enableControlPlane = serverRole.Equals("All", StringComparison.OrdinalIgnoreCase) ||
+                          serverRole.Equals("ControlPlane", StringComparison.OrdinalIgnoreCase);
+
+builder.Services.AddAuthzPlatformCore(builder.Configuration);
+builder.Services.AddSingleton<ReadinessGate>();
+builder.Services.AddHostedService<StartupWarmupHostedService>();
+builder.Services.AddGrpc();
+builder.Services.AddOpenApi();
+builder.Services.AddProblemDetails();
+
+builder.Services.AddCors(opts =>
+{
+    opts.AddDefaultPolicy(policy =>
+        policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+});
+
+// Dual Authentication: OIDC JwtBearer + Configurable Dev/API-Key Header Scheme
+var oidcAuthority = builder.Configuration["Auth:Authority"];
+var authBuilder = builder.Services.AddAuthentication(options =>
+{
+    options.DefaultScheme = "SmartAuth";
+    options.DefaultChallengeScheme = "SmartAuth";
+})
+.AddPolicyScheme("SmartAuth", "OIDC Bearer or Dev Header", opts =>
+{
+    opts.ForwardDefaultSelector = ctx =>
+    {
+        var authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
+        if (!string.IsNullOrEmpty(oauthAuthorityOrBearer(authHeader, oidcAuthority)))
+            return JwtBearerDefaults.AuthenticationScheme;
+        return DevHeaderAuthHandler.SchemeName;
+    };
+})
+.AddScheme<AuthenticationSchemeOptions, DevHeaderAuthHandler>(DevHeaderAuthHandler.SchemeName, _ => { });
+
+if (!string.IsNullOrWhiteSpace(oidcAuthority))
+{
+    authBuilder.AddJwtBearer(opts =>
+    {
+        opts.Authority = oidcAuthority;
+        opts.Audience = builder.Configuration["Auth:Audience"];
+        opts.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+    });
+}
+else
+{
+    authBuilder.AddJwtBearer();
+}
+
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("PlatformAdminOnly", p => p.RequireRole("Platform.Admin"));
+
+var app = builder.Build();
+
+app.UseExceptionHandler(errApp =>
+{
+    errApp.Run(async ctx =>
+    {
+        var ex = ctx.Features.Get<IExceptionHandlerFeature>()?.Error;
+        var (status, title, errors) = ex switch
+        {
+            AuthzValidationException vex => (StatusCodes.Status422UnprocessableEntity, "Validation Failed", vex.Errors),
+            KeyNotFoundException => (StatusCodes.Status404NotFound, "Resource Not Found", (IReadOnlyList<string>)[ex.Message]),
+            _ => (StatusCodes.Status500InternalServerError, "Internal Server Error", (IReadOnlyList<string>)[ex?.Message ?? "Unexpected error"])
+        };
+
+        ctx.Response.StatusCode = status;
+        await Results.Problem(
+            title: title,
+            detail: ex?.Message,
+            statusCode: status,
+            extensions: new Dictionary<string, object?> { ["errors"] = errors }).ExecuteAsync(ctx);
+    });
+});
+
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/healthz/live", () => Results.Ok(new { status = "Live", role = serverRole }));
+app.MapGet("/healthz/ready", (ReadinessGate gate) =>
+    gate.IsReady
+        ? Results.Ok(new { status = "Ready", role = serverRole })
+        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
+
+if (app.Environment.IsDevelopment())
+    app.MapOpenApi();
+
+if (enableControlPlane)
+    app.MapControlPlaneEndpoints();
+
+if (enableDataPlane)
+{
+    app.MapDataPlaneEndpoints();
+    app.MapGrpcService<AuthzGrpcService>();
+}
+
+app.Run();
+return 0;
+
+static string? oauthAuthorityOrBearer(string? authHeader, string? authority) =>
+    !string.IsNullOrWhiteSpace(authority) && authHeader?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true
+        ? "Bearer"
+        : null;
+
+public sealed class ReadinessGate
+{
+    public volatile bool IsReady;
+}
+
+public sealed class StartupWarmupHostedService(
+    IAuthzStore store,
+    PolicyLifecycleService lifecycle,
+    PrincipalManagementService principals,
+    TenantPolicyCache cache,
+    ReadinessGate gate,
+    IConfiguration configuration,
+    ILogger<StartupWarmupHostedService> logger) : IHostedService
+{
+    public async Task StartAsync(CancellationToken ct)
+    {
+        await store.InitializeAsync(ct);
+
+        var seedDemo = !bool.TryParse(configuration["SeedDemoData"], out var s) || s;
+        if (seedDemo)
+            await DemoDataSeeder.SeedIfEmptyAsync(store, lifecycle, principals, ct);
+
+        await cache.WarmupAllActiveBundlesAsync(ct);
+        gate.IsReady = true;
+        logger.LogInformation("Authorization service ready; active tenant policy bundles pre-warmed.");
+    }
+
+    public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
+}
+
+public partial class Program;

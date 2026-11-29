@@ -1,0 +1,99 @@
+import type {Config} from '@docusaurus/types';
+import type * as Preset from '@docusaurus/preset-classic';
+import {themes as prismThemes} from 'prism-react-renderer';
+
+const config: Config = {
+  title: 'Sentinel RBAC v3',
+  tagline: 'Multi-Tenant Cedar Authorization Platform (.NET 10) for Application Developers & Cloud Administrators',
+  favicon: 'img/logo.svg',
+  url: 'https://docs.authz.platform.internal',
+  baseUrl: '/',
+  organizationName: 'narioinc',
+  projectName: 'sentinel-v2',
+  onBrokenLinks: 'throw',
+  markdown: {
+    mermaid: true,
+    hooks: {
+      onBrokenMarkdownLinks: 'throw',
+    },
+  },
+  themes: ['@docusaurus/theme-mermaid'],
+  i18n: {
+    defaultLocale: 'en',
+    locales: ['en'],
+  },
+  presets: [
+    [
+      'classic',
+      {
+        docs: {
+          routeBasePath: '/',
+          sidebarPath: './sidebars.ts',
+        },
+        blog: false,
+        theme: {
+          customCss: './src/css/custom.css',
+        },
+      } satisfies Preset.Options,
+    ],
+  ],
+  themeConfig: {
+    navbar: {
+      title: 'Sentinel RBAC v3',
+      items: [
+        {
+          type: 'docSidebar',
+          sidebarId: 'docsSidebar',
+          position: 'left',
+          label: 'Documentation',
+        },
+        {
+          to: '/developers/quickstart',
+          label: 'Developer Guide',
+          position: 'left',
+        },
+        {
+          to: '/administrators/architecture-and-clustering',
+          label: 'Cloud Admin Guide',
+          position: 'left',
+        },
+        {
+          href: 'https://github.com/narioinc/sentinel-v2',
+          label: 'GitHub',
+          position: 'right',
+        },
+      ],
+    },
+    footer: {
+      style: 'dark',
+      links: [
+        {
+          title: 'Application Developers',
+          items: [
+            { label: 'Onboarding & Quickstart', to: '/developers/quickstart' },
+            { label: 'Cedar RBAC & ABAC Modeling', to: '/developers/modeling-cedar-dsl' },
+            { label: 'Integrating /can & /permissions', to: '/developers/integrating-can-and-permissions' },
+            { label: 'Debugging with /explain & Playground', to: '/developers/debugging-explain-and-playground' },
+          ],
+        },
+        {
+          title: 'Cloud & Platform Administrators',
+          items: [
+            { label: 'Clustered HA Architecture', to: '/administrators/architecture-and-clustering' },
+            { label: 'Kubernetes & BYOI Helm Chart', to: '/administrators/kubernetes-helm-byoi' },
+            { label: 'Clustered Docker Compose', to: '/administrators/docker-compose-cluster' },
+            { label: 'Versioning, Rollback & Security', to: '/administrators/admin-portal-and-rollback' },
+          ],
+        },
+      ],
+      copyright: `Copyright © ${new Date().getFullYear()} Sentinel RBAC v3 Platform.`,
+    },
+    prism: {
+      theme: prismThemes.github,
+      darkTheme: prismThemes.dracula,
+      additionalLanguages: ['csharp', 'bash', 'json', 'yaml', 'sql', 'docker'],
+    },
+  } satisfies Preset.ThemeConfig,
+};
+
+export default config;
