@@ -160,6 +160,10 @@ public sealed record GenerateCedarRequest(
     bool UseExistingSchema = false,
     bool AllowSchemaExtensions = true);
 
+public sealed record PlaygroundGenerateRequest(
+    string Namespace,
+    string Description);
+
 public sealed record GenerateCedarResponse(
     string AppId,
     string Namespace,

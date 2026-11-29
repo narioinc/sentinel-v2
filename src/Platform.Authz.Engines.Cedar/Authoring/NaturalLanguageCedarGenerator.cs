@@ -55,6 +55,31 @@ public sealed partial class NaturalLanguageCedarGenerator(
         return SynthesizeDeterministically(app.AppId, app.Namespace, existingSchema, request);
     }
 
+    public async Task<GenerateCedarResponse> GenerateStatelessAsync(
+        PlaygroundGenerateRequest request,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Description))
+            throw new AuthzValidationException("A plain-English 'description' is required to generate a Cedar schema and policy.");
+
+        var ns = string.IsNullOrWhiteSpace(request.Namespace) ? "CustomApp" : request.Namespace.Trim();
+        var genReq = new GenerateCedarRequest(request.Description, UseExistingSchema: false, AllowSchemaExtensions: true);
+
+        if (chatClient is not null)
+        {
+            try
+            {
+                return await GenerateWithLlmCompilerLoopAsync("playground", ns, null, genReq, ct);
+            }
+            catch (Exception ex) when (ex is not AuthzValidationException)
+            {
+                logger.LogWarning(ex, "LLM provider call failed; falling back to deterministic Cedar synthesizer.");
+            }
+        }
+
+        return SynthesizeDeterministically("playground", ns, null, genReq);
+    }
+
     private async Task<GenerateCedarResponse> GenerateWithLlmCompilerLoopAsync(
         string appId,
         string ns,
@@ -126,7 +151,12 @@ public sealed partial class NaturalLanguageCedarGenerator(
         // Extract quoted identifiers or capitalized domain terms for roles, actions, and resources
         var roles = ExtractQuotedOrDefault(desc, RoleHintRegex(), ["Viewer", "Editor", "Admin"]);
         var actions = ExtractQuotedOrDefault(desc, ActionHintRegex(), ["View", "Download", "Edit", "Upload", "Approve", "Delete"]);
+        var resourceType = DetectResourceType(desc);
         var hasDepartment = desc.Contains("department", StringComparison.OrdinalIgnoreCase);
+        var hasRegion = desc.Contains("region", StringComparison.OrdinalIgnoreCase);
+        var hasClearance = desc.Contains("clearance", StringComparison.OrdinalIgnoreCase);
+        var hasClassification = desc.Contains("classification", StringComparison.OrdinalIgnoreCase);
+        var hasTenant = desc.Contains("tenant", StringComparison.OrdinalIgnoreCase);
         var hasLegalHold = desc.Contains("legalHold", StringComparison.OrdinalIgnoreCase) ||
                            desc.Contains("legal hold", StringComparison.OrdinalIgnoreCase);
         var hasArchived = desc.Contains("archived", StringComparison.OrdinalIgnoreCase) ||
@@ -135,6 +165,7 @@ public sealed partial class NaturalLanguageCedarGenerator(
                         desc.Contains("Published", StringComparison.OrdinalIgnoreCase) ||
                         desc.Contains("Draft", StringComparison.OrdinalIgnoreCase);
         var hasFolder = desc.Contains("folder", StringComparison.OrdinalIgnoreCase);
+        var hasWorkspace = desc.Contains("workspace", StringComparison.OrdinalIgnoreCase);
         var hasOrg = desc.Contains("organization", StringComparison.OrdinalIgnoreCase);
 
         string schema;
@@ -144,32 +175,58 @@ public sealed partial class NaturalLanguageCedarGenerator(
         }
         else
         {
-            var userAttrs = hasDepartment ? "\n    departmentId: String" : "";
+            var userAttrList = new List<string>();
+            if (hasDepartment) userAttrList.Add("departmentId: String");
+            if (hasRegion) userAttrList.Add("region: String");
+            if (hasClearance) userAttrList.Add("clearanceLevel: Long");
+            if (hasTenant) userAttrList.Add("tenantId: String");
+
             var assetAttrs = new List<string> { "owner: User" };
             if (hasDepartment) assetAttrs.Add("departmentId: String");
+            if (hasRegion) assetAttrs.Add("region: String");
+            if (hasClassification) assetAttrs.Add("classification: String");
+            if (hasClearance) assetAttrs.Add("classificationLevel: Long");
+            if (hasTenant) assetAttrs.Add("tenantId: String");
             if (hasStatus) assetAttrs.Add("status: String");
             if (hasLegalHold) assetAttrs.Add("legalHold: Bool");
             if (hasArchived) assetAttrs.Add("isArchived: Bool");
 
-            var orgDecl = hasOrg ? "  entity Organization;\n" : "";
-            var folderParents = hasOrg ? " in [Folder, Organization]" : " in [Folder]";
-            var folderDecl = hasFolder ? $"  entity Folder{folderParents};\n" : "";
-            var assetParents = hasFolder ? " in [Folder]" : (hasOrg ? " in [Organization]" : "");
-            var userParents = hasOrg ? "[Role, Organization]" : "[Role]";
+            var containerDecls = new List<string>();
+            if (hasOrg) containerDecls.Add("  entity Organization;");
+            if (hasWorkspace) containerDecls.Add(hasOrg ? "  entity Workspace in [Organization];" : "  entity Workspace;");
+            if (hasFolder)
+            {
+                var fp = new List<string> { "Folder" };
+                if (hasWorkspace) fp.Add("Workspace");
+                if (hasOrg) fp.Add("Organization");
+                containerDecls.Add($"  entity Folder in [{string.Join(", ", fp)}];");
+            }
+
+            var resParentList = new List<string>();
+            if (hasFolder) resParentList.Add("Folder");
+            else if (hasWorkspace) resParentList.Add("Workspace");
+            else if (hasOrg) resParentList.Add("Organization");
+            var assetParents = resParentList.Count > 0 ? $" in [{string.Join(", ", resParentList)}]" : "";
+
+            var userParentList = new List<string> { "Role" };
+            if (hasOrg) userParentList.Add("Organization");
+            var userParents = $"[{string.Join(", ", userParentList)}]";
+            var userAttrsBlock = userAttrList.Count > 0 ? $" {{\n    {string.Join(",\n    ", userAttrList)}\n  }}" : "";
+            var containerBlock = containerDecls.Count > 0 ? string.Join("\n", containerDecls) + "\n" : "";
             var actionList = string.Join(", ", actions.Select(a => $"\"{a}\""));
 
             schema =
                 $$"""
                 namespace {{ns}} {
-                {{orgDecl}}  entity Role;
-                  entity User in {{userParents}}{{(userAttrs.Length > 0 ? $" {{{userAttrs}\n  }}" : "")}};
-                {{folderDecl}}  entity Asset{{assetParents}} {
+                {{containerBlock}}  entity Role;
+                  entity User in {{userParents}}{{userAttrsBlock}};
+                  entity {{resourceType}}{{assetParents}} {
                     {{string.Join(",\n    ", assetAttrs)}}
                   };
 
                   action {{actionList}} appliesTo {
                     principal: [User],
-                    resource: [Asset]
+                    resource: [{{resourceType}}]
                   };
                 }
                 """;
@@ -177,6 +234,7 @@ public sealed partial class NaturalLanguageCedarGenerator(
 
         var policyBlocks = new List<string>();
         var explanations = new List<string>();
+        explanations.Add($"Generated Cedar schema for namespace '{ns}' with principal 'User', resource '{resourceType}', and actions [{string.Join(", ", actions)}].");
 
         var readActions = actions
             .Where(a => a.Equals("View", StringComparison.OrdinalIgnoreCase) ||
@@ -193,6 +251,9 @@ public sealed partial class NaturalLanguageCedarGenerator(
         var viewerRole = roles.First();
         var viewerWhen = new List<string>();
         if (hasDepartment) viewerWhen.Add("principal.departmentId == resource.departmentId");
+        if (hasRegion) viewerWhen.Add("principal.region == resource.region");
+        if (hasTenant) viewerWhen.Add("principal.tenantId == resource.tenantId");
+        if (hasClearance) viewerWhen.Add("principal.clearanceLevel >= resource.classificationLevel");
         if (hasStatus && desc.Contains("Published", StringComparison.OrdinalIgnoreCase))
             viewerWhen.Add("resource.status == \"Published\"");
 
@@ -202,10 +263,10 @@ public sealed partial class NaturalLanguageCedarGenerator(
             permit (
               principal in {{ns}}::Role::"{{viewerRole}}",
               action in [{{string.Join(", ", readActions.Select(a => $"{ns}::Action::\"{a}\""))}}],
-              resource is {{ns}}::Asset
+              resource is {{ns}}::{{resourceType}}
             ){{(viewerWhen.Count > 0 ? $"\nwhen {{\n  {string.Join(" &&\n  ", viewerWhen)}\n}}" : "")}};
             """);
-        explanations.Add($"Granted role '{viewerRole}' read access ({string.Join(", ", readActions)}) scoped to {ns}::Asset.");
+        explanations.Add($"Granted role '{viewerRole}' read access ({string.Join(", ", readActions)}) scoped to {ns}::{resourceType}.");
 
         // 2. Editor / Contributor role policy
         if (roles.Count >= 2)
@@ -213,6 +274,8 @@ public sealed partial class NaturalLanguageCedarGenerator(
             var editorRole = roles[1];
             var editorWhen = new List<string>();
             if (hasDepartment) editorWhen.Add("principal.departmentId == resource.departmentId");
+            if (hasRegion) editorWhen.Add("principal.region == resource.region");
+            if (hasTenant) editorWhen.Add("principal.tenantId == resource.tenantId");
 
             policyBlocks.Add(
                 $$"""
@@ -220,7 +283,7 @@ public sealed partial class NaturalLanguageCedarGenerator(
                 permit (
                   principal in {{ns}}::Role::"{{editorRole}}",
                   action in [{{string.Join(", ", writeActions.Select(a => $"{ns}::Action::\"{a}\""))}}],
-                  resource is {{ns}}::Asset
+                  resource is {{ns}}::{{resourceType}}
                 ){{(editorWhen.Count > 0 ? $"\nwhen {{\n  {string.Join(" &&\n  ", editorWhen)}\n}}" : "")}};
                 """);
             explanations.Add($"Granted role '{editorRole}' write/collaboration actions ({string.Join(", ", writeActions)}).");
@@ -236,7 +299,7 @@ public sealed partial class NaturalLanguageCedarGenerator(
                 permit (
                   principal in {{ns}}::Role::"{{adminRole}}",
                   action,
-                  resource is {{ns}}::Asset
+                  resource is {{ns}}::{{resourceType}}
                 );
                 """);
             explanations.Add($"Granted role '{adminRole}' organization-wide oversight across all declared actions.");
@@ -251,13 +314,13 @@ public sealed partial class NaturalLanguageCedarGenerator(
                 permit (
                   principal,
                   action in [{{string.Join(", ", readActions.Select(a => $"{ns}::Action::\"{a}\""))}}],
-                  resource is {{ns}}::Asset
+                  resource is {{ns}}::{{resourceType}}
                 )
                 when {
                   resource.owner == principal
                 };
                 """);
-            explanations.Add("Included owner self-service rule allowing asset owners to read their own assets.");
+            explanations.Add($"Included owner self-service rule allowing owners to read their own {resourceType} resources.");
         }
 
         // 5. Explicit Forbid Guardrails (legalHold / archived)
@@ -276,7 +339,7 @@ public sealed partial class NaturalLanguageCedarGenerator(
                 forbid (
                   principal,
                   action in [{{string.Join(", ", mutating)}}],
-                  resource is {{ns}}::Asset
+                  resource is {{ns}}::{{resourceType}}
                 )
                 when {
                   resource.legalHold == true
@@ -297,13 +360,13 @@ public sealed partial class NaturalLanguageCedarGenerator(
                 forbid (
                   principal,
                   action in [{{string.Join(", ", mutating)}}],
-                  resource is {{ns}}::Asset
+                  resource is {{ns}}::{{resourceType}}
                 )
                 when {
                   resource.isArchived == true
                 };
                 """);
-            explanations.Add("Added an explicit 'forbid' guardrail preventing modifications on archived assets.");
+            explanations.Add($"Added an explicit 'forbid' guardrail preventing modifications on archived {resourceType} resources.");
         }
 
         var policiesText = string.Join("\n\n", policyBlocks);
@@ -313,12 +376,19 @@ public sealed partial class NaturalLanguageCedarGenerator(
 
         var samplePrincipalAttrs = new Dictionary<string, object?>();
         if (hasDepartment) samplePrincipalAttrs["departmentId"] = "dept_emea";
+        if (hasRegion) samplePrincipalAttrs["region"] = "us-east";
+        if (hasClearance) samplePrincipalAttrs["clearanceLevel"] = 4L;
+        if (hasTenant) samplePrincipalAttrs["tenantId"] = "tenant_acme";
 
         var sampleResourceAttrs = new Dictionary<string, object?>
         {
             ["owner"] = new Dictionary<string, object?> { ["type"] = "User", ["id"] = "u_owner" }
         };
         if (hasDepartment) sampleResourceAttrs["departmentId"] = "dept_emea";
+        if (hasRegion) sampleResourceAttrs["region"] = "us-east";
+        if (hasClassification) sampleResourceAttrs["classification"] = "Internal";
+        if (hasClearance) sampleResourceAttrs["classificationLevel"] = 3L;
+        if (hasTenant) sampleResourceAttrs["tenantId"] = "tenant_acme";
         if (hasStatus) sampleResourceAttrs["status"] = "Published";
         if (hasLegalHold) sampleResourceAttrs["legalHold"] = false;
         if (hasArchived) sampleResourceAttrs["isArchived"] = false;
@@ -326,10 +396,10 @@ public sealed partial class NaturalLanguageCedarGenerator(
         var assertions = new List<PolicyAssertionDto>
         {
             new(
-                Description: $"{viewerRole} can {readActions[0]} matching asset",
+                Description: $"{viewerRole} can {readActions[0]} matching {resourceType}",
                 Principal: new EntityInputDto("User", "u_sample", [new EntityRefDto("Role", viewerRole)], samplePrincipalAttrs),
                 Action: readActions[0],
-                Resource: new EntityInputDto("Asset", "ast_sample", [], sampleResourceAttrs),
+                Resource: new EntityInputDto(resourceType, "res_sample", [], sampleResourceAttrs),
                 ExpectedAllowed: true)
         };
 
@@ -344,6 +414,16 @@ public sealed partial class NaturalLanguageCedarGenerator(
             GeneratedPolicies: policiesText,
             Explanation: explanations,
             SuggestedTestAssertions: assertions);
+    }
+
+    private static string DetectResourceType(string desc)
+    {
+        if (desc.Contains("document", StringComparison.OrdinalIgnoreCase)) return "Document";
+        if (desc.Contains("invoice", StringComparison.OrdinalIgnoreCase)) return "Invoice";
+        if (desc.Contains("project", StringComparison.OrdinalIgnoreCase)) return "Project";
+        if (desc.Contains("device", StringComparison.OrdinalIgnoreCase)) return "Device";
+        if (desc.Contains("record", StringComparison.OrdinalIgnoreCase)) return "Record";
+        return "Asset";
     }
 
     private static List<string> ExtractQuotedOrDefault(string input, Regex hintRegex, IReadOnlyList<string> defaults)

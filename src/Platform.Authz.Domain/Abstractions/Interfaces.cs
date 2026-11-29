@@ -36,6 +36,7 @@ public interface IAuthorizationEngine
 public interface INaturalLanguageCedarGenerator
 {
     Task<GenerateCedarResponse> GenerateAsync(string appId, GenerateCedarRequest request, CancellationToken ct = default);
+    Task<GenerateCedarResponse> GenerateStatelessAsync(PlaygroundGenerateRequest request, CancellationToken ct = default);
 }
 
 public interface IAuthzStore

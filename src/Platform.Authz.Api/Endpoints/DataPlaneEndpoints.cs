@@ -57,6 +57,14 @@ public static class DataPlaneEndpoints
             Results.Ok(await engine.EvaluatePlaygroundAsync(req, ct)))
             .WithName("EvaluatePolicyPlayground");
 
+        // Stateless Plain-English to Cedar Schema + Policy Generator (no registered app required)
+        app.MapPost("/api/v1/playground/generate", async (
+            PlaygroundGenerateRequest req,
+            INaturalLanguageCedarGenerator generator,
+            CancellationToken ct) =>
+            Results.Ok(await generator.GenerateStatelessAsync(req, ct)))
+            .WithName("GeneratePlaygroundSchemaAndPolicies");
+
         return app;
     }
 }

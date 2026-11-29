@@ -198,7 +198,9 @@ export const PolicyPlaygroundApp: React.FC = () => {
   const [mode, setMode] = useState<"sandbox" | "nl-generator">("sandbox");
   const [editorView, setEditorView] = useState<"split" | "policies" | "schema">("split");
   const [validateSchema, setValidateSchema] = useState(true);
-  const [nlPreviewTab, setNlPreviewTab] = useState<"policies" | "schema">("policies");
+  const [nlPreviewTab, setNlPreviewTab] = useState<"split" | "policies" | "schema">("split");
+  const [nlTargetMode, setNlTargetMode] = useState<"custom" | "app">("custom");
+  const [nlNamespace, setNlNamespace] = useState("DocumentVaultApp");
   const [presetIdx, setPresetIdx] = useState(0);
   const [namespace, setNamespace] = useState(PRESETS[0].namespace);
   const [schema, setSchema] = useState(PRESETS[0].schema);
@@ -284,11 +286,18 @@ export const PolicyPlaygroundApp: React.FC = () => {
     setNlLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/apps/${targetAppId}/policies/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-App-Id": targetAppId },
-        body: JSON.stringify({ description: nlPrompt, useExistingSchema: false, allowSchemaExtensions: true })
-      });
+      const res =
+        nlTargetMode === "custom"
+          ? await fetch(`${API_BASE}/api/v1/playground/generate`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ namespace: nlNamespace.trim() || "CustomApp", description: nlPrompt })
+            })
+          : await fetch(`${API_BASE}/api/v1/apps/${targetAppId}/policies/generate`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-App-Id": targetAppId },
+              body: JSON.stringify({ description: nlPrompt, useExistingSchema: false, allowSchemaExtensions: true })
+            });
       const body = await res.json();
       if (!res.ok) throw new Error(body.detail || "Generation failed");
       setNlResult(body);
@@ -512,45 +521,79 @@ export const PolicyPlaygroundApp: React.FC = () => {
           </section>
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-12 gap-6 p-6 bg-white">
-          <div className="col-span-5 flex flex-col space-y-3">
+        <div className="flex-1 grid grid-cols-12 gap-6 p-6 bg-white overflow-hidden">
+          <div className="col-span-5 flex flex-col space-y-3 overflow-y-auto">
             <h2 className="text-sm font-bold flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-600" /> Plain-English to Cedar Generator (Preview Only)
+              <Sparkles className="w-4 h-4 text-indigo-600" /> Plain-English to Cedar Schema &amp; Policies
             </h2>
             <p className="text-xs text-slate-500">
-              Describe your organization, roles, users, resources, and actions. Returns a compiler-verified Cedar policy
-              without applying or modifying live app state.
+              Describe your entities, containers (Organization/Folder/Workspace), roles, attributes, and rules.
+              Synthesizes and strictly compiler-validates <strong>both</strong> a Cedar Schema (<code>.cedarschema</code>) and Cedar Policies (<code>.cedar</code>).
             </p>
-            <label className="text-xs font-semibold">Registered App ID</label>
-            <input value={targetAppId} onChange={(e) => setTargetAppId(e.target.value)} className="border rounded-md px-3 py-1.5 text-xs font-mono" />
-            <label className="text-xs font-semibold">Plain-English Policy Description</label>
-            <textarea rows={10} value={nlPrompt} onChange={(e) => setNlPrompt(e.target.value)} className="border rounded-lg p-3 text-xs leading-relaxed" />
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+              <button
+                onClick={() => setNlTargetMode("custom")}
+                className={`flex-1 py-1 text-xs font-semibold rounded ${nlTargetMode === "custom" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"}`}
+              >
+                New Custom Namespace
+              </button>
+              <button
+                onClick={() => setNlTargetMode("app")}
+                className={`flex-1 py-1 text-xs font-semibold rounded ${nlTargetMode === "app" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"}`}
+              >
+                Registered App
+              </button>
+            </div>
+            {nlTargetMode === "custom" ? (
+              <>
+                <label className="text-xs font-semibold">Cedar Namespace</label>
+                <input
+                  value={nlNamespace}
+                  onChange={(e) => setNlNamespace(e.target.value)}
+                  placeholder="e.g. DocumentVaultApp"
+                  className="border rounded-md px-3 py-1.5 text-xs font-mono"
+                />
+              </>
+            ) : (
+              <>
+                <label className="text-xs font-semibold">Registered App ID</label>
+                <input value={targetAppId} onChange={(e) => setTargetAppId(e.target.value)} className="border rounded-md px-3 py-1.5 text-xs font-mono" />
+              </>
+            )}
+            <label className="text-xs font-semibold">Plain-English Domain &amp; Policy Description</label>
+            <textarea rows={9} value={nlPrompt} onChange={(e) => setNlPrompt(e.target.value)} className="border rounded-lg p-3 text-xs leading-relaxed" />
             {errorMsg && <div className="text-xs text-rose-600">{errorMsg}</div>}
             <button
               onClick={generateFromEnglish}
               disabled={nlLoading}
               className="py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
             >
-              {nlLoading ? "Synthesizing & Compiling..." : "Generate Validated Cedar Policy"}
+              {nlLoading ? "Synthesizing Schema + Policies..." : "Generate Validated Schema & Policies"}
             </button>
+            {nlResult?.explanation && nlResult.explanation.length > 0 && (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Synthesis Summary</div>
+                <ul className="list-disc pl-4 text-xs text-slate-700 space-y-0.5">
+                  {nlResult.explanation.map((line, idx) => (
+                    <li key={idx}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
           <div className="col-span-7 flex flex-col border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-2.5 bg-slate-50 border-b flex items-center justify-between">
+            <div className="px-4 py-2.5 bg-slate-50 border-b flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold">Generated Cedar</span>
                 <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-md">
-                  <button
-                    onClick={() => setNlPreviewTab("policies")}
-                    className={`px-2 py-0.5 text-[11px] font-semibold rounded ${nlPreviewTab === "policies" ? "bg-white text-indigo-700" : "text-slate-600"}`}
-                  >
-                    Policies (.cedar)
-                  </button>
-                  <button
-                    onClick={() => setNlPreviewTab("schema")}
-                    className={`px-2 py-0.5 text-[11px] font-semibold rounded ${nlPreviewTab === "schema" ? "bg-white text-indigo-700" : "text-slate-600"}`}
-                  >
-                    Schema (.cedarschema)
-                  </button>
+                  {(["split", "schema", "policies"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      onClick={() => setNlPreviewTab(tab)}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded ${nlPreviewTab === tab ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"}`}
+                    >
+                      {tab === "split" ? "Split (Schema + Policies)" : tab === "schema" ? "Schema (.cedarschema)" : "Policies (.cedar)"}
+                    </button>
+                  ))}
                 </div>
                 {nlResult?.compilerValidated && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
@@ -566,6 +609,8 @@ export const PolicyPlaygroundApp: React.FC = () => {
                     setPolicies(nlResult.generatedPolicies);
                     setValidateSchema(true);
                     setEditorView("split");
+                    setResult(null);
+                    setSelectedNode(null);
                     setMode("sandbox");
                   }}
                   className="inline-flex items-center gap-1 px-3 py-1 rounded bg-indigo-600 text-white text-xs font-semibold"
@@ -574,17 +619,37 @@ export const PolicyPlaygroundApp: React.FC = () => {
                 </button>
               )}
             </div>
-            <div className="flex-1 min-h-[420px]">
-              <Editor
-                beforeMount={registerCedarLanguage}
-                language="cedar"
-                value={
-                  nlPreviewTab === "schema"
-                    ? (nlResult?.generatedSchema ?? "// Click 'Generate Validated Cedar Policy' to preview schema")
-                    : (nlResult?.generatedPolicies ?? "// Click 'Generate Validated Cedar Policy' to preview policies")
-                }
-                options={{ readOnly: true, minimap: { enabled: false }, fontSize: 12.5 }}
-              />
+            <div className="flex-1 flex flex-col divide-y divide-slate-200 min-h-[420px] overflow-hidden">
+              {(nlPreviewTab === "split" || nlPreviewTab === "schema") && (
+                <div className={`flex flex-col ${nlPreviewTab === "split" ? "h-1/2" : "flex-1"} min-h-0`}>
+                  <div className="px-3 py-1 bg-indigo-50/60 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-indigo-800">
+                    Generated Cedar Schema (.cedarschema)
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <Editor
+                      beforeMount={registerCedarLanguage}
+                      language="cedar"
+                      value={nlResult?.generatedSchema ?? "// Click 'Generate Validated Schema & Policies' to synthesize a .cedarschema"}
+                      options={{ readOnly: true, minimap: { enabled: false }, fontSize: 12 }}
+                    />
+                  </div>
+                </div>
+              )}
+              {(nlPreviewTab === "split" || nlPreviewTab === "policies") && (
+                <div className={`flex flex-col ${nlPreviewTab === "split" ? "h-1/2" : "flex-1"} min-h-0`}>
+                  <div className="px-3 py-1 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    Generated Cedar Policies (.cedar)
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <Editor
+                      beforeMount={registerCedarLanguage}
+                      language="cedar"
+                      value={nlResult?.generatedPolicies ?? "// Click 'Generate Validated Schema & Policies' to synthesize .cedar policies"}
+                      options={{ readOnly: true, minimap: { enabled: false }, fontSize: 12 }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
