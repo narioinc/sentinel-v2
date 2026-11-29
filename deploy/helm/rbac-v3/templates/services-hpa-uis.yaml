@@ -96,6 +96,10 @@ spec:
       containers:
         - name: admin-portal
           image: "{{ .Values.image.repositoryPrefix }}/admin-portal:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: CONTROL_API_URL
+              value: "http://{{ $full }}-control-svc:8080"
           ports:
             - name: http
               containerPort: 8080
@@ -105,13 +109,16 @@ kind: Service
 metadata:
   name: {{ $full }}-admin-ui-svc
 spec:
-  type: ClusterIP
+  type: {{ .Values.adminUi.serviceType | default "ClusterIP" }}
   selector:
     app.kubernetes.io/name: {{ $full }}-admin-portal
   ports:
     - name: http
       port: 8080
       targetPort: http
+      {{- if .Values.adminUi.nodePort }}
+      nodePort: {{ .Values.adminUi.nodePort }}
+      {{- end }}
 ---
 {{- end }}
 {{- if .Values.playgroundUi.enabled }}
@@ -132,6 +139,12 @@ spec:
       containers:
         - name: policy-playground
           image: "{{ .Values.image.repositoryPrefix }}/policy-playground:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: PDP_API_URL
+              value: "http://{{ $full }}-pdp-svc:8080"
+            - name: CONTROL_API_URL
+              value: "http://{{ $full }}-control-svc:8080"
           ports:
             - name: http
               containerPort: 8080
@@ -141,11 +154,14 @@ kind: Service
 metadata:
   name: {{ $full }}-playground-ui-svc
 spec:
-  type: ClusterIP
+  type: {{ .Values.playgroundUi.serviceType | default "ClusterIP" }}
   selector:
     app.kubernetes.io/name: {{ $full }}-policy-playground
   ports:
     - name: http
       port: 8080
       targetPort: http
+      {{- if .Values.playgroundUi.nodePort }}
+      nodePort: {{ .Values.playgroundUi.nodePort }}
+      {{- end }}
 {{- end }}

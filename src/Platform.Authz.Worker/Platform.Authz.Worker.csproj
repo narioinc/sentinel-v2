@@ -15,5 +15,7 @@
     <TrimmerRootAssembly Include="Dapper" />
     <TrimmerRootAssembly Include="Confluent.Kafka" />
     <TrimmerRootAssembly Include="Platform.Authz.Contracts" />
+    <TrimmerRootAssembly Include="Platform.Authz.Domain" />
+    <TrimmerRootAssembly Include="Platform.Authz.Infrastructure" />
   </ItemGroup>
 </Project>

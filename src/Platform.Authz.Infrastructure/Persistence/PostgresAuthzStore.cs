@@ -103,7 +103,7 @@ public sealed class PostgresAuthzStore(
         var entityTypesJson = JsonSerializer.Serialize(entityTypes);
         var actionsJson = JsonSerializer.Serialize(actions);
 
-        var createdAt = await conn.ExecuteScalarAsync<DateTimeOffset>(
+        var createdAt = await conn.ExecuteScalarAsync<DateTime>(
             """
             INSERT INTO policy_bundle_versions
                 (app_id, version, schema_source, schema_json, policies_source, change_notes,
@@ -150,7 +150,7 @@ public sealed class PostgresAuthzStore(
         await tx.CommitAsync(ct);
         return new PolicyBundleVersion(
             appId, nextVersion, schemaSource, normalizedSchemaJson, policiesSource,
-            changeNotes, checksumSha256, entityTypes, actions, actor, createdAt);
+            changeNotes, checksumSha256, entityTypes, actions, actor, ToUtcOffset(createdAt));
     }
 
     public async Task<PolicyBundleVersion?> GetPolicyVersionAsync(string appId, long version, CancellationToken ct = default)
@@ -217,7 +217,7 @@ public sealed class PostgresAuthzStore(
             "UPDATE apps SET active_version = @TargetVersion, updated_at_utc = now() WHERE app_id = @AppId;",
             new { AppId = appId, TargetVersion = targetVersion }, tx);
 
-        var row = await conn.QuerySingleAsync<PolicyActivationRecord>(
+        var row = await conn.QuerySingleAsync<ActivationRow>(
             """
             INSERT INTO policy_activation_history
                 (app_id, from_version, to_version, action_type, reason, acted_by)
@@ -238,13 +238,13 @@ public sealed class PostgresAuthzStore(
             }, tx);
 
         await tx.CommitAsync(ct);
-        return row;
+        return row.ToDomain();
     }
 
     public async Task<IReadOnlyList<PolicyActivationRecord>> ListActivationHistoryAsync(string appId, CancellationToken ct = default)
     {
         await using var conn = await _ro.OpenConnectionAsync(ct);
-        var rows = await conn.QueryAsync<PolicyActivationRecord>(
+        var rows = await conn.QueryAsync<ActivationRow>(
             """
             SELECT activation_id AS ActivationId, app_id AS AppId, from_version AS FromVersion,
                    to_version AS ToVersion, action_type AS ActionType, reason AS Reason,
@@ -254,7 +254,7 @@ public sealed class PostgresAuthzStore(
             ORDER BY acted_at_utc DESC, activation_id DESC;
             """,
             new { AppId = appId });
-        return rows.ToList();
+        return rows.Select(r => r.ToDomain()).ToList();
     }
 
     public async Task<long> UpsertEntitiesAsync(string appId, IReadOnlyList<EntityInputDto> entities, CancellationToken ct = default)
@@ -362,7 +362,7 @@ public sealed class PostgresAuthzStore(
         CancellationToken ct = default)
     {
         await using var conn = await rwDataSource.OpenConnectionAsync(ct);
-        return await conn.QuerySingleAsync<M2mClientRegistration>(
+        var row = await conn.QuerySingleAsync<M2mClientRow>(
             """
             INSERT INTO app_m2m_clients (target_app_id, oauth_client_id, principal_type, principal_id, enabled)
             VALUES (@TargetAppId, @OAuthClientId, @PrincipalType, @PrincipalId, true)
@@ -373,12 +373,13 @@ public sealed class PostgresAuthzStore(
                       enabled AS Enabled, created_at_utc AS CreatedAtUtc;
             """,
             new { TargetAppId = targetAppId, OAuthClientId = oauthClientId, PrincipalType = principalType, PrincipalId = principalId });
+        return row.ToDomain();
     }
 
     public async Task<M2mClientRegistration?> GetM2mClientAsync(string targetAppId, string oauthClientId, CancellationToken ct = default)
     {
         await using var conn = await _ro.OpenConnectionAsync(ct);
-        return await conn.QuerySingleOrDefaultAsync<M2mClientRegistration>(
+        var row = await conn.QuerySingleOrDefaultAsync<M2mClientRow>(
             """
             SELECT target_app_id AS TargetAppId, oauth_client_id AS OAuthClientId,
                    principal_type AS PrincipalType, principal_id AS PrincipalId,
@@ -387,12 +388,13 @@ public sealed class PostgresAuthzStore(
             WHERE target_app_id = @TargetAppId AND oauth_client_id = @OAuthClientId AND enabled = true;
             """,
             new { TargetAppId = targetAppId, OAuthClientId = oauthClientId });
+        return row?.ToDomain();
     }
 
     public async Task<IReadOnlyList<M2mClientRegistration>> ListM2mClientsAsync(string targetAppId, CancellationToken ct = default)
     {
         await using var conn = await _ro.OpenConnectionAsync(ct);
-        var rows = await conn.QueryAsync<M2mClientRegistration>(
+        var rows = await conn.QueryAsync<M2mClientRow>(
             """
             SELECT target_app_id AS TargetAppId, oauth_client_id AS OAuthClientId,
                    principal_type AS PrincipalType, principal_id AS PrincipalId,
@@ -400,7 +402,7 @@ public sealed class PostgresAuthzStore(
             FROM app_m2m_clients WHERE target_app_id = @TargetAppId;
             """,
             new { TargetAppId = targetAppId });
-        return rows.ToList();
+        return rows.Select(r => r.ToDomain()).ToList();
     }
 
     public async Task<PrincipalRoleGrant> CreateRoleGrantAsync(PrincipalRoleGrant grant, CancellationToken ct = default)
@@ -440,7 +442,7 @@ public sealed class PostgresAuthzStore(
         CancellationToken ct = default)
     {
         await using var conn = await _ro.OpenConnectionAsync(ct);
-        var rows = await conn.QueryAsync<PrincipalRoleGrant>(
+        var rows = await conn.QueryAsync<RoleGrantRow>(
             """
             SELECT grant_id AS GrantId, app_id AS AppId, principal_type AS PrincipalType,
                    principal_id AS PrincipalId, role_id AS RoleId, grant_type AS GrantType,
@@ -454,13 +456,13 @@ public sealed class PostgresAuthzStore(
               AND (expires_at_utc IS NULL OR expires_at_utc >= @Cutoff);
             """,
             new { AppId = appId, Type = principalType, Id = principalId, Cutoff = recentExpiredCutoffUtc });
-        return rows.ToList();
+        return rows.Select(r => r.ToDomain()).ToList();
     }
 
     public async Task<IReadOnlyList<PrincipalRoleGrant>> ListAppRoleGrantsAsync(string appId, CancellationToken ct = default)
     {
         await using var conn = await _ro.OpenConnectionAsync(ct);
-        var rows = await conn.QueryAsync<PrincipalRoleGrant>(
+        var rows = await conn.QueryAsync<RoleGrantRow>(
             """
             SELECT grant_id AS GrantId, app_id AS AppId, principal_type AS PrincipalType,
                    principal_id AS PrincipalId, role_id AS RoleId, grant_type AS GrantType,
@@ -471,7 +473,7 @@ public sealed class PostgresAuthzStore(
             ORDER BY updated_at_utc DESC;
             """,
             new { AppId = appId });
-        return rows.ToList();
+        return rows.Select(r => r.ToDomain()).ToList();
     }
 
     public async Task<IReadOnlyList<(string AppId, string PrincipalType, string PrincipalId, string RoleId)>> ReapExpiredTemporaryRolesAsync(
@@ -559,7 +561,7 @@ public sealed class PostgresAuthzStore(
 
         if (string.IsNullOrWhiteSpace(category) || category.Equals("All", StringComparison.OrdinalIgnoreCase) || category.Equals("PolicyChange", StringComparison.OrdinalIgnoreCase))
         {
-            var changes = await conn.QueryAsync<PolicyActivationRecord>(
+            var changes = await conn.QueryAsync<ActivationRow>(
                 """
                 SELECT activation_id AS ActivationId, app_id AS AppId, from_version AS FromVersion,
                        to_version AS ToVersion, action_type AS ActionType, reason AS Reason,
@@ -571,8 +573,9 @@ public sealed class PostgresAuthzStore(
                 """,
                 new { AppId = appId, Limit = clamped });
 
-            foreach (var act in changes)
+            foreach (var raw in changes)
             {
+                var act = raw.ToDomain();
                 events.Add(new AuditTrailEventDto(
                     $"pol-{act.ActivationId}", act.ActedAtUtc, act.AppId, "PolicyChange", act.ActionType,
                     act.ActedBy, act.ActionType, $"PolicyBundle v{act.FromVersion} -> v{act.ToVersion}",
@@ -601,7 +604,7 @@ public sealed class PostgresAuthzStore(
             {
                 var pols = JsonSerializer.Deserialize<List<string>>(e.PoliciesJson) ?? [];
                 events.Add(new AuditTrailEventDto(
-                    $"eval-{e.AuditId}", e.TimestampUtc, e.AppId, "PolicyEvaluation", "Evaluate",
+                    $"eval-{e.AuditId}", ToUtcOffset(e.TimestampUtc), e.AppId, "PolicyEvaluation", "Evaluate",
                     e.PrincipalUid, e.ActionName, e.ResourceUid, e.PolicyVersion,
                     e.Allowed ? "Allow" : "Deny",
                     $"{e.PrincipalUid} → {e.ActionName} on {e.ResourceUid} ({(e.Allowed ? "ALLOW" : "DENY")})",
@@ -611,7 +614,7 @@ public sealed class PostgresAuthzStore(
 
         if (string.IsNullOrWhiteSpace(category) || category.Equals("All", StringComparison.OrdinalIgnoreCase) || category.Equals("RoleGrant", StringComparison.OrdinalIgnoreCase))
         {
-            var grants = await conn.QueryAsync<PrincipalRoleGrant>(
+            var grants = await conn.QueryAsync<RoleGrantRow>(
                 """
                 SELECT grant_id AS GrantId, app_id AS AppId, principal_type AS PrincipalType,
                        principal_id AS PrincipalId, role_id AS RoleId, grant_type AS GrantType,
@@ -624,8 +627,9 @@ public sealed class PostgresAuthzStore(
                 """,
                 new { AppId = appId, Limit = clamped });
 
-            foreach (var g in grants)
+            foreach (var raw in grants)
             {
+                var g = raw.ToDomain();
                 events.Add(new AuditTrailEventDto(
                     $"role-{g.GrantId}", g.UpdatedAtUtc, g.AppId, "RoleGrant", $"{g.GrantType}Role ({g.Status})",
                     g.GrantedBy, $"Grant {g.RoleId}", $"{g.PrincipalType}::\"{g.PrincipalId}\"",
@@ -679,39 +683,120 @@ public sealed class PostgresAuthzStore(
         }
     }
 
-    private sealed record AuditEvalRow(
-        long AuditId, DateTimeOffset TimestampUtc, string AppId, long PolicyVersion,
-        string PrincipalUid, string ActionName, string ResourceUid, bool Allowed,
-        string PoliciesJson, double DurationMs);
+    private static DateTimeOffset ToUtcOffset(DateTime dt) =>
+        new(DateTime.SpecifyKind(dt, DateTimeKind.Utc));
 
-    private sealed record AppRow(
-        string AppId, string Namespace, string DisplayName, string? Description,
-        string EngineType, long ActiveVersion, long LatestVersion,
-        DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc)
+    private sealed class AuditEvalRow
     {
-        public RegisteredApp ToDomain() => new(AppId, Namespace, DisplayName, Description, EngineType, ActiveVersion, LatestVersion, CreatedAtUtc, UpdatedAtUtc);
+        public long AuditId { get; set; }
+        public DateTime TimestampUtc { get; set; }
+        public string AppId { get; set; } = "";
+        public long PolicyVersion { get; set; }
+        public string PrincipalUid { get; set; } = "";
+        public string ActionName { get; set; } = "";
+        public string ResourceUid { get; set; } = "";
+        public bool Allowed { get; set; }
+        public string PoliciesJson { get; set; } = "[]";
+        public double DurationMs { get; set; }
     }
 
-    private sealed record VersionRow(
-        string AppId, long Version, string SchemaSource, string NormalizedSchemaJson,
-        string PoliciesSource, string? ChangeNotes, string ChecksumSha256,
-        string EntityTypesJson, string ActionsJson, string CreatedBy, DateTimeOffset CreatedAtUtc)
+    private sealed class AppRow
     {
+        public string AppId { get; set; } = "";
+        public string Namespace { get; set; } = "";
+        public string DisplayName { get; set; } = "";
+        public string? Description { get; set; }
+        public string EngineType { get; set; } = "Cedar";
+        public long ActiveVersion { get; set; }
+        public long LatestVersion { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
+        public DateTime UpdatedAtUtc { get; set; }
+
+        public RegisteredApp ToDomain() => new(AppId, Namespace, DisplayName, Description, EngineType, ActiveVersion, LatestVersion, ToUtcOffset(CreatedAtUtc), ToUtcOffset(UpdatedAtUtc));
+    }
+
+    private sealed class VersionRow
+    {
+        public string AppId { get; set; } = "";
+        public long Version { get; set; }
+        public string SchemaSource { get; set; } = "";
+        public string NormalizedSchemaJson { get; set; } = "";
+        public string PoliciesSource { get; set; } = "";
+        public string? ChangeNotes { get; set; }
+        public string ChecksumSha256 { get; set; } = "";
+        public string EntityTypesJson { get; set; } = "[]";
+        public string ActionsJson { get; set; } = "[]";
+        public string CreatedBy { get; set; } = "";
+        public DateTime CreatedAtUtc { get; set; }
+
         public PolicyBundleVersion ToDomain() => new(
             AppId, Version, SchemaSource, NormalizedSchemaJson, PoliciesSource, ChangeNotes, ChecksumSha256,
             JsonSerializer.Deserialize<List<string>>(EntityTypesJson) ?? [],
             JsonSerializer.Deserialize<List<string>>(ActionsJson) ?? [],
-            CreatedBy, CreatedAtUtc);
+            CreatedBy, ToUtcOffset(CreatedAtUtc));
     }
 
-    private sealed record EntityRow(
-        string AppId, string EntityType, string EntityId,
-        string ParentRefsJson, string AttributesJson, long Revision, DateTimeOffset UpdatedAtUtc)
+    private sealed class EntityRow
     {
+        public string AppId { get; set; } = "";
+        public string EntityType { get; set; } = "";
+        public string EntityId { get; set; } = "";
+        public string ParentRefsJson { get; set; } = "[]";
+        public string AttributesJson { get; set; } = "{}";
+        public long Revision { get; set; }
+        public DateTime UpdatedAtUtc { get; set; }
+
         public StoredEntity ToDomain() => new(
             AppId, EntityType, EntityId,
             JsonSerializer.Deserialize<List<EntityRefDto>>(ParentRefsJson) ?? [],
             JsonSerializer.Deserialize<Dictionary<string, object?>>(AttributesJson) ?? [],
-            Revision, UpdatedAtUtc);
+            Revision, ToUtcOffset(UpdatedAtUtc));
+    }
+
+    private sealed class ActivationRow
+    {
+        public long ActivationId { get; set; }
+        public string AppId { get; set; } = "";
+        public long FromVersion { get; set; }
+        public long ToVersion { get; set; }
+        public string ActionType { get; set; } = "";
+        public string Reason { get; set; } = "";
+        public string ActedBy { get; set; } = "";
+        public DateTime ActedAtUtc { get; set; }
+
+        public PolicyActivationRecord ToDomain() => new(ActivationId, AppId, FromVersion, ToVersion, ActionType, Reason, ActedBy, ToUtcOffset(ActedAtUtc));
+    }
+
+    private sealed class M2mClientRow
+    {
+        public string TargetAppId { get; set; } = "";
+        public string OAuthClientId { get; set; } = "";
+        public string PrincipalType { get; set; } = "";
+        public string PrincipalId { get; set; } = "";
+        public bool Enabled { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
+
+        public M2mClientRegistration ToDomain() => new(TargetAppId, OAuthClientId, PrincipalType, PrincipalId, Enabled, ToUtcOffset(CreatedAtUtc));
+    }
+
+    private sealed class RoleGrantRow
+    {
+        public string GrantId { get; set; } = "";
+        public string AppId { get; set; } = "";
+        public string PrincipalType { get; set; } = "";
+        public string PrincipalId { get; set; } = "";
+        public string RoleId { get; set; } = "";
+        public string GrantType { get; set; } = "";
+        public string Status { get; set; } = "";
+        public DateTime ValidFromUtc { get; set; }
+        public DateTime? ExpiresAtUtc { get; set; }
+        public string? Reason { get; set; }
+        public string GrantedBy { get; set; } = "";
+        public DateTime UpdatedAtUtc { get; set; }
+
+        public PrincipalRoleGrant ToDomain() => new(
+            GrantId, AppId, PrincipalType, PrincipalId, RoleId, GrantType, Status,
+            ToUtcOffset(ValidFromUtc), ExpiresAtUtc.HasValue ? ToUtcOffset(ExpiresAtUtc.Value) : null,
+            Reason, GrantedBy, ToUtcOffset(UpdatedAtUtc));
     }
 }
