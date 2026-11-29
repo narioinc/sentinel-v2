@@ -21,6 +21,7 @@ import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
 import {
   registerCedarLanguage,
   AppSummaryDto,
+  AppPolicySummaryDto,
   PolicyVersionSummaryDto,
   PolicyVersionDetailDto,
   ActivationHistoryDto,
@@ -50,6 +51,7 @@ export const App: React.FC = () => {
   const queryClient = useQueryClient();
   const [section, setSection] = useState<"apps" | "audit" | "health">("apps");
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
+  const [selectedPolicyId, setSelectedPolicyId] = useState<string>("default");
   const [activeTab, setActiveTab] = useState<"versions" | "tenants" | "principals">("versions");
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [diffMode, setDiffMode] = useState<boolean>(true);
@@ -82,16 +84,29 @@ export const App: React.FC = () => {
   const currentApp = apps.find((a) => a.appId === selectedAppId) || apps[0] || null;
   const effectiveAppId = currentApp?.appId ?? null;
 
-  const { data: versions = [] } = useQuery<PolicyVersionSummaryDto[]>({
-    queryKey: ["app-versions", effectiveAppId],
+  const { data: appPolicies = [] } = useQuery<AppPolicySummaryDto[]>({
+    queryKey: ["policies", effectiveAppId],
     enabled: !!effectiveAppId,
-    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/versions`)
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policies`)
+  });
+
+  const currentPolicy =
+    appPolicies.find((p) => p.policyId === selectedPolicyId) ||
+    appPolicies.find((p) => p.isDefault) ||
+    appPolicies[0] ||
+    null;
+  const effectivePolicyId = currentPolicy?.policyId ?? "default";
+
+  const { data: versions = [] } = useQuery<PolicyVersionSummaryDto[]>({
+    queryKey: ["app-versions", effectiveAppId, effectivePolicyId],
+    enabled: !!effectiveAppId,
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policies/${effectivePolicyId}/versions`)
   });
 
   const { data: activations = [] } = useQuery<ActivationHistoryDto[]>({
-    queryKey: ["app-activations", effectiveAppId],
+    queryKey: ["app-activations", effectiveAppId, effectivePolicyId],
     enabled: !!effectiveAppId,
-    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/activations`)
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/activations?policyId=${encodeURIComponent(effectivePolicyId)}`)
   });
 
   const { data: grants = [] } = useQuery<RoleGrantDto[]>({
@@ -104,15 +119,15 @@ export const App: React.FC = () => {
   const targetVerNum = selectedVersion ?? activeVerNum;
 
   const { data: activeDetail } = useQuery<PolicyVersionDetailDto>({
-    queryKey: ["version-detail", effectiveAppId, activeVerNum],
+    queryKey: ["version-detail", effectiveAppId, effectivePolicyId, activeVerNum],
     enabled: !!effectiveAppId && !!activeVerNum,
-    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/versions/${activeVerNum}`)
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policies/${effectivePolicyId}/versions/${activeVerNum}`)
   });
 
   const { data: selectedDetail } = useQuery<PolicyVersionDetailDto>({
-    queryKey: ["version-detail", effectiveAppId, targetVerNum],
+    queryKey: ["version-detail", effectiveAppId, effectivePolicyId, targetVerNum],
     enabled: !!effectiveAppId && !!targetVerNum,
-    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/versions/${targetVerNum}`)
+    queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policies/${effectivePolicyId}/versions/${targetVerNum}`)
   });
 
   const registerAppMutation = useMutation({
@@ -133,7 +148,7 @@ export const App: React.FC = () => {
 
   const activateVersionMutation = useMutation({
     mutationFn: (version: number) =>
-      apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles/versions/${version}/activate`, {
+      apiFetch(`/api/v1/apps/${effectiveAppId}/policies/${effectivePolicyId}/versions/${version}/activate`, {
         method: "POST",
         body: JSON.stringify({ reason: rollbackReason })
       }),
@@ -141,14 +156,15 @@ export const App: React.FC = () => {
       setRollbackModalOpen(false);
       setRollbackReason("");
       queryClient.invalidateQueries({ queryKey: ["admin-apps"] });
-      queryClient.invalidateQueries({ queryKey: ["app-versions", effectiveAppId] });
-      queryClient.invalidateQueries({ queryKey: ["app-activations", effectiveAppId] });
+      queryClient.invalidateQueries({ queryKey: ["policies", effectiveAppId] });
+      queryClient.invalidateQueries({ queryKey: ["app-versions", effectiveAppId, effectivePolicyId] });
+      queryClient.invalidateQueries({ queryKey: ["app-activations", effectiveAppId, effectivePolicyId] });
     }
   });
 
   const publishMutation = useMutation({
     mutationFn: () =>
-      apiFetch(`/api/v1/apps/${effectiveAppId}/policy-bundles`, {
+      apiFetch(`/api/v1/apps/${effectiveAppId}/policies/${effectivePolicyId}/bundles`, {
         method: "POST",
         body: JSON.stringify({ schema: pubSchema, policies: pubPolicies, changeNotes: pubNotes })
       }),
@@ -156,8 +172,9 @@ export const App: React.FC = () => {
       setPublishOpen(false);
       setSelectedVersion(null);
       queryClient.invalidateQueries({ queryKey: ["admin-apps"] });
-      queryClient.invalidateQueries({ queryKey: ["app-versions", effectiveAppId] });
-      queryClient.invalidateQueries({ queryKey: ["app-activations", effectiveAppId] });
+      queryClient.invalidateQueries({ queryKey: ["policies", effectiveAppId] });
+      queryClient.invalidateQueries({ queryKey: ["app-versions", effectiveAppId, effectivePolicyId] });
+      queryClient.invalidateQueries({ queryKey: ["app-activations", effectiveAppId, effectivePolicyId] });
     }
   });
 
@@ -235,6 +252,7 @@ export const App: React.FC = () => {
                   key={app.appId}
                   onClick={() => {
                     setSelectedAppId(app.appId);
+                    setSelectedPolicyId("default");
                     setSelectedVersion(null);
                   }}
                   className={`w-full text-left p-3 rounded-xl border transition ${
@@ -324,23 +342,59 @@ export const App: React.FC = () => {
               {activeTab === "versions" && (
                 <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
                   <div className="col-span-4 p-4 space-y-4 overflow-y-auto">
+                    {/* Policy Profile Selector (shows all policies registered under this app) */}
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Policy Profile ({appPolicies.length})
+                        </label>
+                        {currentPolicy && (
+                          <span className="text-[11px] font-semibold text-indigo-700">
+                            {currentPolicy.assignedTenantCount} tenant(s)
+                          </span>
+                        )}
+                      </div>
+                      <select
+                        value={effectivePolicyId}
+                        onChange={(e) => {
+                          setSelectedPolicyId(e.target.value);
+                          setSelectedVersion(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold border border-slate-300 rounded-md bg-white text-slate-900"
+                      >
+                        {appPolicies.map((p) => (
+                          <option key={p.policyId} value={p.policyId}>
+                            {p.policyId}{p.isDefault ? " (default)" : ""} — v{p.activeVersion} active ({p.totalVersions} ver)
+                          </option>
+                        ))}
+                      </select>
+                      {currentPolicy?.description && (
+                        <p className="text-[11px] text-slate-500">{currentPolicy.description}</p>
+                      )}
+                    </div>
+
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Immutable Versions (API-Owned)
+                        Immutable Versions ({effectivePolicyId})
                       </span>
                       <button
                         onClick={() => {
-                          setPubSchema(activeDetail?.schema ?? `namespace ${currentApp.namespace} {\n  entity User;\n  entity Asset;\n  action "View" appliesTo { principal: [User], resource: [Asset] };\n}`);
+                          setPubSchema(activeDetail?.schema ?? `namespace ${currentApp.namespace} {\n  entity Role;\n  entity User in [Role];\n  entity Asset;\n  action "View" appliesTo { principal: [User], resource: [Asset] };\n}`);
                           setPubPolicies(activeDetail?.policies ?? "");
                           setPubNotes("");
                           setPublishOpen(true);
                         }}
                         className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
                       >
-                        + Publish Next (v{currentApp.latestVersion + 1})
+                        + Publish Next (v{(currentPolicy?.latestVersion ?? 0) + 1})
                       </button>
                     </div>
 
+                    {versions.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg">
+                        No versions published for <code className="font-mono">{effectivePolicyId}</code> yet. Click <strong>+ Publish Next (v1)</strong> above to create the first version.
+                      </div>
+                    ) : (
                     <div className="space-y-2">
                       {versions.map((v) => (
                         <button
@@ -376,6 +430,7 @@ export const App: React.FC = () => {
                         </button>
                       ))}
                     </div>
+                    )}
 
                     {activations.length > 0 && (
                       <div className="pt-4 border-t border-slate-200 space-y-2">

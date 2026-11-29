@@ -98,9 +98,10 @@ public static class ControlPlaneEndpoints
 
         appGroup.MapGet("/policy-bundles/activations", async (
             string appId,
+            string? policyId,
             PolicyLifecycleService lifecycle,
             CancellationToken ct) =>
-            Results.Ok(await lifecycle.ListActivationHistoryAsync(appId, ct)))
+            Results.Ok(await lifecycle.ListActivationHistoryAsync(appId, ct, policyId)))
             .WithName("ListPolicyActivationHistory");
 
         appGroup.MapGet("/audit-trail", async (
