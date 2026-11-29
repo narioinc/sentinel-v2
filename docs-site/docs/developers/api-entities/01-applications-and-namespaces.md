@@ -32,7 +32,7 @@ An **Application** is the top-level tenant boundary inside Sentinel RBAC v3. Eve
 using System.Net.Http.Json;
 
 using var http = new HttpClient { BaseAddress = new Uri("http://localhost:8080") };
-http.DefaultRequestHeaders.Add("X-Platform-Admin-Key", "dev-platform-admin-key");
+http.DefaultRequestHeaders.Add("X-Platform-Admin-Key", Environment.GetEnvironmentVariable("PLATFORM_ADMIN_KEY")!);
 
 var resp = await http.PostAsJsonAsync("/api/v1/admin/apps", new
 {
@@ -50,12 +50,13 @@ Console.WriteLine(created);
   <TabItem value="python" label="Python">
 
 ```python
+import os
 import requests
 
 BASE_URL = "http://localhost:8080"
 HEADERS = {
     "Content-Type": "application/json",
-    "X-Platform-Admin-Key": "dev-platform-admin-key",
+    "X-Platform-Admin-Key": os.environ["PLATFORM_ADMIN_KEY"],
 }
 
 resp = requests.post(
@@ -83,7 +84,7 @@ const resp = await fetch(`${BASE_URL}/api/v1/admin/apps`, {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "X-Platform-Admin-Key": "dev-platform-admin-key",
+    "X-Platform-Admin-Key": process.env.PLATFORM_ADMIN_KEY!,
   },
   body: JSON.stringify({
     appId: "app_invoice_hub",

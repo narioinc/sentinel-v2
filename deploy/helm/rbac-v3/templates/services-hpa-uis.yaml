@@ -100,6 +100,13 @@ spec:
           env:
             - name: CONTROL_API_URL
               value: "http://{{ $full }}-control-svc:8080"
+            {{- if .Values.auth.enableDevHeaders }}
+            - name: PLATFORM_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingAdminKeySecret | default (printf "%s-generated-conn" $full) }}
+                  key: {{ .Values.auth.adminKeySecretKey | default "platform-admin-key" }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080

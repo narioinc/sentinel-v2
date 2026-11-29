@@ -1,3 +1,4 @@
+{{- $full := include "rbac-v3.fullname" . -}}
 {{- if .Values.postgresql.enabled }}
 apiVersion: apps/v1
 kind: StatefulSet
@@ -21,9 +22,12 @@ spec:
             - name: POSTGRES_DB
               value: "rbac_v3"
             - name: POSTGRES_USER
-              value: "postgres"
+              value: {{ .Values.postgresql.username | default "postgres" | quote }}
             - name: POSTGRES_PASSWORD
-              value: "postgres"
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-generated-conn
+                  key: postgres-password
           ports:
             - containerPort: 5432
 ---

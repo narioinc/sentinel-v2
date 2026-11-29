@@ -29,16 +29,22 @@ import {
 } from "./cedar";
 
 const API_BASE = (import.meta as any).env?.VITE_API_BASE || "";
-const ADMIN_HEADERS = {
-  "Content-Type": "application/json",
-  "X-Platform-Admin-Key": "dev-platform-admin-key",
-  "X-Actor": "admin@platform.io"
-};
+
+function buildAuthHeaders(extra?: HeadersInit): HeadersInit {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json"
+  };
+  const bearer = sessionStorage.getItem("sentinel_bearer_token");
+  if (bearer) headers["Authorization"] = `Bearer ${bearer}`;
+  const adminKey = sessionStorage.getItem("sentinel_admin_key");
+  if (adminKey) headers["X-Platform-Admin-Key"] = adminKey;
+  return { ...headers, ...(extra as Record<string, string> | undefined) };
+}
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: { ...ADMIN_HEADERS, ...(init?.headers || {}) }
+    headers: buildAuthHeaders(init?.headers)
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));

@@ -1,5 +1,24 @@
 {{- $full := include "rbac-v3.fullname" . -}}
-{{- if or .Values.postgresql.enabled (not .Values.externalPostgresql.existingSecret) .Values.redis.enabled (and .Values.externalRedis.enabled (not .Values.externalRedis.existingSecret)) -}}
+{{- $needsGenSecret := or .Values.postgresql.enabled (not .Values.externalPostgresql.existingSecret) .Values.redis.enabled (and .Values.externalRedis.enabled (not .Values.externalRedis.existingSecret)) (and .Values.auth.enableDevHeaders (not .Values.auth.existingAdminKeySecret)) -}}
+{{- if $needsGenSecret -}}
+{{- $existingSecret := (lookup "v1" "Secret" .Release.Namespace (printf "%s-generated-conn" $full)) -}}
+{{- $pgUser := .Values.postgresql.username | default "postgres" -}}
+{{- $pgPass := .Values.postgresql.password -}}
+{{- if not $pgPass -}}
+  {{- if and $existingSecret $existingSecret.data (index $existingSecret.data "postgres-password") -}}
+    {{- $pgPass = index $existingSecret.data "postgres-password" | b64dec -}}
+  {{- else -}}
+    {{- $pgPass = randAlphaNum 24 -}}
+  {{- end -}}
+{{- end -}}
+{{- $adminKey := "" -}}
+{{- if and .Values.auth.enableDevHeaders (not .Values.auth.existingAdminKeySecret) -}}
+  {{- if and $existingSecret $existingSecret.data (index $existingSecret.data "platform-admin-key") -}}
+    {{- $adminKey = index $existingSecret.data "platform-admin-key" | b64dec -}}
+  {{- else -}}
+    {{- $adminKey = randAlphaNum 32 -}}
+  {{- end -}}
+{{- end -}}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -9,8 +28,9 @@ metadata:
 type: Opaque
 stringData:
   {{- if .Values.postgresql.enabled }}
-  connection-string-rw: "Host={{ .Release.Name }}-postgresql;Port=5432;Database=rbac_v3;Username=postgres;Password=postgres"
-  connection-string-ro: "Host={{ .Release.Name }}-postgresql;Port=5432;Database=rbac_v3;Username=postgres;Password=postgres"
+  postgres-password: {{ $pgPass | quote }}
+  connection-string-rw: "Host={{ .Release.Name }}-postgresql;Port=5432;Database=rbac_v3;Username={{ $pgUser }};Password={{ $pgPass }}"
+  connection-string-ro: "Host={{ .Release.Name }}-postgresql;Port=5432;Database=rbac_v3;Username={{ $pgUser }};Password={{ $pgPass }}"
   {{- else if not .Values.externalPostgresql.existingSecret }}
   connection-string-rw: "Host={{ .Values.externalPostgresql.readWriteHost }};Port={{ .Values.externalPostgresql.port }};Database={{ .Values.externalPostgresql.database }};Username={{ .Values.externalPostgresql.username }};Password={{ .Values.externalPostgresql.password }}"
   connection-string-ro: "Host={{ .Values.externalPostgresql.readOnlyHost }};Port={{ .Values.externalPostgresql.port }};Database={{ .Values.externalPostgresql.database }};Username={{ .Values.externalPostgresql.username }};Password={{ .Values.externalPostgresql.password }}"
@@ -19,6 +39,9 @@ stringData:
   redis-connection: "{{ .Release.Name }}-redis-master:6379"
   {{- else if and .Values.externalRedis.enabled (not .Values.externalRedis.existingSecret) }}
   redis-connection: "{{ .Values.externalRedis.endpoints }}"
+  {{- end }}
+  {{- if $adminKey }}
+  platform-admin-key: {{ $adminKey | quote }}
   {{- end }}
 ---
 {{- end }}
@@ -63,6 +86,13 @@ spec:
               value: "Postgres"
             - name: Auth__EnableDevHeaders
               value: {{ .Values.auth.enableDevHeaders | quote }}
+            {{- if .Values.auth.enableDevHeaders }}
+            - name: Auth__PlatformAdminKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingAdminKeySecret | default (printf "%s-generated-conn" $full) }}
+                  key: {{ .Values.auth.adminKeySecretKey | default "platform-admin-key" }}
+            {{- end }}
             - name: Auth__Authority
               value: {{ .Values.auth.authority | quote }}
             - name: Auth__Audience
@@ -139,6 +169,13 @@ spec:
               value: "Postgres"
             - name: Auth__EnableDevHeaders
               value: {{ .Values.auth.enableDevHeaders | quote }}
+            {{- if .Values.auth.enableDevHeaders }}
+            - name: Auth__PlatformAdminKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingAdminKeySecret | default (printf "%s-generated-conn" $full) }}
+                  key: {{ .Values.auth.adminKeySecretKey | default "platform-admin-key" }}
+            {{- end }}
             - name: ASPNETCORE_URLS
               value: "http://+:8080"
             - name: ConnectionStrings__PostgresReadWrite

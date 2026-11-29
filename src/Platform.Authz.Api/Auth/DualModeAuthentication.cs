@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
@@ -20,20 +22,23 @@ public sealed class DevHeaderAuthHandler(
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var enableDevHeaders = !bool.TryParse(configuration["Auth:EnableDevHeaders"], out var b) || b;
+        var enableDevHeaders = bool.TryParse(configuration["Auth:EnableDevHeaders"], out var b) && b;
         if (!enableDevHeaders)
             return Task.FromResult(AuthenticateResult.NoResult());
 
         var claims = new List<Claim>();
-        var actor = Request.Headers["X-Actor"].FirstOrDefault() ?? "dev-operator@platform.io";
+        var actor = Request.Headers["X-Actor"].FirstOrDefault() ?? "operator@platform.internal";
         claims.Add(new Claim(ClaimTypes.Name, actor));
 
-        var expectedAdminKey = configuration["Auth:PlatformAdminKey"] ?? "dev-platform-admin-key";
+        var expectedAdminKey = configuration["Auth:PlatformAdminKey"];
         var suppliedAdminKey = Request.Headers["X-Platform-Admin-Key"].FirstOrDefault();
 
         if (!string.IsNullOrWhiteSpace(suppliedAdminKey))
         {
-            if (!string.Equals(suppliedAdminKey, expectedAdminKey, StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(expectedAdminKey) ||
+                !CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(suppliedAdminKey),
+                    Encoding.UTF8.GetBytes(expectedAdminKey)))
                 return Task.FromResult(AuthenticateResult.Fail("Invalid X-Platform-Admin-Key."));
 
             claims.Add(new Claim(ClaimTypes.Role, "Platform.Admin"));
@@ -47,9 +52,7 @@ public sealed class DevHeaderAuthHandler(
         if (!string.IsNullOrWhiteSpace(oauthClientHeader))
             claims.Add(new Claim("client_id", oauthClientHeader.Trim()));
 
-        // In open local development mode (when no explicit header is sent by browser UIs),
-        // grant default local dev session unless StrictAuth is enabled.
-        var strictAuth = bool.TryParse(configuration["Auth:RequireExplicitCredentials"], out var reqExplicit) && reqExplicit;
+        var strictAuth = !bool.TryParse(configuration["Auth:RequireExplicitCredentials"], out var reqExplicit) || reqExplicit;
         if (claims.Count == 1 && strictAuth)
             return Task.FromResult(AuthenticateResult.NoResult());
 

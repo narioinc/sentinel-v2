@@ -8,18 +8,25 @@ namespace Platform.Authz.IntegrationTests;
 
 public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
 {
+    private readonly string _ephemeralAdminKey = $"test_{Guid.NewGuid():N}";
     private readonly WebApplicationFactory<Program> _factory;
 
     public AuthzApiIntegrationTests(WebApplicationFactory<Program> factory)
     {
-        _factory = factory;
+        _factory = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("SeedDemoData", "true");
+            builder.UseSetting("Auth:EnableDevHeaders", "true");
+            builder.UseSetting("Auth:RequireExplicitCredentials", "true");
+            builder.UseSetting("Auth:PlatformAdminKey", _ephemeralAdminKey);
+        });
     }
 
     [Fact]
     public async Task EndToEnd_Endpoints_TenantIsolation_And_M2m_Work()
     {
         using var adminClient = _factory.CreateClient();
-        adminClient.DefaultRequestHeaders.Add("X-Platform-Admin-Key", "dev-platform-admin-key");
+        adminClient.DefaultRequestHeaders.Add("X-Platform-Admin-Key", _ephemeralAdminKey);
 
         // 1. Health & Seeded Apps check
         var health = await adminClient.GetAsync("/healthz/ready");

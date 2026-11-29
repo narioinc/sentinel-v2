@@ -67,12 +67,16 @@ auth:
   enableDevHeaders: false
   authority: ""
   audience: "sentinel-rbac-v3"
+  existingAdminKeySecret: ""
+  adminKeySecretKey: "platform-admin-key"
 
 # ---------------------------------------------------------------------------
 # Optional Backing Infrastructure: Defaults to FALSE (Bring-Your-Own Infra)
 # ---------------------------------------------------------------------------
 postgresql:
   enabled: false
+  username: "postgres"
+  password: "" # Leave empty to auto-generate a random 24-char password in a K8s Secret
 
 externalPostgresql:
   readWriteHost: "pg-rw.platform-db.svc.cluster.local"

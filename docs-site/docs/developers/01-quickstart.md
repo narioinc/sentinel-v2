@@ -13,7 +13,7 @@ A Platform Administrator registers your application via the **Platform Admin Por
 ```bash
 curl -X POST http://localhost:8080/api/v1/admin/apps \
   -H "Content-Type: application/json" \
-  -H "X-Platform-Admin-Key: dev-platform-admin-key" \
+  -H "X-Platform-Admin-Key: ${PLATFORM_ADMIN_KEY}" \
   -d '{
     "appId": "app_contract_vault",
     "namespace": "ContractVaultApp",
