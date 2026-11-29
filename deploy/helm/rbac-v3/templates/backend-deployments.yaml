@@ -165,6 +165,8 @@ spec:
           env:
             - name: AUTHZ_SERVER_ROLE
               value: "ControlPlane"
+            - name: SeedDemoData
+              value: {{ .Values.seedDemoData | default false | quote }}
             - name: Storage__Provider
               value: "Postgres"
             - name: Auth__EnableDevHeaders

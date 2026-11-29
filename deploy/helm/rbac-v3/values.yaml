@@ -1,5 +1,6 @@
 nameOverride: ""
 fullnameOverride: ""
+seedDemoData: false
 
 image:
   repositoryPrefix: "narioinc89"
