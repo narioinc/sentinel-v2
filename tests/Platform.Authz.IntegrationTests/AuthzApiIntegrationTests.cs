@@ -701,16 +701,43 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
             new PrincipalCheckInputDto("User", "u"), "View", new ResourceCheckInputDto("Doc", "d")));
         Assert.Equal(HttpStatusCode.Unauthorized, anonPg.StatusCode);
 
-        // 2. First user bootstraps Sentinel Organization as initial Admin
-        var bootResp = await anon.PostAsJsonAsync("/api/v1/auth/bootstrap", new BootstrapOrganizationRequest(
-            "Sentinel Org", "first_admin", "first@sentinel.dev", "First Admin", "AdminPass!2026"));
-        Assert.Equal(HttpStatusCode.Created, bootResp.StatusCode);
-        var boot = (await bootResp.Content.ReadFromJsonAsync<LoginResponse>())!;
-        Assert.True(boot.Authenticated);
-        Assert.Equal("Admin", boot.User!.Role);
+        // 2. Seeded sentinelmock user signs in and owns the 4 sample apps
+        var mockLoginResp = await anon.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest("sentinelmock@example.com", "password"));
+        Assert.Equal(HttpStatusCode.OK, mockLoginResp.StatusCode);
+        var mockLogin = (await mockLoginResp.Content.ReadFromJsonAsync<LoginResponse>())!;
+        Assert.True(mockLogin.Authenticated);
+        Assert.Equal("Admin", mockLogin.User!.Role);
+        Assert.Equal("sentinelmock", mockLogin.User.OrgName);
 
         using var adminClient = isolated.CreateClient();
-        adminClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", boot.AccessToken);
+        adminClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", mockLogin.AccessToken);
+
+        var mockApps = await adminClient.GetFromJsonAsync<List<AppSummaryDto>>("/api/v1/admin/apps");
+        Assert.True(mockApps!.Count >= 3);
+        Assert.Contains(mockApps, a => a.AppId == "app_global_corp_hierarchy");
+
+        // 2b. A brand-new user registering a separate org ("myorg") starts with 0 apps and cannot access sentinelmock's apps
+        var regResp = await anon.PostAsJsonAsync("/api/v1/auth/register", new BootstrapOrganizationRequest(
+            "myorg", "myorg_admin", "owner@myorg.dev", "MyOrg Owner", "MyOrgPass!2026"));
+        Assert.Equal(HttpStatusCode.Created, regResp.StatusCode);
+        var reg = (await regResp.Content.ReadFromJsonAsync<LoginResponse>())!;
+        Assert.True(reg.Authenticated);
+        Assert.Equal("myorg", reg.User!.OrgName);
+
+        using var myOrgClient = isolated.CreateClient();
+        myOrgClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", reg.AccessToken);
+        var myOrgApps = await myOrgClient.GetFromJsonAsync<List<AppSummaryDto>>("/api/v1/admin/apps");
+        Assert.Empty(myOrgApps!);
+        Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.GetAsync("/api/v1/apps/app_brand_dam/policies")).StatusCode);
+
+        // Creating an app under myorg makes it visible ONLY to myorg (not sentinelmock)
+        var createMyApp = await myOrgClient.PostAsJsonAsync("/api/v1/admin/apps", new RegisterAppRequest("app_myorg_crm", "MyOrgCrm", "MyOrg CRM"));
+        Assert.Equal(HttpStatusCode.Created, createMyApp.StatusCode);
+        var myOrgAppsAfter = await myOrgClient.GetFromJsonAsync<List<AppSummaryDto>>("/api/v1/admin/apps");
+        Assert.Single(myOrgAppsAfter!);
+        Assert.Equal("app_myorg_crm", myOrgAppsAfter![0].AppId);
+        var mockAppsAfter = await adminClient.GetFromJsonAsync<List<AppSummaryDto>>("/api/v1/admin/apps");
+        Assert.DoesNotContain(mockAppsAfter!, a => a.AppId == "app_myorg_crm");
 
         // 3. Admin creates a custom Sentinel Access Policy granting policies + tenants:read, denying keys
         var apResp = await adminClient.PostAsJsonAsync("/api/v1/org/access-policies", new UpsertSentinelAccessPolicyRequest(

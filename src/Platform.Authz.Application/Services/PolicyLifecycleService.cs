@@ -12,12 +12,12 @@ public sealed class PolicyLifecycleService(
     IPolicySyncNotifier syncNotifier,
     TimeProvider timeProvider)
 {
-    public async Task<AppSummaryDto> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default)
+    public async Task<AppSummaryDto> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default, string? orgId = null)
     {
         if (string.IsNullOrWhiteSpace(request.AppId) || string.IsNullOrWhiteSpace(request.Namespace))
             throw new AuthzValidationException("Both 'appId' and 'namespace' are required.");
 
-        var app = await store.RegisterAppAsync(request, ct);
+        var app = await store.RegisterAppAsync(request, ct, orgId);
         return new AppSummaryDto(
             app.AppId,
             app.Namespace,
@@ -33,9 +33,9 @@ public sealed class PolicyLifecycleService(
             new AppMetrics24hDto(0, 0, 0));
     }
 
-    public async Task<IReadOnlyList<AppSummaryDto>> ListAppsWithSummaryAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<AppSummaryDto>> ListAppsWithSummaryAsync(CancellationToken ct = default, string? orgId = null)
     {
-        var apps = await store.ListAppsAsync(ct);
+        var apps = await store.ListAppsAsync(ct, orgId);
         var since = timeProvider.GetUtcNow().AddHours(-24);
         var results = new List<AppSummaryDto>(apps.Count);
 

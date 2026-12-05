@@ -6,12 +6,16 @@ public static class AuthzScopes
 {
     public const string DefaultPolicyId = "default";
     public const string AppLevelTenantId = "_app";
+    public const string DefaultMockOrgId = "org_sentinelmock";
 
     public static string NormalizePolicyId(string? policyId) =>
         string.IsNullOrWhiteSpace(policyId) ? DefaultPolicyId : policyId.Trim();
 
     public static string NormalizeTenantScope(string? tenantId) =>
         string.IsNullOrWhiteSpace(tenantId) ? AppLevelTenantId : tenantId.Trim();
+
+    public static string NormalizeOrgId(string? orgId) =>
+        string.IsNullOrWhiteSpace(orgId) ? DefaultMockOrgId : orgId.Trim();
 
     public static bool IsAppLevel(string? tenantId) =>
         string.IsNullOrWhiteSpace(tenantId) || tenantId.Trim().Equals(AppLevelTenantId, StringComparison.Ordinal);
@@ -27,7 +31,8 @@ public sealed record RegisteredApp(
     long LatestVersion,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
-    string DefaultPolicyId = AuthzScopes.DefaultPolicyId);
+    string DefaultPolicyId = AuthzScopes.DefaultPolicyId,
+    string OrgId = AuthzScopes.DefaultMockOrgId);
 
 public sealed record AppPolicy(
     string AppId,

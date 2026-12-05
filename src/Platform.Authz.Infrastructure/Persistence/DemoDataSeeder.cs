@@ -1,15 +1,94 @@
+using System.Text.Json;
 using Platform.Authz.Application.Services;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Domain.Entities;
 
 namespace Platform.Authz.Infrastructure.Persistence;
 
 /// <summary>
-/// Seeds three realistic multi-tenant reference applications (Hierarchical RBAC, Pure ABAC, and M2M + Temporary JIT Roles)
-/// when the database is empty so Admin UI, Policy Playground, and API checks can be explored immediately.
+/// Seeds the <c>sentinelmock</c> demo organization/admin user and four realistic multi-tenant reference applications
+/// (Hierarchical RBAC, Pure ABAC, Global Org Hierarchy, and M2M + Temporary JIT Roles) so Admin UI, Policy Playground,
+/// and API checks can be explored immediately while newly registered organizations start completely isolated with 0 apps.
 /// </summary>
 public static class DemoDataSeeder
 {
+    private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// Idempotently ensures the <c>sentinelmock</c> demo organization and its admin user
+    /// (<c>sentinelmock</c> / <c>sentinelmock@example.com</c> / <c>password</c>) exist to own the sample apps.
+    /// </summary>
+    public static async Task SeedSentinelMockOrgAsync(
+        IOrgIdentityStore orgStore,
+        IdentityCryptoAndTotpService crypto,
+        TimeProvider clock,
+        CancellationToken ct = default)
+    {
+        var now = clock.GetUtcNow();
+        var org = await orgStore.GetOrganizationAsync(AuthzScopes.DefaultMockOrgId, ct);
+        if (org is null)
+        {
+            org = new SentinelOrganization(
+                AuthzScopes.DefaultMockOrgId,
+                "sentinelmock",
+                false,
+                "sentinelmock",
+                now,
+                now);
+            await orgStore.UpsertOrganizationAsync(org, ct);
+        }
+
+        var defaultPolicyId = $"{AuthzScopes.DefaultMockOrgId}:{OrgIdentityService.DefaultDeveloperAccessPolicyId}";
+        if (await orgStore.GetAccessPolicyAsync(defaultPolicyId, ct) is null)
+        {
+            var defaultDevPolicy = new AppKeyPolicyDto([
+                new AppKeyPolicyStatementDto("Allow", ["policies"], ["read", "write", "activate", "generate"]),
+                new AppKeyPolicyStatementDto("Allow", ["authorize"], ["check", "explain"]),
+                new AppKeyPolicyStatementDto("Allow", ["audit"], ["read"]),
+                new AppKeyPolicyStatementDto("Allow", ["playground"], ["*"]),
+                new AppKeyPolicyStatementDto("Deny", ["keys"], ["*"])
+            ]);
+
+            await orgStore.UpsertAccessPolicyAsync(new SentinelAccessPolicyRecord(
+                AccessPolicyId: defaultPolicyId,
+                OrgId: AuthzScopes.DefaultMockOrgId,
+                DisplayName: "Default Policy Developer",
+                Description: "Allows developers to create, publish, activate, and rollback policies, use Playground, and view audit logs on their assigned apps.",
+                PolicyJson: JsonSerializer.Serialize(defaultDevPolicy, JsonOpts),
+                IsSystemDefault: true,
+                CreatedBy: "sentinelmock",
+                CreatedAtUtc: now,
+                UpdatedAtUtc: now), ct);
+        }
+
+        if (await orgStore.GetUserByIdAsync("sentinelmock", ct) is null)
+        {
+            var mockAdmin = new SentinelUser(
+                UserId: "sentinelmock",
+                OrgId: AuthzScopes.DefaultMockOrgId,
+                Email: "sentinelmock@example.com",
+                DisplayName: "Sentinel Mock Admin",
+                Role: "Admin",
+                PasswordHash: crypto.HashPassword("password"),
+                Status: "Active",
+                AuthProvider: "local",
+                ExternalSubject: null,
+                TotpEnabled: false,
+                TotpSecretProtected: null,
+                TotpPendingSecretProtected: null,
+                TotpRecoveryHashesJson: null,
+                LastTotpStep: null,
+                FailedLoginAttempts: 0,
+                LockoutUntilUtc: null,
+                MustChangePassword: false,
+                CreatedBy: "system",
+                CreatedAtUtc: now,
+                LastLoginAtUtc: null);
+            await orgStore.UpsertUserAsync(mockAdmin, ct);
+        }
+    }
+
     public static async Task SeedIfEmptyAsync(
         IAuthzStore store,
         PolicyLifecycleService lifecycle,

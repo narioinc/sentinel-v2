@@ -28,16 +28,16 @@ public sealed class PostgresAuthzStore(
         await conn.ExecuteAsync(sql);
     }
 
-    public async Task<RegisteredApp> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default)
+    public async Task<RegisteredApp> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default, string? orgId = null)
     {
         await using var conn = await rwDataSource.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         var row = await conn.QuerySingleAsync<AppRow>(
             """
-            INSERT INTO apps (app_id, namespace, display_name, description, default_policy_id)
-            VALUES (@AppId, @Namespace, @DisplayName, @Description, @DefaultPolicyId)
-            RETURNING app_id AS AppId, namespace AS Namespace, display_name AS DisplayName,
+            INSERT INTO apps (app_id, org_id, namespace, display_name, description, default_policy_id)
+            VALUES (@AppId, @OrgId, @Namespace, @DisplayName, @Description, @DefaultPolicyId)
+            RETURNING app_id AS AppId, org_id AS OrgId, namespace AS Namespace, display_name AS DisplayName,
                       description AS Description, engine_type AS EngineType,
                       default_policy_id AS DefaultPolicyId,
                       active_version AS ActiveVersion, latest_version AS LatestVersion,
@@ -46,6 +46,7 @@ public sealed class PostgresAuthzStore(
             new
             {
                 AppId = request.AppId.Trim(),
+                OrgId = AuthzScopes.NormalizeOrgId(orgId),
                 Namespace = request.Namespace.Trim(),
                 DisplayName = string.IsNullOrWhiteSpace(request.DisplayName) ? request.AppId.Trim() : request.DisplayName.Trim(),
                 request.Description,
@@ -69,7 +70,7 @@ public sealed class PostgresAuthzStore(
         await using var conn = await _ro.OpenConnectionAsync(ct);
         var row = await conn.QuerySingleOrDefaultAsync<AppRow>(
             """
-            SELECT app_id AS AppId, namespace AS Namespace, display_name AS DisplayName,
+            SELECT app_id AS AppId, org_id AS OrgId, namespace AS Namespace, display_name AS DisplayName,
                    description AS Description, engine_type AS EngineType,
                    default_policy_id AS DefaultPolicyId,
                    active_version AS ActiveVersion, latest_version AS LatestVersion,
@@ -80,18 +81,29 @@ public sealed class PostgresAuthzStore(
         return row?.ToDomain();
     }
 
-    public async Task<IReadOnlyList<RegisteredApp>> ListAppsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<RegisteredApp>> ListAppsAsync(CancellationToken ct = default, string? orgId = null)
     {
         await using var conn = await _ro.OpenConnectionAsync(ct);
-        var rows = await conn.QueryAsync<AppRow>(
-            """
-            SELECT app_id AS AppId, namespace AS Namespace, display_name AS DisplayName,
-                   description AS Description, engine_type AS EngineType,
-                   default_policy_id AS DefaultPolicyId,
-                   active_version AS ActiveVersion, latest_version AS LatestVersion,
-                   created_at_utc AS CreatedAtUtc, updated_at_utc AS UpdatedAtUtc
-            FROM apps ORDER BY app_id;
-            """);
+        var rows = string.IsNullOrWhiteSpace(orgId)
+            ? await conn.QueryAsync<AppRow>(
+                """
+                SELECT app_id AS AppId, org_id AS OrgId, namespace AS Namespace, display_name AS DisplayName,
+                       description AS Description, engine_type AS EngineType,
+                       default_policy_id AS DefaultPolicyId,
+                       active_version AS ActiveVersion, latest_version AS LatestVersion,
+                       created_at_utc AS CreatedAtUtc, updated_at_utc AS UpdatedAtUtc
+                FROM apps ORDER BY app_id;
+                """)
+            : await conn.QueryAsync<AppRow>(
+                """
+                SELECT app_id AS AppId, org_id AS OrgId, namespace AS Namespace, display_name AS DisplayName,
+                       description AS Description, engine_type AS EngineType,
+                       default_policy_id AS DefaultPolicyId,
+                       active_version AS ActiveVersion, latest_version AS LatestVersion,
+                       created_at_utc AS CreatedAtUtc, updated_at_utc AS UpdatedAtUtc
+                FROM apps WHERE org_id = @OrgId ORDER BY app_id;
+                """,
+                new { OrgId = orgId.Trim() });
         return rows.Select(r => r.ToDomain()).ToList();
     }
 
@@ -1048,7 +1060,9 @@ public sealed class PostgresAuthzStore(
         public DateTime CreatedAtUtc { get; set; }
         public DateTime UpdatedAtUtc { get; set; }
 
-        public RegisteredApp ToDomain() => new(AppId, Namespace, DisplayName, Description, EngineType, ActiveVersion, LatestVersion, ToUtcOffset(CreatedAtUtc), ToUtcOffset(UpdatedAtUtc), DefaultPolicyId);
+        public string OrgId { get; set; } = AuthzScopes.DefaultMockOrgId;
+
+        public RegisteredApp ToDomain() => new(AppId, Namespace, DisplayName, Description, EngineType, ActiveVersion, LatestVersion, ToUtcOffset(CreatedAtUtc), ToUtcOffset(UpdatedAtUtc), DefaultPolicyId, OrgId);
     }
 
     private sealed class PolicyRow

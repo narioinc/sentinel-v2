@@ -44,9 +44,9 @@ public interface IAuthzStore
     Task InitializeAsync(CancellationToken ct = default);
 
     // App Registry
-    Task<RegisteredApp> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default);
+    Task<RegisteredApp> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default, string? orgId = null);
     Task<RegisteredApp?> GetAppAsync(string appId, CancellationToken ct = default);
-    Task<IReadOnlyList<RegisteredApp>> ListAppsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<RegisteredApp>> ListAppsAsync(CancellationToken ct = default, string? orgId = null);
 
     // Named Policy Profiles (1..N per App; "default" auto-created on app registration)
     Task<AppPolicy> CreatePolicyAsync(string appId, CreateAppPolicyRequest request, CancellationToken ct = default);

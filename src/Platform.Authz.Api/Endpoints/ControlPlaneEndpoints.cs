@@ -13,19 +13,24 @@ public static class ControlPlaneEndpoints
 {
     public static IEndpointRouteBuilder MapControlPlaneEndpoints(this IEndpointRouteBuilder app)
     {
-        // 1. Platform Administrator Global Application Registry
-        // GET /api/v1/admin/apps allows Admins (all apps) AND Developers (scoped to their assigned apps only, read-only)
+        // 1. Platform Administrator & Org-Scoped Application Registry
+        // GET /api/v1/admin/apps returns ONLY apps belonging to the caller's organization
+        // (Admins see all apps in their org; Developers see only their assigned apps within their org).
+        // Non-session global Platform.Admin callers (e.g., X-Platform-Admin-Key) see all apps.
         app.MapGet("/api/v1/admin/apps", async (HttpContext http, ClaimsPrincipal user, PolicyLifecycleService lifecycle, CancellationToken ct) =>
         {
-            var all = await lifecycle.ListAppsWithSummaryAsync(ct);
-            if (user.IsInRole("Platform.Admin"))
-                return Results.Ok(all);
-
             if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto authUser)
             {
+                var orgApps = await lifecycle.ListAppsWithSummaryAsync(ct, authUser.OrgId);
+                if (user.IsInRole("Platform.Admin"))
+                    return Results.Ok(orgApps);
+
                 var allowed = authUser.AssignedAppIds.ToHashSet(StringComparer.Ordinal);
-                return Results.Ok(all.Where(a => allowed.Contains(a.AppId)).ToList());
+                return Results.Ok(orgApps.Where(a => allowed.Contains(a.AppId)).ToList());
             }
+
+            if (user.IsInRole("Platform.Admin"))
+                return Results.Ok(await lifecycle.ListAppsWithSummaryAsync(ct));
 
             return Results.Forbid();
         })
@@ -35,17 +40,19 @@ public static class ControlPlaneEndpoints
         var adminGroup = app.MapGroup("/api/v1/admin/apps")
             .RequireAuthorization("PlatformAdminOnly");
 
-        adminGroup.MapPost("/", async (RegisterAppRequest req, PolicyLifecycleService lifecycle, CancellationToken ct) =>
+        adminGroup.MapPost("/", async (HttpContext http, RegisterAppRequest req, PolicyLifecycleService lifecycle, CancellationToken ct) =>
         {
-            var created = await lifecycle.RegisterAppAsync(req, ct);
+            var orgId = (http.Items[UserSessionAuthHandler.UserItemKey] as AuthenticatedUserDto)?.OrgId;
+            var created = await lifecycle.RegisterAppAsync(req, ct, orgId);
             return Results.Created($"/api/v1/admin/apps/{created.AppId}", created);
         }).WithName("RegisterApplication");
 
-        // Cross-Application Unified Audit Trail & System Health Dashboard (Platform Admin Only)
+        // Cross-Application Unified Audit Trail & System Health Dashboard (Org-Scoped for User Sessions)
         var adminObsGroup = app.MapGroup("/api/v1/admin")
             .RequireAuthorization("PlatformAdminOnly");
 
         adminObsGroup.MapGet("/audit-trail", async (
+            HttpContext http,
             string? appId,
             string? tenantId,
             string? category,
@@ -54,8 +61,28 @@ public static class ControlPlaneEndpoints
             int? limit,
             IAuthzStore store,
             CancellationToken ct) =>
-            Results.Ok(await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct, tenantId)))
-            .WithName("QueryGlobalAuditTrail");
+        {
+            var raw = await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct, tenantId);
+            if (http.Items[UserSessionAuthHandler.UserItemKey] is not AuthenticatedUserDto authUser)
+                return Results.Ok(raw);
+
+            var orgAppIds = (await store.ListAppsAsync(ct, authUser.OrgId))
+                .Select(a => a.AppId)
+                .ToHashSet(StringComparer.Ordinal);
+            var filtered = raw.Events.Where(e => orgAppIds.Contains(e.AppId)).ToList();
+            var evals = filtered.Where(e => e.Category == "PolicyEvaluation").ToList();
+            var avgMs = evals.Count > 0 ? evals.Where(e => e.DurationMs.HasValue).Select(e => e.DurationMs!.Value).DefaultIfEmpty(0).Average() : 0;
+            var summary = new AuditTrailSummaryDto(
+                TotalEvents: filtered.Count,
+                PolicyChangeCount: filtered.Count(e => e.Category == "PolicyChange"),
+                PolicyEvaluationCount: evals.Count,
+                RoleGrantCount: filtered.Count(e => e.Category == "RoleGrant"),
+                AllowedEvaluations: evals.Count(e => e.Outcome == "Allow"),
+                DeniedEvaluations: evals.Count(e => e.Outcome == "Deny"),
+                AvgEvaluationDurationMs: Math.Round(avgMs, 3));
+            return Results.Ok(new AuditTrailResponseDto(summary, filtered));
+        })
+        .WithName("QueryGlobalAuditTrail");
 
         adminObsGroup.MapGet("/health/components", async (
             Platform.Authz.Infrastructure.Health.SystemHealthService healthService,

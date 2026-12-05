@@ -23,7 +23,7 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
 
     public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
 
-    public Task<RegisteredApp> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default)
+    public Task<RegisteredApp> RegisterAppAsync(RegisterAppRequest request, CancellationToken ct = default, string? orgId = null)
     {
         var now = timeProvider.GetUtcNow();
         if (_apps.Values.Any(a => string.Equals(a.Namespace, request.Namespace, StringComparison.Ordinal) && a.AppId != request.AppId))
@@ -39,7 +39,8 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
             LatestVersion: 0,
             CreatedAtUtc: now,
             UpdatedAtUtc: now,
-            DefaultPolicyId: AuthzScopes.DefaultPolicyId);
+            DefaultPolicyId: AuthzScopes.DefaultPolicyId,
+            OrgId: AuthzScopes.NormalizeOrgId(orgId));
 
         if (!_apps.TryAdd(app.AppId, app))
             throw new AuthzValidationException($"Application '{app.AppId}' already exists.");
@@ -61,8 +62,13 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
     public Task<RegisteredApp?> GetAppAsync(string appId, CancellationToken ct = default) =>
         Task.FromResult(_apps.TryGetValue(appId, out var app) ? app : null);
 
-    public Task<IReadOnlyList<RegisteredApp>> ListAppsAsync(CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<RegisteredApp>>(_apps.Values.OrderBy(a => a.AppId).ToList());
+    public Task<IReadOnlyList<RegisteredApp>> ListAppsAsync(CancellationToken ct = default, string? orgId = null)
+    {
+        IEnumerable<RegisteredApp> query = _apps.Values;
+        if (!string.IsNullOrWhiteSpace(orgId))
+            query = query.Where(a => string.Equals(a.OrgId, orgId.Trim(), StringComparison.Ordinal));
+        return Task.FromResult<IReadOnlyList<RegisteredApp>>(query.OrderBy(a => a.AppId).ToList());
+    }
 
     public Task<AppPolicy> CreatePolicyAsync(string appId, CreateAppPolicyRequest request, CancellationToken ct = default)
     {

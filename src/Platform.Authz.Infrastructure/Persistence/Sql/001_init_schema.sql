@@ -1,6 +1,7 @@
 -- 1. Registered Tenant Applications (API owns active/latest versions on default policy)
 CREATE TABLE IF NOT EXISTS apps (
     app_id              TEXT PRIMARY KEY,
+    org_id              TEXT NOT NULL DEFAULT 'org_sentinelmock',
     namespace           TEXT NOT NULL UNIQUE,
     display_name        TEXT NOT NULL,
     description         TEXT NULL,
@@ -11,6 +12,10 @@ CREATE TABLE IF NOT EXISTS apps (
     created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at_utc      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Idempotent migration for existing databases: add org_id and assign existing unowned/sample apps to sentinelmock
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'org_sentinelmock';
+CREATE INDEX IF NOT EXISTS idx_apps_org_id ON apps (org_id);
 
 -- 1b. Named Policy Profiles per App (1..N per App; "default" auto-created on app registration)
 CREATE TABLE IF NOT EXISTS app_policies (

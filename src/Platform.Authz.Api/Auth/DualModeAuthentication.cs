@@ -235,20 +235,32 @@ public sealed class AppScopeEndpointFilter(IAuthzStore store, bool allowRegister
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var user = context.HttpContext.User;
-        if (user.IsInRole("Platform.Admin"))
-            return await next(context);
-
         var routeAppId = context.HttpContext.Request.RouteValues["appId"]?.ToString();
-        if (string.IsNullOrWhiteSpace(routeAppId))
-            return await next(context);
 
-        var requirement = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<SentinelResourceRequirement>();
-
-        // Human Developer UserSession path: enforce assigned app scope + org-managed Sentinel Access Policies (fail-closed)
+        // Human UserSession path (both Org Admins and Developers): strictly enforce organization boundary first!
         if (string.Equals(user.Identity?.AuthenticationType, UserSessionAuthHandler.SchemeName, StringComparison.Ordinal))
         {
             if (context.HttpContext.Items[UserSessionAuthHandler.UserItemKey] is not AuthenticatedUserDto authUser)
                 return Results.Problem(title: "Forbidden", detail: "User session context could not be resolved.", statusCode: StatusCodes.Status403Forbidden);
+
+            if (!string.IsNullOrWhiteSpace(routeAppId))
+            {
+                var targetApp = await store.GetAppAsync(routeAppId, context.HttpContext.RequestAborted);
+                if (targetApp is not null && !string.Equals(targetApp.OrgId, authUser.OrgId, StringComparison.Ordinal))
+                {
+                    return Results.Problem(
+                        title: "Cross-Organization Access Denied",
+                        detail: $"Application '{routeAppId}' does not belong to organization '{authUser.OrgName}'.",
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+            }
+
+            // Org Admins have full access to all apps within their own organization
+            if (user.IsInRole("Platform.Admin"))
+                return await next(context);
+
+            if (string.IsNullOrWhiteSpace(routeAppId))
+                return await next(context);
 
             if (!authUser.AssignedAppIds.Contains(routeAppId, StringComparer.Ordinal))
             {
@@ -258,19 +270,20 @@ public sealed class AppScopeEndpointFilter(IAuthzStore store, bool allowRegister
                     statusCode: StatusCodes.Status403Forbidden);
             }
 
-            if (requirement is null)
+            var devRequirement = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<SentinelResourceRequirement>();
+            if (devRequirement is null)
                 return Results.Problem(title: "Access Policy Denied", detail: "Endpoint does not declare a Sentinel resource permission.", statusCode: StatusCodes.Status403Forbidden);
 
-            var effectiveResource = requirement.Resource;
-            if (!string.IsNullOrWhiteSpace(requirement.SubResourceRouteKey))
+            var effectiveResource = devRequirement.Resource;
+            if (!string.IsNullOrWhiteSpace(devRequirement.SubResourceRouteKey))
             {
-                var subId = context.HttpContext.Request.RouteValues[requirement.SubResourceRouteKey]?.ToString();
+                var subId = context.HttpContext.Request.RouteValues[devRequirement.SubResourceRouteKey]?.ToString();
                 if (!string.IsNullOrWhiteSpace(subId))
-                    effectiveResource = $"{requirement.Resource}/{subId}";
+                    effectiveResource = $"{devRequirement.Resource}/{subId}";
             }
 
             var devPolicy = authUser.EffectiveAccessPolicy ?? new AppKeyPolicyDto([]);
-            var devDecision = AppKeyPolicyEvaluator.Evaluate(devPolicy, effectiveResource, requirement.Action);
+            var devDecision = AppKeyPolicyEvaluator.Evaluate(devPolicy, effectiveResource, devRequirement.Action);
             if (!devDecision.Allowed)
             {
                 return Results.Problem(
@@ -281,6 +294,15 @@ public sealed class AppScopeEndpointFilter(IAuthzStore store, bool allowRegister
 
             return await next(context);
         }
+
+        // Global Platform.Admin (X-Platform-Admin-Key / system admin) can access any app
+        if (user.IsInRole("Platform.Admin"))
+            return await next(context);
+
+        if (string.IsNullOrWhiteSpace(routeAppId))
+            return await next(context);
+
+        var requirement = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<SentinelResourceRequirement>();
 
         // Pluggable Authenticator / App API Key path: delegate to ISentinelCallAuthorizer (fail-closed)
         if (string.Equals(user.Identity?.AuthenticationType, ApiKeyAuthHandler.SchemeName, StringComparison.Ordinal))

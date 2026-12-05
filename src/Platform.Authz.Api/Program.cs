@@ -204,6 +204,9 @@ public sealed class ReadinessGate
 
 public sealed class StartupWarmupHostedService(
     IAuthzStore store,
+    IOrgIdentityStore orgStore,
+    IdentityCryptoAndTotpService crypto,
+    TimeProvider clock,
     PolicyLifecycleService lifecycle,
     PrincipalManagementService principals,
     TenantPolicyCache cache,
@@ -217,7 +220,10 @@ public sealed class StartupWarmupHostedService(
 
         var seedDemo = !bool.TryParse(configuration["SeedDemoData"], out var s) || s;
         if (seedDemo)
+        {
+            await DemoDataSeeder.SeedSentinelMockOrgAsync(orgStore, crypto, clock, ct);
             await DemoDataSeeder.SeedIfEmptyAsync(store, lifecycle, principals, ct);
+        }
 
         await cache.WarmupAllActiveBundlesAsync(ct);
         gate.IsReady = true;
