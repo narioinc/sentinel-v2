@@ -18,6 +18,20 @@ spec:
     - host: {{ .Values.adminIngress.host }}
       http:
         paths:
+          - path: /api/v1/auth
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-control-svc
+                port:
+                  number: 8080
+          - path: /api/v1/org
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-control-svc
+                port:
+                  number: 8080
           - path: /api/v1/admin
             pathType: Prefix
             backend:
@@ -60,6 +74,13 @@ spec:
     - host: {{ .Values.playgroundIngress.host }}
       http:
         paths:
+          - path: /api/v1/auth
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-control-svc
+                port:
+                  number: 8080
           - path: /api/v1/playground
             pathType: Prefix
             backend:
@@ -72,6 +93,41 @@ spec:
             backend:
               service:
                 name: {{ $full }}-playground-ui-svc
+                port:
+                  number: 8080
+{{- end }}
+{{- if and .Values.serviceAdminUi .Values.serviceAdminUi.enabled .Values.serviceAdminIngress .Values.serviceAdminIngress.enabled }}
+---
+# Internal-Only Operator Ingress for Sentinel Service Admin Portal (Health, Global Audit & OpenTelemetry)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}-service-admin-ingress
+  labels:
+    {{- include "rbac-v3.labels" . | nindent 4 }}
+    exposure: operator-internal-only
+  {{- with .Values.serviceAdminIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.serviceAdminIngress.className }}
+  rules:
+    - host: {{ .Values.serviceAdminIngress.host }}
+      http:
+        paths:
+          - path: /api/v1/admin
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-control-svc
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-service-admin-ui-svc
                 port:
                   number: 8080
 {{- end }}

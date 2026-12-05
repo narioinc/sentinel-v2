@@ -51,6 +51,7 @@ const sidebars: SidebarsConfig = {
             'administrators/portal/admin-portal-m2m-jit',
             'administrators/portal/admin-portal-audit-trail',
             'administrators/portal/admin-portal-system-health',
+            'administrators/portal/admin-portal-orgs-auth',
           ],
         },
         {

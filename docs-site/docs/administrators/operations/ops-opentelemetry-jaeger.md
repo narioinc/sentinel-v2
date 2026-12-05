@@ -13,14 +13,22 @@ By default, OpenTelemetry is **disabled** (`OpenTelemetry__Enabled=false`) so ze
 
 ## Required Environment Variables
 
-Configure these environment variables on both `control-api` and `pdp-api` (or set them in Helm `values.yaml`):
+Configure these environment variables on `control-api`, `pdp-api`, and `worker` (or set them in Helm `values.yaml`):
 
 | Environment Variable | Alias | Default | Description |
 |---|---|---|---|
 | `OpenTelemetry__Enabled` | `OTEL_ENABLED` | `false` | Set to `true` to enable OTLP trace export and the Service Admin Portal OpenTelemetry UI. |
-| `OpenTelemetry__OtlpEndpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(empty)* | Jaeger or OTel Collector OTLP gRPC ingest endpoint (e.g. `http://jaeger:4317`). |
-| `OpenTelemetry__JaegerQueryUrl` | `JAEGER_QUERY_URL` | *(empty)* | Jaeger Query HTTP API URL queried by the Service Admin Portal (e.g. `http://jaeger:16686`). |
-| `OpenTelemetry__ServiceName` | `OTEL_SERVICE_NAME` | `sentinel-authz-api` | OpenTelemetry `service.name` resource attribute used for exporting and querying traces. |
+| `OpenTelemetry__OtlpEndpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(empty)* | Jaeger or OTel Collector OTLP gRPC ingest endpoint (e.g. `http://jaeger-otlp:4317`). |
+| `OpenTelemetry__JaegerQueryUrl` | `JAEGER_QUERY_URL` | *(empty)* | Jaeger Query HTTP API URL queried by the Service Admin Portal (e.g. `http://jaeger-query:16686`). |
+| `OpenTelemetry__ServiceName` | `OTEL_SERVICE_NAME` | Per-service | Distinct per deployment in Helm: `sentinel-control-api`, `sentinel-pdp-api`, and `sentinel-worker`. |
+
+## Instrumented Bottleneck Spans
+
+All Sentinel components share a zero-cost `ActivitySource` (`Sentinel.Authz`) that is a no-op when disabled and emits structured bottleneck spans when enabled:
+
+* **Data Plane (`sentinel-pdp-api`)**: `sentinel.pdp.check_can`, `sentinel.cache.get_version_bundle` (`sentinel.cache_hit`), `sentinel.pip.hydrate_slice` (`principal_cache_hit`, `principal_ancestors`, `role_grants`), `sentinel.cedar.compile_bundle`, plus ASP.NET Core HTTP/gRPC and `Npgsql` SQL spans.
+* **Control Plane (`sentinel-control-api`)**: `sentinel.control.publish_bundle`, `sentinel.cedar.compile_bundle`, `sentinel.ai.generate_cedar` (`ai_mode`), plus ASP.NET Core HTTP/gRPC and `Npgsql` SQL spans.
+* **Background Worker (`sentinel-worker`)**: `sentinel.worker.audit_flush` (`batch_size`), `sentinel.worker.reap_expired_jit_roles` (`reaped_count`), `sentinel.kafka.consume_asset_event`, plus `Npgsql` SQL spans.
 
 ---
 

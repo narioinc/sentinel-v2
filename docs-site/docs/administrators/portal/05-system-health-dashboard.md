@@ -1,13 +1,17 @@
 ---
 id: admin-portal-system-health
-title: System Health Dashboard
+title: Service Admin Portal & System Health
 ---
 
-# Admin Portal: System Health Dashboard
+# Sentinel Service Admin Portal (System Health, Global Audit & OpenTelemetry)
 
-The **System Health** view (top navigation bar → **System Health**) actively probes every core subsystem of Sentinel RBAC v3 and displays real-time host telemetry so platform administrators can verify cluster readiness and diagnose degraded dependencies at a glance.
+The **System Health** dashboard lives in the dedicated **Sentinel Service Admin Portal** (`apps/service-admin-portal`, exposed separately from the customer Organization Admin Portal) so cluster telemetry is never exposed to end-user organization admins.
 
-![Admin Portal — System Health Dashboard](/img/admin-system-health.png)
+* Authenticated exclusively via **`X-Platform-Admin-Key`** (`credentials: "omit"`).
+* End-user `UserSession` callers receive **`403 Forbidden`** on `GET /api/v1/admin/health/components`, `GET /api/v1/admin/telemetry/otel`, and gRPC `AuthzAdmin.GetSystemHealth`.
+* Includes three operator tabs: **Service Health**, **Global Audit Trail**, and **OpenTelemetry** (Jaeger-backed multi-service trace & span explorer).
+
+![Service Admin Portal — System Health Dashboard](/img/admin-system-health.png)
 
 ---
 

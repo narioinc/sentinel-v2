@@ -1,13 +1,16 @@
 ---
 id: admin-portal-audit-trail
-title: Global Audit Trail Explorer
+title: Audit Trail Explorer (Org & Global)
 ---
 
-# Admin Portal: Global Audit Trail Explorer
+# Audit Trail Explorer (Organization & Service Operator)
 
-The **Global Audit Trail** view (top navigation bar → **Global Audit Trail**) provides security, compliance, and platform teams with a single cross-application explorer unifying **policy mutations**, **PDP authorization evaluations**, and **role grants**.
+Sentinel separates audit visibility cleanly between **end-user Organization Admins** and **Sentinel Service Operators**:
 
-![Admin Portal — Cross-Application Global Audit Trail](/img/admin-audit-trail.png)
+* **Organization Admin Portal (`apps/admin-portal`) → Audit Trail**: Calls `GET /api/v1/org/audit-trail` and shows **only** audit events for applications and entities owned by the caller's organization (`org_id`). Attempting to query another organization's `appId` returns `403 Cross-Organization Access Denied`.
+* **Sentinel Service Admin Portal (`apps/service-admin-portal`) → Global Audit Trail**: Operator-only view (authenticated via `X-Platform-Admin-Key`) calling `GET /api/v1/admin/audit-trail` across all organizations and applications in the cluster.
+
+![Admin Portal — Audit Trail Explorer](/img/admin-audit-trail.png)
 
 ---
 

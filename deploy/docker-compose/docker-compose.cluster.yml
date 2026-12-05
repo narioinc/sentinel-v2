@@ -26,6 +26,9 @@ services:
       ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
       ConnectionStrings__PostgresReadOnly: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
       ConnectionStrings__Redis: "redis-primary:6379,redis-replica:6379"
+      OpenTelemetry__Enabled: "${OTEL_ENABLED:-false}"
+      OpenTelemetry__OtlpEndpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4317}"
+      OpenTelemetry__ServiceName: "sentinel-pdp-api"
     deploy:
       replicas: 3
     healthcheck:
@@ -51,6 +54,10 @@ services:
       ASPNETCORE_URLS: "http://+:8080"
       ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
       ConnectionStrings__Redis: "redis-primary:6379"
+      OpenTelemetry__Enabled: "${OTEL_ENABLED:-false}"
+      OpenTelemetry__OtlpEndpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4317}"
+      OpenTelemetry__JaegerQueryUrl: "${JAEGER_QUERY_URL:-http://jaeger:16686}"
+      OpenTelemetry__ServiceName: "sentinel-control-api"
     deploy:
       replicas: 2
     healthcheck:
@@ -73,8 +80,15 @@ services:
       Storage__Provider: "Postgres"
       ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
       ConnectionStrings__Redis: "redis-primary:6379"
+      OpenTelemetry__Enabled: "${OTEL_ENABLED:-false}"
+      OpenTelemetry__OtlpEndpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4317}"
+      OpenTelemetry__JaegerQueryUrl: "${JAEGER_QUERY_URL:-http://jaeger:16686}"
+      OpenTelemetry__ServiceName: "sentinel-control-api"
       Kafka__Enabled: "true"
       Kafka__BootstrapServers: "kafka-1:9092,kafka-2:9092,kafka-3:9092"
+      OpenTelemetry__Enabled: "${OTEL_ENABLED:-false}"
+      OpenTelemetry__OtlpEndpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4317}"
+      OpenTelemetry__ServiceName: "sentinel-worker"
     deploy:
       replicas: 2
     healthcheck:
@@ -93,6 +107,8 @@ services:
     build:
       context: ../../apps/admin-portal
       dockerfile: Dockerfile
+    environment:
+      CONTROL_API_URL: "http://gateway:8080"
     ports:
       - "3000:8080"
     restart: unless-stopped
@@ -101,8 +117,29 @@ services:
     build:
       context: ../../apps/policy-playground
       dockerfile: Dockerfile
+    environment:
+      PDP_API_URL: "http://gateway:8080"
+      CONTROL_API_URL: "http://gateway:8080"
     ports:
       - "3001:8080"
+    restart: unless-stopped
+
+  service-admin-portal:
+    build:
+      context: ../../apps/service-admin-portal
+      dockerfile: Dockerfile
+    environment:
+      CONTROL_API_URL: "http://gateway:8080"
+    ports:
+      - "3003:8080"
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.63.0
+    profiles: ["otel"]
+    ports:
+      - "16686:16686"
+      - "4317:4317"
     restart: unless-stopped
 
   docs-site:

@@ -11,22 +11,29 @@ A high-availability, sub-millisecond multi-tenant authorization service built on
 ## Key Capabilities
 
 * **Per-Application & N:1 Multi-Tenant Cedar Policies**: Each registered application (`AppId`) owns a Cedar namespace and supports both single-policy (`default`) and **N:1 Named Policy Profiles** assigned across sub-tenants (`AppTenant`), with **fail-closed denial** for unregistered/suspended tenants and **app-level (`_app`) shared roles & entities**.
+* **Multi-Organization Identity, 2FA, Sentinel Access Policies & Federated OIDC SSO**:
+  * Clean self-service **Sign In / 2-Step Register** flow with silent organization creation and strict `org_id` isolation across **all HTTP and gRPC APIs** (apps, users, access policies, OIDC providers, and audit logs).
+  * Unified **`Admin`** and **`Developer`** roles with Admin-managed **Sentinel Access Policies** (fail-closed Resource × Action authorization on Sentinel entities), optional **TOTP 2FA** (QR code + manual key + 8 recovery codes), and **Federated OIDC SSO** (Okta, Microsoft Entra ID / Azure B2C, AWS Cognito).
+* **5 Language SDKs with 1:1 HTTP ↔ gRPC Parity (35 Operations)**:
+  * Official SDKs & runnable `/sample` apps for **.NET (`Sentinel.Authz.Sdk`)**, **Java 21**, **Node.js/TypeScript**, **Python 3.11+**, and **Rust**, backed by scoped **App API Keys**, **BYOK**, and pluggable `ISecretStorageProvider` / `ISentinelCallAuthenticator` / `ISentinelCallAuthorizer` hooks.
 * **Sub-Millisecond Runtime, Diagnostic & Discovery APIs**:
-  * `POST /api/v1/apps/{appId}/authorize/can` & `/can-batch` (+ internal gRPC `CheckCan` / `CheckCanBatch`)
+  * `POST /api/v1/apps/{appId}/authorize/can` & `/can-batch` (+ gRPC `AuthzDataPlane` / `InternalAuthz`)
   * `POST /api/v1/apps/{appId}/authorize/permissions` — Discovers all permitted actions a principal holds on a resource in a single hydrated pass.
   * `POST /api/v1/apps/{appId}/authorize/explain` — Per-policy permit/forbid override trace, hydrated entity provenance, and `draftPolicies`/`draftSchema` dry-run testing.
-  * `POST /api/v1/playground/evaluate` & `POST /api/v1/playground/generate` — Stateless sandbox returning a hierarchical **Cedar AST Decision Tree** and compiler-verified **Plain-English to Cedar Schema + Policies**.
-  * `GET /api/v1/admin/audit-trail` & `GET /api/v1/admin/health/components` — Unified cross-app audit trail and live component health probes.
+  * `POST /api/v1/playground/evaluate` & `POST /api/v1/playground/generate` — Authenticated sandbox returning a hierarchical **Cedar AST Decision Tree** and compiler-verified **Plain-English to Cedar Schema + Policies**.
+  * `GET /api/v1/org/audit-trail` (Org-Scoped) · `GET /api/v1/admin/audit-trail`, `GET /api/v1/admin/health/components`, & `GET /api/v1/admin/telemetry/otel` (Service Operator Only).
+  * **Opt-In OpenTelemetry + Jaeger Tracing**: Zero-cost when disabled; when enabled via `OpenTelemetry__Enabled=true`, exports OTLP traces under distinct service names (`sentinel-control-api`, `sentinel-pdp-api`, `sentinel-worker`) with bottleneck spans across Cedar PDP/Compiler, PIP Hydrator, L1/L2 Cache, Policy Lifecycle, AI Authoring, Background Workers, and Kafka.
   * **Built-in API Docs**: Interactive REST **Swagger UI** (`/swagger`, `/openapi/v1.json`), **gRPC Server Reflection** (`:8081`), and browser **gRPC Reference** (`/grpc-docs`, `/grpc-docs/authz.proto`).
 * **API-Managed Immutable Versioning & Instant Rollback**: Monotonic server-allocated versions (`v1..vN`) with O(1) rollback/activation across clustered pods via Redis Pub/Sub (`< 50 ms`).
 * **Non-User M2M Principals & Zero-Drift Temporary JIT Roles**: Supports `ServicePrincipal` daemons, cross-app `ExternalApp` M2M callers, and short-lived temporary user roles enforced at wall-clock microsecond precision (`0 ms` stale window).
-* **Two Standalone, Independently Deployed React 19 Apps & Docusaurus Portal**:
-  * **Internal Platform Administrator Portal** (`apps/admin-portal`) — Internal-facing governance app: app registry, version diffing (`Monaco DiffEditor`), one-click rollback, M2M clients, and temporary JIT roles.
-  * **Developer Policy Playground** (`apps/policy-playground`) — Developer-facing sandbox: 3-pane Cedar editor with an interactive `@xyflow/react` Decision Tree + Plain-English-to-Cedar generator.
-  * **Docusaurus Documentation Site** (`docs-site/`) — Dedicated **Developer Integration** and **Cloud Administrator** guides.
+* **Three Standalone React 19 Portals & Docusaurus Docs Site**:
+  * **Organization Admin Portal** (`apps/admin-portal`) — End-user org governance: self-service login/register, 2FA, org users, Sentinel Access Policies, Federated OIDC SSO, apps, policy version diffing (`Monaco DiffEditor`), rollback, M2M/JIT roles, and org-scoped Audit Trail.
+  * **Developer Policy Playground** (`apps/policy-playground`) — Authenticated developer sandbox: 3-pane Cedar editor with an interactive `@xyflow/react` Decision Tree + Plain-English-to-Cedar generator.
+  * **Sentinel Service Admin Portal** (`apps/service-admin-portal`) — Operator-only portal (`X-Platform-Admin-Key`) for **Service Health**, **Global Audit Trail**, and **OpenTelemetry / Jaeger** multi-service trace diagnostics.
+  * **Docusaurus Documentation Site** (`docs-site/`) — Dedicated **Developer Integration**, **SDKs**, and **Cloud Administrator** guides.
 * **Ultra-Lean Chiseled Containers & Clustered Deployment**:
   * Distroless `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` trimmed single-file containers + `--healthcheck` self-probe.
-  * **BYO-Infrastructure Helm Chart** (`deploy/helm/rbac-v3`) with separate internal `adminIngress` and developer `playgroundIngress` + **Clustered Docker Compose** (`deploy/docker-compose/docker-compose.cluster.yml` with Envoy L7 LB + 3-node Apache Kafka KRaft).
+  * **BYO-Infrastructure Helm Chart** (`deploy/helm/rbac-v3`) with separate `adminIngress`, `playgroundIngress`, and internal `serviceAdminIngress` + **Clustered Docker Compose** (`deploy/docker-compose/docker-compose.cluster.yml` with Envoy L7 LB, optional Jaeger `otel` profile, and 3-node Apache Kafka KRaft).
 
 ## Deploy to Kubernetes with Helm (Published Docker Hub Images)
 
@@ -76,6 +83,15 @@ playgroundUi:
   replicaCount: 1
   serviceType: NodePort
   nodePort: 30081
+serviceAdminUi:
+  enabled: true
+  replicaCount: 1
+
+# Optional: Enable OpenTelemetry + Jaeger tracing
+openTelemetry:
+  enabled: false
+  otlpEndpoint: "http://jaeger-otlp:4317"
+  jaegerQueryUrl: "http://jaeger-query:16686"
 ```
 
 Deploy with Helm:
@@ -93,12 +109,14 @@ helm upgrade --install sentinel ./deploy/helm/rbac-v3 \
 Port-forward (or access via NodePort `30080` / `30081`):
 
 ```bash
-kubectl -n sentinel port-forward svc/sentinel-rbac-v3-admin-ui-svc 8080:8080
-kubectl -n sentinel port-forward svc/sentinel-rbac-v3-playground-ui-svc 8081:8080
+kubectl -n sentinel port-forward svc/sentinel-rbac-v3-admin-ui-svc 8090:8080
+kubectl -n sentinel port-forward svc/sentinel-rbac-v3-playground-ui-svc 8091:8080
+kubectl -n sentinel port-forward svc/sentinel-rbac-v3-service-admin-ui-svc 8092:8080
 ```
 
-* **Admin Portal**: `http://localhost:8080` (Swagger UI at `/swagger`)
-* **Policy Playground**: `http://localhost:8081` (gRPC Docs at `/grpc-docs`)
+* **Organization Admin Portal**: `http://localhost:8090` (Swagger UI at `/swagger`; when `seedDemoData: true`, demo org account is `sentinelmock@example.com` / `password`, or click **Register** to create a clean isolated org)
+* **Policy Playground**: `http://localhost:8091` (gRPC Docs at `/grpc-docs`)
+* **Service Admin Portal (Operators)**: `http://localhost:8092` (authenticate with `X-Platform-Admin-Key` from K8s Secret)
 
 ### Option 2: Production Cluster (Bring-Your-Own Postgres, Redis, Kafka & OIDC)
 
@@ -157,6 +175,9 @@ cd apps/admin-portal && npm install && npm run build
 
 # 3. Build Standalone Developer Policy Playground
 cd apps/policy-playground && npm install && npm run build
+
+# 4. Build Standalone Sentinel Service Admin Portal (Health, Global Audit & OpenTelemetry)
+cd apps/service-admin-portal && npm install && npm run build
 
 # 4. Build Docusaurus Documentation Site
 cd docs-site && npm install && npm run build
