@@ -743,9 +743,8 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
             "myorg_dev", "dev@myorg.dev", "MyOrg Dev", "Developer", "DevPass!2026", AssignedAppIds: ["app_brand_dam"]))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.DeleteAsync("/api/v1/org/access-policies/org_sentinelmock:default-policy-developer")).StatusCode);
 
-        // System health count is scoped to caller's org (0 apps for myorg before registering its own)
-        var myOrgHealth = await myOrgClient.GetFromJsonAsync<SystemHealthDashboardDto>("/api/v1/admin/health/components");
-        Assert.Equal(0, myOrgHealth!.RegisteredAppsCount);
+        // System health telemetry is restricted to Sentinel service admins (403 for end-user org admins)
+        Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.GetAsync("/api/v1/admin/health/components")).StatusCode);
 
         // Creating an app under myorg makes it visible ONLY to myorg (not sentinelmock)
         var createMyApp = await myOrgClient.PostAsJsonAsync("/api/v1/admin/apps", new RegisterAppRequest("app_myorg_crm", "MyOrgCrm", "MyOrg CRM"));

@@ -118,19 +118,16 @@ public static class ControlPlaneEndpoints
             .RequireAuthorization("PlatformAdminOnly")
             .WithName("QueryOrgAuditTrail");
 
+        // Sentinel Service Operator System Health Dashboard (Service/Infra Admin Only — blocked for end-user org sessions)
         adminObsGroup.MapGet("/health/components", async (
             HttpContext http,
-            IAuthzStore store,
             Platform.Authz.Infrastructure.Health.SystemHealthService healthService,
             CancellationToken ct) =>
         {
-            var health = await healthService.CollectHealthAsync(ct);
-            if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto authUser)
-            {
-                var orgApps = await store.ListAppsAsync(ct, authUser.OrgId);
-                health = health with { RegisteredAppsCount = orgApps.Count };
-            }
-            return Results.Ok(health);
+            if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto)
+                return Results.Problem(title: "Forbidden", detail: "System health telemetry is restricted to Sentinel service administrators.", statusCode: StatusCodes.Status403Forbidden);
+
+            return Results.Ok(await healthService.CollectHealthAsync(ct));
         })
         .WithName("GetSystemHealthDashboard");
 

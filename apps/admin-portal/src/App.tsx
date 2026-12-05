@@ -11,7 +11,6 @@ import {
   AlertTriangle,
   Layers,
   Lock,
-  Activity,
   ClipboardList,
   Building2,
   Key,
@@ -20,7 +19,6 @@ import {
   Shield
 } from "lucide-react";
 import { OrgAuditTrailView } from "./components/OrgAuditTrailView";
-import { SystemHealthDashboardView } from "./components/SystemHealthDashboardView";
 import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
 import { AppApiKeysTab } from "./components/AppApiKeysTab";
 import { AuthGate } from "./components/AuthGate";
@@ -67,7 +65,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
-  const [section, setSection] = useState<"apps" | "audit" | "health" | "org">("apps");
+  const [section, setSection] = useState<"apps" | "audit" | "org">("apps");
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
 
   const { data: bootstrapStatus, isLoading: loadingBootstrap, refetch: refetchBootstrap } = useQuery<AuthBootstrapStatusDto>({
@@ -283,14 +281,6 @@ export const App: React.FC = () => {
                 >
                   <ClipboardList className="w-3.5 h-3.5" /> Audit Trail
                 </button>
-                <button
-                  onClick={() => setSection("health")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
-                    section === "health" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
-                  }`}
-                >
-                  <Activity className="w-3.5 h-3.5 text-emerald-400" /> System Health
-                </button>
               </>
             )}
           </nav>
@@ -342,8 +332,6 @@ export const App: React.FC = () => {
         <OrganizationView apps={apps} apiFetch={apiFetch} />
       ) : section === "audit" && isAdmin ? (
         <OrgAuditTrailView orgName={currentUser?.orgName ?? "Organization"} apps={apps} apiFetch={apiFetch} />
-      ) : section === "health" && isAdmin ? (
-        <SystemHealthDashboardView apiFetch={apiFetch} />
       ) : (
       <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
         <aside className="col-span-3 bg-white p-4 space-y-3 overflow-y-auto">

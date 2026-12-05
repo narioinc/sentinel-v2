@@ -491,12 +491,9 @@ public sealed class AuthzAdminGrpcService(
     public override async Task<JsonRpcResponse> GetSystemHealth(EmptyRpcRequest request, ServerCallContext context)
     {
         GrpcAuthorizationHelper.EnsurePlatformAdmin(context);
-        var health = await healthService.CollectHealthAsync(context.CancellationToken);
-        if (context.GetHttpContext().Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto authUser)
-        {
-            var orgApps = await store.ListAppsAsync(context.CancellationToken, authUser.OrgId);
-            health = health with { RegisteredAppsCount = orgApps.Count };
-        }
-        return GrpcJson.ToResponse(health);
+        if (context.GetHttpContext().Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto)
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "System health telemetry is restricted to Sentinel service administrators."));
+
+        return GrpcJson.ToResponse(await healthService.CollectHealthAsync(context.CancellationToken));
     }
 }
