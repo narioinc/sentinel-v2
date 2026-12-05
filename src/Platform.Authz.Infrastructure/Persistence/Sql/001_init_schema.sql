@@ -166,3 +166,88 @@ CREATE TABLE IF NOT EXISTS app_secret_envelopes (
 
 CREATE INDEX IF NOT EXISTS idx_app_secret_envelopes_prefix
     ON app_secret_envelopes (key_path text_pattern_ops);
+
+-- ============================================================================
+-- Sentinel Organizations, Users (Admin/Developer), Access Policies & Federated OIDC
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS sentinel_organizations (
+    org_id TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    require_mfa_for_admins BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by_user_id TEXT NOT NULL,
+    created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sentinel_users (
+    user_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES sentinel_organizations(org_id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    password_hash TEXT NULL,
+    status TEXT NOT NULL DEFAULT 'Active',
+    auth_provider TEXT NOT NULL DEFAULT 'local',
+    external_subject TEXT NULL,
+    totp_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    totp_secret_protected TEXT NULL,
+    totp_pending_secret_protected TEXT NULL,
+    totp_recovery_hashes_json JSONB NULL,
+    last_totp_step BIGINT NULL,
+    failed_login_attempts INT NOT NULL DEFAULT 0,
+    lockout_until_utc TIMESTAMPTZ NULL,
+    must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by TEXT NOT NULL,
+    created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_login_at_utc TIMESTAMPTZ NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sentinel_users_email_lower ON sentinel_users (LOWER(email));
+CREATE INDEX IF NOT EXISTS ix_sentinel_users_org ON sentinel_users (org_id);
+
+CREATE TABLE IF NOT EXISTS sentinel_user_app_scopes (
+    user_id TEXT NOT NULL REFERENCES sentinel_users(user_id) ON DELETE CASCADE,
+    app_id TEXT NOT NULL,
+    assigned_by TEXT NOT NULL,
+    assigned_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, app_id)
+);
+
+CREATE TABLE IF NOT EXISTS sentinel_access_policies (
+    access_policy_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES sentinel_organizations(org_id) ON DELETE CASCADE,
+    display_name TEXT NOT NULL,
+    description TEXT NULL,
+    policy_json JSONB NOT NULL,
+    is_system_default BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by TEXT NOT NULL,
+    created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sentinel_user_access_policies (
+    user_id TEXT NOT NULL REFERENCES sentinel_users(user_id) ON DELETE CASCADE,
+    access_policy_id TEXT NOT NULL REFERENCES sentinel_access_policies(access_policy_id) ON DELETE CASCADE,
+    assigned_by TEXT NOT NULL,
+    assigned_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, access_policy_id)
+);
+
+CREATE TABLE IF NOT EXISTS sentinel_oidc_providers (
+    provider_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES sentinel_organizations(org_id) ON DELETE CASCADE,
+    display_name TEXT NOT NULL,
+    provider_type TEXT NOT NULL,
+    issuer_url TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    client_secret_protected TEXT NULL,
+    scopes TEXT NOT NULL DEFAULT 'openid profile email',
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    auto_provision_users BOOLEAN NOT NULL DEFAULT FALSE,
+    default_app_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    default_access_policy_ids_json JSONB NOT NULL DEFAULT '["default-policy-developer"]'::jsonb,
+    group_claim_name TEXT NULL,
+    group_mappings_json JSONB NULL,
+    created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

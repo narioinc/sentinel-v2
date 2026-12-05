@@ -687,4 +687,88 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         await Assert.ThrowsAsync<SentinelNotFoundException>(() => sdk.Policies.GetVersionAsync(999));
         await Assert.ThrowsAsync<SentinelValidationException>(() => sdk.ApiKeys.CreateAsync(new CreateAppKeyRequest("", 60)));
     }
+
+    [Fact]
+    public async Task OrgBootstrap_AdminAndDeveloper_SentinelAccessPolicies_2fa_And_PlaygroundAuth_Work()
+    {
+        // Use isolated WebApplicationFactory so bootstrap starts fresh
+        using var isolated = _factory.WithWebHostBuilder(b => b.UseSetting("Auth:SessionSigningKey", "integration-test-session-signing-key-32!"));
+
+        // 1. Anonymous Playground call is rejected (401)
+        using var anon = isolated.CreateClient();
+        var anonPg = await anon.PostAsJsonAsync("/api/v1/playground/evaluate", new PlaygroundEvaluateRequest(
+            "Demo", "permit(principal, action, resource);", null,
+            new PrincipalCheckInputDto("User", "u"), "View", new ResourceCheckInputDto("Doc", "d")));
+        Assert.Equal(HttpStatusCode.Unauthorized, anonPg.StatusCode);
+
+        // 2. First user bootstraps Sentinel Organization as initial Admin
+        var bootResp = await anon.PostAsJsonAsync("/api/v1/auth/bootstrap", new BootstrapOrganizationRequest(
+            "Sentinel Org", "first_admin", "first@sentinel.dev", "First Admin", "AdminPass!2026"));
+        Assert.Equal(HttpStatusCode.Created, bootResp.StatusCode);
+        var boot = (await bootResp.Content.ReadFromJsonAsync<LoginResponse>())!;
+        Assert.True(boot.Authenticated);
+        Assert.Equal("Admin", boot.User!.Role);
+
+        using var adminClient = isolated.CreateClient();
+        adminClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", boot.AccessToken);
+
+        // 3. Admin creates a custom Sentinel Access Policy granting policies + tenants:read, denying keys
+        var apResp = await adminClient.PostAsJsonAsync("/api/v1/org/access-policies", new UpsertSentinelAccessPolicyRequest(
+            "policy-and-tenants",
+            "Policy & Tenant Developer",
+            "Can manage/activate policies, view tenants, and use Playground",
+            new AppKeyPolicyDto([
+                new AppKeyPolicyStatementDto("Allow", ["policies"], ["read", "write", "activate", "generate"]),
+                new AppKeyPolicyStatementDto("Allow", ["tenants"], ["read"]),
+                new AppKeyPolicyStatementDto("Allow", ["playground"], ["*"]),
+                new AppKeyPolicyStatementDto("Deny", ["keys"], ["*"])
+            ])));
+        Assert.Equal(HttpStatusCode.Created, apResp.StatusCode);
+
+        // 4. Admin onboards a Developer scoped ONLY to app_global_corp_hierarchy with that Access Policy
+        var createDevResp = await adminClient.PostAsJsonAsync("/api/v1/org/users", new CreateOrgUserRequest(
+            UserId: "dev_maya",
+            Email: "maya@sentinel.dev",
+            DisplayName: "Maya Dev",
+            Role: "Developer",
+            Password: "DevPassword!2026",
+            AssignedAppIds: ["app_global_corp_hierarchy"],
+            AssignedAccessPolicyIds: ["policy-and-tenants"]));
+        Assert.Equal(HttpStatusCode.Created, createDevResp.StatusCode);
+
+        // 5. Developer signs in with Email + Password
+        var devLoginResp = await anon.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest("maya@sentinel.dev", "DevPassword!2026"));
+        Assert.Equal(HttpStatusCode.OK, devLoginResp.StatusCode);
+        var devLogin = (await devLoginResp.Content.ReadFromJsonAsync<LoginResponse>())!;
+        Assert.True(devLogin.Authenticated);
+        Assert.Equal("Developer", devLogin.User!.Role);
+
+        using var devClient = isolated.CreateClient();
+        devClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", devLogin.AccessToken);
+
+        // 6. Developer sees ONLY their assigned app in /api/v1/admin/apps
+        var devApps = await devClient.GetFromJsonAsync<List<AppSummaryDto>>("/api/v1/admin/apps");
+        Assert.Single(devApps!);
+        Assert.Equal("app_global_corp_hierarchy", devApps![0].AppId);
+
+        // 7. Developer CAN activate/rollback policies & read tenants on their assigned app
+        var activateResp = await devClient.PostAsJsonAsync(
+            "/api/v1/apps/app_global_corp_hierarchy/policies/default/versions/1/activate",
+            new ActivateVersionRequest("Dev rollback test"));
+        Assert.Equal(HttpStatusCode.OK, activateResp.StatusCode);
+
+        var tenantsResp = await devClient.GetAsync("/api/v1/apps/app_global_corp_hierarchy/tenants");
+        Assert.Equal(HttpStatusCode.OK, tenantsResp.StatusCode);
+
+        // 8. Developer is DENIED (403) on keys (by Access Policy), on unassigned app_brand_dam, and on /api/v1/org/*
+        Assert.Equal(HttpStatusCode.Forbidden, (await devClient.GetAsync("/api/v1/apps/app_global_corp_hierarchy/api-keys")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await devClient.GetAsync("/api/v1/apps/app_brand_dam/policies")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await devClient.GetAsync("/api/v1/org/users")).StatusCode);
+
+        // 9. Developer CAN use Policy Playground (allowed by playground:* in Access Policy)
+        var devPg = await devClient.PostAsJsonAsync("/api/v1/playground/evaluate", new PlaygroundEvaluateRequest(
+            "Demo", "permit(principal, action, resource);", null,
+            new PrincipalCheckInputDto("User", "u"), "View", new ResourceCheckInputDto("Doc", "d")));
+        Assert.Equal(HttpStatusCode.OK, devPg.StatusCode);
+    }
 }

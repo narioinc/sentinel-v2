@@ -1,0 +1,325 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Platform.Authz.Api.Auth;
+using Platform.Authz.Application.Services;
+using Platform.Authz.Contracts.Dtos;
+using Platform.Authz.Domain.Abstractions;
+
+namespace Platform.Authz.Api.Endpoints;
+
+public static class AuthAndOrgEndpoints
+{
+    private const string OidcStateCookie = "sentinel_oidc_state";
+    private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
+
+    public static IEndpointRouteBuilder MapAuthAndOrgEndpoints(this IEndpointRouteBuilder app)
+    {
+        var auth = app.MapGroup("/api/v1/auth");
+
+        // --- Public Auth & First-Run Bootstrap ---
+        auth.MapGet("/bootstrap-status", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.GetBootstrapStatusAsync(ct)))
+            .AllowAnonymous()
+            .WithName("GetAuthBootstrapStatus");
+
+        auth.MapPost("/bootstrap", async (
+            BootstrapOrganizationRequest req,
+            HttpContext http,
+            OrgIdentityService orgIdentity,
+            CancellationToken ct) =>
+        {
+            var res = await orgIdentity.BootstrapOrganizationAsync(req, ct);
+            if (!string.IsNullOrWhiteSpace(res.AccessToken))
+                SetSessionCookie(http, res.AccessToken);
+            return Results.Created("/api/v1/auth/me", res);
+        })
+        .AllowAnonymous()
+        .WithName("BootstrapSentinelOrganization");
+
+        auth.MapPost("/login", async (
+            LoginRequest req,
+            HttpContext http,
+            OrgIdentityService orgIdentity,
+            CancellationToken ct) =>
+        {
+            var res = await orgIdentity.LoginAsync(req, ct);
+            if (res.Authenticated && !string.IsNullOrWhiteSpace(res.AccessToken))
+                SetSessionCookie(http, res.AccessToken);
+            return Results.Ok(res);
+        })
+        .AllowAnonymous()
+        .WithName("LoginWithPassword");
+
+        auth.MapPost("/login/2fa", async (
+            VerifyTwoFactorLoginRequest req,
+            HttpContext http,
+            OrgIdentityService orgIdentity,
+            CancellationToken ct) =>
+        {
+            var res = await orgIdentity.VerifyTwoFactorLoginAsync(req, ct);
+            if (res.Authenticated && !string.IsNullOrWhiteSpace(res.AccessToken))
+                SetSessionCookie(http, res.AccessToken);
+            return Results.Ok(res);
+        })
+        .AllowAnonymous()
+        .WithName("VerifyTwoFactorLogin");
+
+        auth.MapPost("/logout", (HttpContext http) =>
+        {
+            http.Response.Cookies.Delete(UserSessionAuthHandler.CookieName, new CookieOptions { Path = "/" });
+            return Results.NoContent();
+        })
+        .AllowAnonymous()
+        .WithName("LogoutSession");
+
+        // --- Federated OIDC / OAuth SSO (Authorization Code + PKCE) ---
+        auth.MapGet("/oidc/{providerId}/start", async (
+            string providerId,
+            string? returnUrl,
+            HttpContext http,
+            OrgIdentityService orgIdentity,
+            CancellationToken ct) =>
+        {
+            var loaded = await orgIdentity.GetOidcProviderForLoginAsync(providerId, ct);
+            if (loaded is null)
+                return Results.NotFound(new { error = $"OIDC provider '{providerId}' is not configured or disabled." });
+
+            var provider = loaded.Value.Provider;
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var discoveryDoc = await client.GetFromJsonAsync<JsonElement>($"{provider.IssuerUrl}/.well-known/openid-configuration", ct);
+            var authEndpoint = discoveryDoc.GetProperty("authorization_endpoint").GetString()!;
+
+            var state = IdentityCryptoAndTotpService.Base64UrlEncode(RandomNumberGenerator.GetBytes(24));
+            var verifier = IdentityCryptoAndTotpService.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+            var challenge = IdentityCryptoAndTotpService.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+            var callbackUrl = $"{http.Request.Scheme}://{http.Request.Host}/api/v1/auth/oidc/{Uri.EscapeDataString(providerId)}/callback";
+
+            var statePayload = JsonSerializer.Serialize(new { state, verifier, callbackUrl, returnUrl = returnUrl ?? "/" });
+            http.Response.Cookies.Append(OidcStateCookie, Convert.ToBase64String(Encoding.UTF8.GetBytes(statePayload)), new CookieOptions
+            {
+                HttpOnly = true,
+                SameSite = SameSiteMode.Lax,
+                Path = "/",
+                MaxAge = TimeSpan.FromMinutes(10)
+            });
+
+            var redirectUrl = $"{authEndpoint}?response_type=code"
+                + $"&client_id={Uri.EscapeDataString(provider.ClientId)}"
+                + $"&redirect_uri={Uri.EscapeDataString(callbackUrl)}"
+                + $"&scope={Uri.EscapeDataString(provider.Scopes)}"
+                + $"&state={Uri.EscapeDataString(state)}"
+                + $"&code_challenge={Uri.EscapeDataString(challenge)}"
+                + "&code_challenge_method=S256";
+
+            return Results.Redirect(redirectUrl);
+        })
+        .AllowAnonymous()
+        .WithName("StartFederatedOidcLogin");
+
+        auth.MapGet("/oidc/{providerId}/callback", async (
+            string providerId,
+            string? code,
+            string? state,
+            string? error,
+            HttpContext http,
+            OrgIdentityService orgIdentity,
+            CancellationToken ct) =>
+        {
+            if (!string.IsNullOrWhiteSpace(error) || string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(state))
+                return Results.BadRequest(new { error = error ?? "Missing OIDC authorization code or state." });
+
+            var rawCookie = http.Request.Cookies[OidcStateCookie];
+            http.Response.Cookies.Delete(OidcStateCookie, new CookieOptions { Path = "/" });
+            if (string.IsNullOrWhiteSpace(rawCookie))
+                return Results.BadRequest(new { error = "OIDC login state expired. Please try again." });
+
+            var saved = JsonSerializer.Deserialize<JsonElement>(Encoding.UTF8.GetString(Convert.FromBase64String(rawCookie)));
+            if (!string.Equals(saved.GetProperty("state").GetString(), state, StringComparison.Ordinal))
+                return Results.BadRequest(new { error = "OIDC state mismatch." });
+
+            var loaded = await orgIdentity.GetOidcProviderForLoginAsync(providerId, ct);
+            if (loaded is null)
+                return Results.NotFound(new { error = "OIDC provider not found." });
+
+            var (provider, clientSecret) = loaded.Value;
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var discoveryDoc = await client.GetFromJsonAsync<JsonElement>($"{provider.IssuerUrl}/.well-known/openid-configuration", ct);
+            var tokenEndpoint = discoveryDoc.GetProperty("token_endpoint").GetString()!;
+
+            var form = new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code",
+                ["code"] = code,
+                ["redirect_uri"] = saved.GetProperty("callbackUrl").GetString()!,
+                ["client_id"] = provider.ClientId,
+                ["code_verifier"] = saved.GetProperty("verifier").GetString()!
+            };
+            if (!string.IsNullOrWhiteSpace(clientSecret))
+                form["client_secret"] = clientSecret;
+
+            var tokenResp = await client.PostAsync(tokenEndpoint, new FormUrlEncodedContent(form), ct);
+            if (!tokenResp.IsSuccessStatusCode)
+                return Results.Unauthorized();
+
+            var tokenJson = await tokenResp.Content.ReadFromJsonAsync<JsonElement>(ct);
+            var idToken = tokenJson.GetProperty("id_token").GetString()!;
+            var claimsJson = JsonSerializer.Deserialize<JsonElement>(
+                IdentityCryptoAndTotpService.Base64UrlDecode(idToken.Split('.')[1]));
+
+            var sub = claimsJson.GetProperty("sub").GetString()!;
+            var email = claimsJson.TryGetProperty("email", out var em) ? em.GetString()! : $"{sub}@{providerId}.local";
+            var name = claimsJson.TryGetProperty("name", out var nm) ? nm.GetString()! : email;
+
+            List<string>? groups = null;
+            if (!string.IsNullOrWhiteSpace(provider.GroupClaimName) &&
+                claimsJson.TryGetProperty(provider.GroupClaimName, out var grpElem) &&
+                grpElem.ValueKind == JsonValueKind.Array)
+            {
+                groups = grpElem.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList();
+            }
+
+            var loginRes = await orgIdentity.CompleteFederatedLoginAsync(provider, sub, email, name, groups, ct);
+            if (!string.IsNullOrWhiteSpace(loginRes.AccessToken))
+                SetSessionCookie(http, loginRes.AccessToken);
+
+            var returnUrl = saved.TryGetProperty("returnUrl", out var ru) ? ru.GetString() : "/";
+            return Results.Redirect(string.IsNullOrWhiteSpace(returnUrl) ? "/" : returnUrl);
+        })
+        .AllowAnonymous()
+        .WithName("CompleteFederatedOidcLogin");
+
+        // --- Authenticated Self-Service (Profile, Password, Optional 2FA) ---
+        auth.MapGet("/me", async (ClaimsPrincipal user, HttpContext http, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto cached)
+                return Results.Ok(cached);
+
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrWhiteSpace(userId))
+                return Results.Unauthorized();
+
+            var dto = await orgIdentity.GetAuthenticatedUserAsync(userId, ct);
+            return dto is not null ? Results.Ok(dto) : Results.Unauthorized();
+        })
+        .RequireAuthorization()
+        .WithName("GetCurrentAuthenticatedUser");
+
+        auth.MapPost("/change-password", async (ChangePasswordRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
+            await orgIdentity.ChangePasswordAsync(userId, req, ct);
+            return Results.NoContent();
+        })
+        .RequireAuthorization()
+        .WithName("ChangeOwnPassword");
+
+        auth.MapPost("/2fa/enroll", async (ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
+            return Results.Ok(await orgIdentity.BeginTwoFactorEnrollmentAsync(userId, ct));
+        })
+        .RequireAuthorization()
+        .WithName("EnrollTwoFactorAuth");
+
+        auth.MapPost("/2fa/confirm", async (ConfirmTwoFactorRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
+            return Results.Ok(await orgIdentity.ConfirmTwoFactorEnrollmentAsync(userId, req, ct));
+        })
+        .RequireAuthorization()
+        .WithName("ConfirmTwoFactorAuth");
+
+        auth.MapPost("/2fa/disable", async (DisableTwoFactorRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
+            await orgIdentity.DisableTwoFactorAsync(userId, req, ct);
+            return Results.NoContent();
+        })
+        .RequireAuthorization()
+        .WithName("DisableTwoFactorAuth");
+
+        // --- Organization, Users, Sentinel Access Policies & Federated OIDC (Admin Only) ---
+        var org = app.MapGroup("/api/v1/org").RequireAuthorization("PlatformAdminOnly");
+
+        org.MapGet("/", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.GetOrganizationSummaryAsync(ct)))
+            .WithName("GetOrganizationSummary");
+
+        org.MapGet("/users", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.ListUsersAsync(ct)))
+            .WithName("ListOrganizationUsers");
+
+        org.MapPost("/users", async (CreateOrgUserRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            var created = await orgIdentity.CreateUserAsync(req, user.Identity?.Name ?? "admin", ct);
+            return Results.Created($"/api/v1/org/users/{created.UserId}", created);
+        }).WithName("CreateOrganizationUser");
+
+        org.MapPut("/users/{userId}", async (string userId, UpdateOrgUserRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.UpdateUserAsync(userId, req, user.Identity?.Name ?? "admin", ct)))
+            .WithName("UpdateOrganizationUser");
+
+        org.MapPost("/users/{userId}/reset-2fa", async (string userId, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            await orgIdentity.ResetUserTwoFactorAsync(userId, ct);
+            return Results.NoContent();
+        }).WithName("ResetUserTwoFactorAuth");
+
+        // Admin-managed Sentinel Access Policies (reusable fine-grained Resource x Action policies for Developers)
+        org.MapGet("/access-policies", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.ListAccessPoliciesAsync(ct)))
+            .WithName("ListSentinelAccessPolicies");
+
+        org.MapPost("/access-policies", async (UpsertSentinelAccessPolicyRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            var saved = await orgIdentity.UpsertAccessPolicyAsync(req, user.Identity?.Name ?? "admin", ct);
+            return Results.Created($"/api/v1/org/access-policies/{saved.AccessPolicyId}", saved);
+        }).WithName("CreateSentinelAccessPolicy");
+
+        org.MapPut("/access-policies/{accessPolicyId}", async (string accessPolicyId, UpsertSentinelAccessPolicyRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.UpsertAccessPolicyAsync(req with { AccessPolicyId = accessPolicyId }, user.Identity?.Name ?? "admin", ct)))
+            .WithName("UpdateSentinelAccessPolicy");
+
+        org.MapDelete("/access-policies/{accessPolicyId}", async (string accessPolicyId, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            await orgIdentity.DeleteAccessPolicyAsync(accessPolicyId, ct) ? Results.NoContent() : Results.NotFound())
+            .WithName("DeleteSentinelAccessPolicy");
+
+        // Admin-managed Federated OIDC Providers (Okta, Azure B2C, AWS Cognito, etc.)
+        org.MapGet("/oidc-providers", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.ListOidcProvidersAsync(ct)))
+            .WithName("ListOidcProviders");
+
+        org.MapPost("/oidc-providers", async (UpsertOidcProviderRequest req, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            var saved = await orgIdentity.UpsertOidcProviderAsync(req, ct);
+            return Results.Created($"/api/v1/org/oidc-providers/{saved.ProviderId}", saved);
+        }).WithName("CreateOidcProvider");
+
+        org.MapPut("/oidc-providers/{providerId}", async (string providerId, UpsertOidcProviderRequest req, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.UpsertOidcProviderAsync(req with { ProviderId = providerId }, ct)))
+            .WithName("UpdateOidcProvider");
+
+        org.MapDelete("/oidc-providers/{providerId}", async (string providerId, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            await orgIdentity.DeleteOidcProviderAsync(providerId, ct) ? Results.NoContent() : Results.NotFound())
+            .WithName("DeleteOidcProvider");
+
+        return app;
+    }
+
+    private static void SetSessionCookie(HttpContext http, string token)
+    {
+        http.Response.Cookies.Append(UserSessionAuthHandler.CookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = http.Request.IsHttps,
+            Path = "/",
+            MaxAge = TimeSpan.FromHours(12)
+        });
+    }
+}

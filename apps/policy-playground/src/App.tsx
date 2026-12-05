@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Editor from "@monaco-editor/react";
 import { ReactFlow, Background, Controls, Node, Edge, Position } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Play, GitBranch, CheckCircle2, XCircle, Sparkles, ArrowRight } from "lucide-react";
+import { Play, GitBranch, CheckCircle2, XCircle, Sparkles, ArrowRight, LogOut } from "lucide-react";
+import { PlaygroundAuthGate, PlaygroundAuthStatus, PlaygroundUser } from "./AuthGate";
 import {
   registerCedarLanguage,
   DecisionTreeNodeDto,
@@ -260,6 +261,25 @@ export const PolicyPlaygroundApp: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authStatus, setAuthStatus] = useState<PlaygroundAuthStatus | null>(null);
+  const [currentUser, setCurrentUser] = useState<PlaygroundUser | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [bs, me] = await Promise.all([
+          fetch(`${API_BASE}/api/v1/auth/bootstrap-status`, { credentials: "include" }).then((r) => r.json()),
+          fetch(`${API_BASE}/api/v1/auth/me`, { credentials: "include" }).then((r) => (r.ok ? r.json() : null))
+        ]);
+        setAuthStatus(bs);
+        setCurrentUser(me);
+      } finally {
+        setAuthLoading(false);
+      }
+    })();
+  }, []);
+
   // Plain-English to Cedar Authoring State
   const [targetAppId, setTargetAppId] = useState("app_brand_dam");
   const [nlPrompt, setNlPrompt] = useState(
@@ -294,6 +314,7 @@ export const PolicyPlaygroundApp: React.FC = () => {
       const rAttrs = JSON.parse(resourceAttrs || "{}");
       const res = await fetch(`${API_BASE}/api/v1/playground/evaluate`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           namespace,
@@ -337,12 +358,14 @@ export const PolicyPlaygroundApp: React.FC = () => {
         nlTargetMode === "custom"
           ? await fetch(`${API_BASE}/api/v1/playground/generate`, {
               method: "POST",
+              credentials: "include",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ namespace: nlNamespace.trim() || "CustomApp", description: nlPrompt })
             })
           : await fetch(`${API_BASE}/api/v1/apps/${targetAppId}/policies/generate`, {
               method: "POST",
-              headers: { "Content-Type": "application/json", "X-App-Id": targetAppId },
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ description: nlPrompt, useExistingSchema: false, allowSchemaExtensions: true })
             });
       const body = await res.json();
@@ -362,6 +385,14 @@ export const PolicyPlaygroundApp: React.FC = () => {
         : { nodes: [], edges: [] },
     [result]
   );
+
+  if (authLoading) {
+    return <div className="h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">Loading Sentinel Playground...</div>;
+  }
+
+  if (!currentUser && authStatus) {
+    return <PlaygroundAuthGate status={authStatus} apiBase={API_BASE} onAuthenticated={(u) => setCurrentUser(u)} />;
+  }
 
   return (
     <div className="h-screen flex flex-col bg-slate-50">
@@ -389,19 +420,37 @@ export const PolicyPlaygroundApp: React.FC = () => {
           </div>
         </div>
 
-        {mode === "sandbox" && (
-          <select
-            value={presetIdx}
-            onChange={(e) => applyPreset(Number(e.target.value))}
-            className="bg-indigo-900 border border-indigo-700 text-xs rounded-md px-2.5 py-1.5 text-white"
-          >
-            {PRESETS.map((p, i) => (
-              <option key={p.name} value={i}>
-                Preset: {p.name}
-              </option>
-            ))}
-          </select>
-        )}
+        <div className="flex items-center gap-3">
+          {mode === "sandbox" && (
+            <select
+              value={presetIdx}
+              onChange={(e) => applyPreset(Number(e.target.value))}
+              className="bg-indigo-900 border border-indigo-700 text-xs rounded-md px-2.5 py-1.5 text-white"
+            >
+              {PRESETS.map((p, i) => (
+                <option key={p.name} value={i}>
+                  Preset: {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {currentUser && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-indigo-200 font-semibold">{currentUser.displayName}</span>
+              <span className="px-1.5 py-0.5 text-[10px] rounded bg-indigo-700 uppercase">{currentUser.role}</span>
+              <button
+                onClick={async () => {
+                  await fetch(`${API_BASE}/api/v1/auth/logout`, { method: "POST", credentials: "include" });
+                  setCurrentUser(null);
+                }}
+                className="p-1.5 rounded hover:bg-indigo-800 text-indigo-300 hover:text-white"
+                title="Sign Out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
       </header>
 
       {mode === "sandbox" ? (

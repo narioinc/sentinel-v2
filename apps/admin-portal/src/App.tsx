@@ -14,16 +14,24 @@ import {
   Activity,
   ClipboardList,
   Building2,
-  Key
+  Key,
+  Users,
+  LogOut,
+  Shield
 } from "lucide-react";
 import { GlobalAuditTrailView } from "./components/GlobalAuditTrailView";
 import { SystemHealthDashboardView } from "./components/SystemHealthDashboardView";
 import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
 import { AppApiKeysTab } from "./components/AppApiKeysTab";
+import { AuthGate } from "./components/AuthGate";
+import { UserSecurityModal } from "./components/UserSecurityModal";
+import { OrganizationView } from "./components/OrganizationView";
 import {
   registerCedarLanguage,
   AppSummaryDto,
   AppPolicySummaryDto,
+  AuthBootstrapStatusDto,
+  AuthenticatedUserDto,
   PolicyVersionSummaryDto,
   PolicyVersionDetailDto,
   ActivationHistoryDto,
@@ -46,6 +54,7 @@ function buildAuthHeaders(extra?: HeadersInit): HeadersInit {
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: "include",
     headers: buildAuthHeaders(init?.headers)
   });
   if (!res.ok) {
@@ -58,7 +67,26 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
-  const [section, setSection] = useState<"apps" | "audit" | "health">("apps");
+  const [section, setSection] = useState<"apps" | "audit" | "health" | "org">("apps");
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
+
+  const { data: bootstrapStatus, isLoading: loadingBootstrap, refetch: refetchBootstrap } = useQuery<AuthBootstrapStatusDto>({
+    queryKey: ["auth-bootstrap-status"],
+    queryFn: () => apiFetch("/api/v1/auth/bootstrap-status")
+  });
+
+  const { data: currentUser, isLoading: loadingMe, refetch: refetchMe } = useQuery<AuthenticatedUserDto | null>({
+    queryKey: ["auth-me"],
+    retry: false,
+    queryFn: async () => {
+      const res = await fetch(`${API_BASE}/api/v1/auth/me`, { credentials: "include" });
+      if (res.status === 401 || res.status === 403) return null;
+      if (!res.ok) return null;
+      return res.json();
+    }
+  });
+
+  const isAdmin = currentUser?.role === "Admin";
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [selectedPolicyId, setSelectedPolicyId] = useState<string>("default");
   const [activeTab, setActiveTab] = useState<"versions" | "tenants" | "principals" | "keys">("versions");
@@ -87,6 +115,7 @@ export const App: React.FC = () => {
 
   const { data: apps = [] } = useQuery<AppSummaryDto[]>({
     queryKey: ["admin-apps"],
+    enabled: !!currentUser,
     queryFn: () => apiFetch("/api/v1/admin/apps")
   });
 
@@ -199,14 +228,33 @@ export const App: React.FC = () => {
   const isViewingHistorical =
     selectedDetail && activeDetail && selectedDetail.version !== activeDetail.version;
 
+  if (loadingBootstrap || loadingMe) {
+    return <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">Loading Sentinel...</div>;
+  }
+
+  if (!currentUser && bootstrapStatus) {
+    return (
+      <AuthGate
+        status={bootstrapStatus}
+        apiBase={API_BASE}
+        appTitle="Sentinel Admin Portal"
+        onAuthenticated={() => {
+          refetchBootstrap();
+          refetchMe();
+          queryClient.invalidateQueries();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
       <header className="h-14 bg-slate-900 text-white px-6 flex items-center justify-between border-b border-slate-800">
         <div className="flex items-center gap-3">
           <ShieldCheck className="w-6 h-6 text-emerald-400" />
           <span className="font-bold tracking-tight text-base">Sentinel RBAC v3</span>
-          <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700/60">
-            <Lock className="w-3 h-3" /> Internal Platform Administration
+          <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-indigo-950/80 text-indigo-300 border border-indigo-700/60">
+            <Lock className="w-3 h-3" /> {currentUser?.orgName}
           </span>
           <nav className="flex items-center gap-1 ml-4 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
             <button
@@ -217,35 +265,84 @@ export const App: React.FC = () => {
             >
               <Layers className="w-3.5 h-3.5" /> Applications
             </button>
-            <button
-              onClick={() => setSection("audit")}
-              className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
-                section === "audit" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <ClipboardList className="w-3.5 h-3.5" /> Global Audit Trail
-            </button>
-            <button
-              onClick={() => setSection("health")}
-              className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
-                section === "health" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5 text-emerald-400" /> System Health
-            </button>
+            {isAdmin && (
+              <>
+                <button
+                  onClick={() => setSection("org")}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
+                    section === "org" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" /> Organization &amp; Access
+                </button>
+                <button
+                  onClick={() => setSection("audit")}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
+                    section === "audit" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5" /> Global Audit Trail
+                </button>
+                <button
+                  onClick={() => setSection("health")}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
+                    section === "health" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  <Activity className="w-3.5 h-3.5 text-emerald-400" /> System Health
+                </button>
+              </>
+            )}
           </nav>
         </div>
-        <button
-          onClick={() => setRegisterModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold transition"
-        >
-          <Plus className="w-4 h-4" /> Register Application
-        </button>
+        <div className="flex items-center gap-2">
+          {isAdmin && (
+            <button
+              onClick={() => setRegisterModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold transition"
+            >
+              <Plus className="w-4 h-4" /> Register Application
+            </button>
+          )}
+          {currentUser && (
+            <button
+              onClick={() => setSecurityModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold"
+              title="Security & 2FA Settings"
+            >
+              <Shield className={`w-3.5 h-3.5 ${currentUser.totpEnabled ? "text-emerald-400" : "text-amber-300"}`} />
+              <span>{currentUser.displayName}</span>
+              <span className="px-1.5 py-0.5 text-[10px] rounded bg-indigo-600/80 uppercase">{currentUser.role}</span>
+            </button>
+          )}
+          <button
+            onClick={async () => {
+              await fetch(`${API_BASE}/api/v1/auth/logout`, { method: "POST", credentials: "include" });
+              queryClient.clear();
+              refetchMe();
+            }}
+            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+            title="Sign Out"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
       </header>
 
-      {section === "audit" ? (
+      {securityModalOpen && currentUser && (
+        <UserSecurityModal
+          user={currentUser}
+          apiFetch={apiFetch}
+          onClose={() => setSecurityModalOpen(false)}
+          onUserUpdated={() => refetchMe()}
+        />
+      )}
+
+      {section === "org" && isAdmin ? (
+        <OrganizationView apps={apps} apiFetch={apiFetch} />
+      ) : section === "audit" && isAdmin ? (
         <GlobalAuditTrailView apps={apps} apiFetch={apiFetch} />
-      ) : section === "health" ? (
+      ) : section === "health" && isAdmin ? (
         <SystemHealthDashboardView apiFetch={apiFetch} />
       ) : (
       <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">

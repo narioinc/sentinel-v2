@@ -102,6 +102,71 @@ public sealed class ApiKeyAuthHandler(
     }
 }
 
+/// <summary>
+/// Authenticates human Admin and Developer UI users via the signed <c>sentinel_session</c> HttpOnly cookie
+/// or <c>Authorization: Bearer &lt;sessionToken&gt;</c>. Hydrates live user role, assigned apps,
+/// and merged Sentinel Access Policies on each request so revocations and policy updates apply immediately.
+/// </summary>
+public sealed class UserSessionAuthHandler(
+    IOptionsMonitor<AuthenticationSchemeOptions> options,
+    ILoggerFactory logger,
+    UrlEncoder encoder,
+    IdentityCryptoAndTotpService crypto,
+    OrgIdentityService orgIdentity,
+    TimeProvider clock)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    public const string SchemeName = "UserSession";
+    public const string CookieName = "sentinel_session";
+    public const string UserItemKey = "Sentinel.AuthenticatedUser";
+
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        var token = Request.Cookies[CookieName];
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            var auth = Request.Headers.Authorization.FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(auth) && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                token = auth["Bearer ".Length..].Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(token))
+            return AuthenticateResult.NoResult();
+
+        var payload = crypto.ValidateToken(token, "session", clock.GetUtcNow());
+        if (payload is null)
+            return AuthenticateResult.Fail("Invalid or expired user session.");
+
+        var user = await orgIdentity.GetAuthenticatedUserAsync(payload.UserId, Context.RequestAborted);
+        if (user is null)
+            return AuthenticateResult.Fail("User account is disabled or no longer exists.");
+
+        Context.Items[UserItemKey] = user;
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, user.UserId),
+            new(ClaimTypes.Name, user.UserId),
+            new(ClaimTypes.Email, user.Email),
+            new("org_id", user.OrgId),
+            new("sentinel_role", user.Role)
+        };
+
+        if (string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase))
+        {
+            claims.Add(new Claim(ClaimTypes.Role, "Platform.Admin"));
+            claims.Add(new Claim(ClaimTypes.Role, "Org.Admin"));
+        }
+        else
+        {
+            claims.Add(new Claim(ClaimTypes.Role, "Org.Developer"));
+        }
+
+        var identity = new ClaimsIdentity(claims, SchemeName);
+        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
+    }
+}
+
 public sealed class DevHeaderAuthHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
@@ -178,6 +243,44 @@ public sealed class AppScopeEndpointFilter(IAuthzStore store, bool allowRegister
             return await next(context);
 
         var requirement = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<SentinelResourceRequirement>();
+
+        // Human Developer UserSession path: enforce assigned app scope + org-managed Sentinel Access Policies (fail-closed)
+        if (string.Equals(user.Identity?.AuthenticationType, UserSessionAuthHandler.SchemeName, StringComparison.Ordinal))
+        {
+            if (context.HttpContext.Items[UserSessionAuthHandler.UserItemKey] is not AuthenticatedUserDto authUser)
+                return Results.Problem(title: "Forbidden", detail: "User session context could not be resolved.", statusCode: StatusCodes.Status403Forbidden);
+
+            if (!authUser.AssignedAppIds.Contains(routeAppId, StringComparer.Ordinal))
+            {
+                return Results.Problem(
+                    title: "Application Access Denied",
+                    detail: $"Developer '{authUser.UserId}' is not assigned to application '{routeAppId}'.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            if (requirement is null)
+                return Results.Problem(title: "Access Policy Denied", detail: "Endpoint does not declare a Sentinel resource permission.", statusCode: StatusCodes.Status403Forbidden);
+
+            var effectiveResource = requirement.Resource;
+            if (!string.IsNullOrWhiteSpace(requirement.SubResourceRouteKey))
+            {
+                var subId = context.HttpContext.Request.RouteValues[requirement.SubResourceRouteKey]?.ToString();
+                if (!string.IsNullOrWhiteSpace(subId))
+                    effectiveResource = $"{requirement.Resource}/{subId}";
+            }
+
+            var devPolicy = authUser.EffectiveAccessPolicy ?? new AppKeyPolicyDto([]);
+            var devDecision = AppKeyPolicyEvaluator.Evaluate(devPolicy, effectiveResource, requirement.Action);
+            if (!devDecision.Allowed)
+            {
+                return Results.Problem(
+                    title: "Sentinel Access Policy Denied",
+                    detail: devDecision.Reason,
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            return await next(context);
+        }
 
         // Pluggable Authenticator / App API Key path: delegate to ISentinelCallAuthorizer (fail-closed)
         if (string.Equals(user.Identity?.AuthenticationType, ApiKeyAuthHandler.SchemeName, StringComparison.Ordinal))

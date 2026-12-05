@@ -142,6 +142,103 @@ export interface CreateAppKeyResponse {
   oneTimeNotice: string;
 }
 
+export interface PublicOidcProviderDto {
+  providerId: string;
+  displayName: string;
+  providerType: string;
+}
+
+export interface AuthBootstrapStatusDto {
+  initialized: boolean;
+  orgId?: string;
+  orgName?: string;
+  oidcProviders: PublicOidcProviderDto[];
+}
+
+export interface AuthenticatedUserDto {
+  userId: string;
+  orgId: string;
+  orgName: string;
+  email: string;
+  displayName: string;
+  role: "Admin" | "Developer";
+  authProvider: string;
+  totpEnabled: boolean;
+  mustChangePassword: boolean;
+  assignedAppIds: string[];
+  assignedAccessPolicyIds: string[];
+  effectiveAccessPolicy?: AppKeyPolicyDto;
+}
+
+export interface LoginResponse {
+  authenticated: boolean;
+  mfaRequired: boolean;
+  mfaChallengeToken?: string;
+  accessToken?: string;
+  user?: AuthenticatedUserDto;
+}
+
+export interface EnrollTwoFactorResponse {
+  manualEntryKey: string;
+  formattedManualKey: string;
+  otpAuthUri: string;
+  issuer: string;
+  accountLabel: string;
+}
+
+export interface ConfirmTwoFactorResponse {
+  enabled: boolean;
+  recoveryCodes: string[];
+  notice: string;
+}
+
+export interface OrgUserDto {
+  userId: string;
+  orgId: string;
+  email: string;
+  displayName: string;
+  role: "Admin" | "Developer";
+  status: "Active" | "Disabled";
+  authProvider: string;
+  totpEnabled: boolean;
+  assignedAppIds: string[];
+  assignedAccessPolicyIds: string[];
+  createdBy: string;
+  createdAtUtc: string;
+  lastLoginAtUtc?: string;
+}
+
+export interface SentinelAccessPolicyDto {
+  accessPolicyId: string;
+  orgId: string;
+  displayName: string;
+  description?: string;
+  policy: AppKeyPolicyDto;
+  isSystemDefault: boolean;
+  assignedDeveloperCount: number;
+  createdBy: string;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+}
+
+export interface OidcProviderDto {
+  providerId: string;
+  orgId: string;
+  displayName: string;
+  providerType: string;
+  issuerUrl: string;
+  clientId: string;
+  hasClientSecret: boolean;
+  scopes: string;
+  enabled: boolean;
+  autoProvisionUsers: boolean;
+  defaultAppIds: string[];
+  defaultAccessPolicyIds: string[];
+  groupClaimName?: string;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+}
+
 export interface AuditTrailSummaryDto {
   totalEvents: number;
   policyChangeCount: number;

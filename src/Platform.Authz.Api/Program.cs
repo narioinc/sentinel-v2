@@ -72,9 +72,23 @@ var authBuilder = builder.Services.AddAuthentication(options =>
     {
         if (!string.IsNullOrWhiteSpace(ctx.Request.Headers["X-Api-Key"].FirstOrDefault()))
             return ApiKeyAuthHandler.SchemeName;
+
+        // Human Admin / Developer UI Session cookie
+        if (!string.IsNullOrWhiteSpace(ctx.Request.Cookies[UserSessionAuthHandler.CookieName]))
+            return UserSessionAuthHandler.SchemeName;
+
         var authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
         if (!string.IsNullOrEmpty(oauthAuthorityOrBearer(authHeader, oidcAuthority)))
             return JwtBearerDefaults.AuthenticationScheme;
+
+        // Bearer token when no external OIDC Authority is configured -> Sentinel UserSession JWT
+        if (string.IsNullOrWhiteSpace(oidcAuthority) &&
+            !string.IsNullOrWhiteSpace(authHeader) &&
+            authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            return UserSessionAuthHandler.SchemeName;
+        }
+
         // If a developer registered a custom ISentinelCallAuthenticator (e.g. HMAC x-request-signature,
         // x-enterprise-key, etc.) and standard admin/dev headers aren't being used, route to it!
         var hookOpts = ctx.RequestServices.GetService<SentinelAuthHookOptions>();
@@ -88,6 +102,7 @@ var authBuilder = builder.Services.AddAuthentication(options =>
     };
 })
 .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthHandler>(ApiKeyAuthHandler.SchemeName, _ => { })
+.AddScheme<AuthenticationSchemeOptions, UserSessionAuthHandler>(UserSessionAuthHandler.SchemeName, _ => { })
 .AddScheme<AuthenticationSchemeOptions, DevHeaderAuthHandler>(DevHeaderAuthHandler.SchemeName, _ => { });
 
 if (!string.IsNullOrWhiteSpace(oidcAuthority))
@@ -117,6 +132,7 @@ app.UseExceptionHandler(errApp =>
         var (status, title, errors) = ex switch
         {
             AuthzValidationException vex => (StatusCodes.Status422UnprocessableEntity, "Validation Failed", vex.Errors),
+            UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "Unauthorized", (IReadOnlyList<string>)[ex.Message]),
             KeyNotFoundException => (StatusCodes.Status404NotFound, "Resource Not Found", (IReadOnlyList<string>)[ex.Message]),
             _ => (StatusCodes.Status500InternalServerError, "Internal Server Error", (IReadOnlyList<string>)[ex?.Message ?? "Unexpected error"])
         };
@@ -152,6 +168,8 @@ if (enableDocs)
     });
     app.MapGrpcDocsEndpoints(serverRole);
 }
+
+app.MapAuthAndOrgEndpoints();
 
 if (enableControlPlane)
 {

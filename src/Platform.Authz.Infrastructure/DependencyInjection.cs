@@ -41,10 +41,12 @@ public static class DependencyInjection
                 ? NpgsqlDataSource.Create(roConn)
                 : rwDs;
             services.AddSingleton<IAuthzStore>(new PostgresAuthzStore(rwDs, roDs));
+            services.AddSingleton<IOrgIdentityStore>(new PostgresOrgIdentityStore(rwConn, roConn ?? rwConn));
         }
         else
         {
             services.AddSingleton<IAuthzStore, InMemoryAuthzStore>();
+            services.AddSingleton<IOrgIdentityStore, InMemoryOrgIdentityStore>();
         }
 
         // 2. HybridCache (L1 In-Memory + Optional L2 Redis) & Pub/Sub Notifier
@@ -122,6 +124,9 @@ public static class DependencyInjection
         services.AddSingleton<PolicyLifecycleService>();
         services.AddSingleton<PrincipalManagementService>();
         services.AddSingleton<AppKeyManagementService>();
+        services.AddSingleton(_ => new IdentityCryptoAndTotpService(
+            configuration["Auth:SessionSigningKey"] ?? configuration["Auth:PlatformAdminKey"]));
+        services.AddSingleton<OrgIdentityService>();
         services.AddSingleton<Health.SystemHealthService>();
 
         if (registerBackgroundSyncWorkers)

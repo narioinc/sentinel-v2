@@ -14,12 +14,26 @@ public static class ControlPlaneEndpoints
     public static IEndpointRouteBuilder MapControlPlaneEndpoints(this IEndpointRouteBuilder app)
     {
         // 1. Platform Administrator Global Application Registry
+        // GET /api/v1/admin/apps allows Admins (all apps) AND Developers (scoped to their assigned apps only, read-only)
+        app.MapGet("/api/v1/admin/apps", async (HttpContext http, ClaimsPrincipal user, PolicyLifecycleService lifecycle, CancellationToken ct) =>
+        {
+            var all = await lifecycle.ListAppsWithSummaryAsync(ct);
+            if (user.IsInRole("Platform.Admin"))
+                return Results.Ok(all);
+
+            if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto authUser)
+            {
+                var allowed = authUser.AssignedAppIds.ToHashSet(StringComparer.Ordinal);
+                return Results.Ok(all.Where(a => allowed.Contains(a.AppId)).ToList());
+            }
+
+            return Results.Forbid();
+        })
+        .RequireAuthorization()
+        .WithName("ListAllRegisteredApps");
+
         var adminGroup = app.MapGroup("/api/v1/admin/apps")
             .RequireAuthorization("PlatformAdminOnly");
-
-        adminGroup.MapGet("/", async (PolicyLifecycleService lifecycle, CancellationToken ct) =>
-            Results.Ok(await lifecycle.ListAppsWithSummaryAsync(ct)))
-            .WithName("ListAllRegisteredApps");
 
         adminGroup.MapPost("/", async (RegisterAppRequest req, PolicyLifecycleService lifecycle, CancellationToken ct) =>
         {

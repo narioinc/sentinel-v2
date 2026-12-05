@@ -53,22 +53,45 @@ public static class DataPlaneEndpoints
             .RequireKeyPermission("authorize", "explain")
             .WithName("ExplainDecision");
 
-        // Stateless Policy Playground Sandbox (returns Decision + Hierarchical AST Decision Tree)
+        // Policy Playground Sandbox (protected behind User Authentication; Developer access checked via Sentinel Access Policy)
         app.MapPost("/api/v1/playground/evaluate", async (
             PlaygroundEvaluateRequest req,
+            HttpContext http,
             IAuthorizationEngine engine,
             CancellationToken ct) =>
-            Results.Ok(await engine.EvaluatePlaygroundAsync(req, ct)))
-            .WithName("EvaluatePolicyPlayground");
+        {
+            if (TryDenyDeveloperPlayground(http, "evaluate") is { } denied) return denied;
+            return Results.Ok(await engine.EvaluatePlaygroundAsync(req, ct));
+        })
+        .RequireAuthorization()
+        .WithName("EvaluatePolicyPlayground");
 
-        // Stateless Plain-English to Cedar Schema + Policy Generator (no registered app required)
+        // Plain-English to Cedar Schema + Policy Generator (protected behind User Authentication)
         app.MapPost("/api/v1/playground/generate", async (
             PlaygroundGenerateRequest req,
+            HttpContext http,
             INaturalLanguageCedarGenerator generator,
             CancellationToken ct) =>
-            Results.Ok(await generator.GenerateStatelessAsync(req, ct)))
-            .WithName("GeneratePlaygroundSchemaAndPolicies");
+        {
+            if (TryDenyDeveloperPlayground(http, "generate") is { } denied) return denied;
+            return Results.Ok(await generator.GenerateStatelessAsync(req, ct));
+        })
+        .RequireAuthorization()
+        .WithName("GeneratePlaygroundSchemaAndPolicies");
 
         return app;
+    }
+
+    private static IResult? TryDenyDeveloperPlayground(HttpContext http, string action)
+    {
+        if (http.User.IsInRole("Platform.Admin")) return null;
+        if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto authUser)
+        {
+            var policy = authUser.EffectiveAccessPolicy ?? new AppKeyPolicyDto([]);
+            var decision = Platform.Authz.Application.Services.AppKeyPolicyEvaluator.Evaluate(policy, "playground", action);
+            if (!decision.Allowed)
+                return Results.Problem(title: "Sentinel Access Policy Denied", detail: decision.Reason, statusCode: StatusCodes.Status403Forbidden);
+        }
+        return null;
     }
 }
