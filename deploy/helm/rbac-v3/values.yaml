@@ -46,6 +46,10 @@ playgroundUi:
   enabled: true
   replicaCount: 2
 
+serviceAdminUi:
+  enabled: true
+  replicaCount: 1
+
 docsSite:
   enabled: true
   replicaCount: 1

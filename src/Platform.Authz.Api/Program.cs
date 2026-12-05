@@ -123,6 +123,8 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy("PlatformAdminOnly", p => p.RequireRole("Platform.Admin"));
 
 var app = builder.Build();
+// Activate the built-in OpenTelemetry ActivityListener ring buffer on startup
+_ = app.Services.GetRequiredService<Platform.Authz.Infrastructure.Health.OtelDiagnosticsService>();
 
 app.UseExceptionHandler(errApp =>
 {

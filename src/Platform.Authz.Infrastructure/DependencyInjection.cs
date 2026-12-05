@@ -93,6 +93,7 @@ public static class DependencyInjection
 
         services.AddSingleton<ChannelAuditSink>();
         services.AddSingleton<IAuditSink>(sp => sp.GetRequiredService<ChannelAuditSink>());
+        services.AddSingleton<Health.OtelDiagnosticsService>();
 
         services.AddSingleton<IAuthorizationEngine, CedarAuthorizationEngine>();
 

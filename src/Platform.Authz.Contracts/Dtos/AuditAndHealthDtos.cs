@@ -49,3 +49,42 @@ public sealed record SystemHealthDashboardDto(
     int RegisteredAppsCount,
     int CompiledBundlesCount,
     IReadOnlyList<ComponentHealthDto> Components);
+
+public sealed record OtelSpanDto(
+    string TraceId,
+    string SpanId,
+    string? ParentSpanId,
+    string OperationName,
+    string SourceName,
+    string Kind,
+    string Status,            // "Ok" | "Error" | "Unset"
+    string? StatusDescription,
+    DateTimeOffset StartTimeUtc,
+    double DurationMs,
+    IReadOnlyDictionary<string, string> Tags);
+
+public sealed record OtelMetricsSnapshotDto(
+    int TotalCapturedSpans,
+    int ErrorSpanCount,
+    double ErrorRatePercent,
+    double P50DurationMs,
+    double P95DurationMs,
+    double P99DurationMs,
+    double GcHeapMb,
+    double WorkingSetMb,
+    int Gen0Collections,
+    int Gen1Collections,
+    int Gen2Collections,
+    int ThreadPoolThreads,
+    double UptimeSeconds);
+
+public sealed record OtelDiagnosticsResponseDto(
+    string ServiceName,
+    string ServiceVersion,
+    string ServerRole,
+    string OtlpEndpoint,
+    bool OtlpConfigured,
+    DateTimeOffset CapturedAtUtc,
+    IReadOnlyDictionary<string, string> ResourceAttributes,
+    OtelMetricsSnapshotDto Metrics,
+    IReadOnlyList<OtelSpanDto> Spans);

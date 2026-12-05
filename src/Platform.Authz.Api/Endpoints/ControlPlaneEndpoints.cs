@@ -131,6 +131,22 @@ public static class ControlPlaneEndpoints
         })
         .WithName("GetSystemHealthDashboard");
 
+        // Sentinel Service Operator OpenTelemetry Live Traces & Runtime Metrics (Service/Infra Admin Only)
+        adminObsGroup.MapGet("/telemetry/otel", (
+            HttpContext http,
+            string? search,
+            string? status,
+            double? minDurationMs,
+            int? limit,
+            Platform.Authz.Infrastructure.Health.OtelDiagnosticsService otel) =>
+        {
+            if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto)
+                return Results.Problem(title: "Forbidden", detail: "OpenTelemetry diagnostics are restricted to Sentinel service administrators.", statusCode: StatusCodes.Status403Forbidden);
+
+            return Results.Ok(otel.CollectDiagnostics(search, status, minDurationMs, limit ?? 200));
+        })
+        .WithName("GetOtelDiagnostics");
+
         // 2. Per-Application Policy Versioning, Rollback & AI Authoring
         var appGroup = app.MapGroup("/api/v1/apps/{appId}")
             .RequireAuthorization()
