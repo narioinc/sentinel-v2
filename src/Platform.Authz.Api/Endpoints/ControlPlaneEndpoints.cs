@@ -47,11 +47,11 @@ public static class ControlPlaneEndpoints
             return Results.Created($"/api/v1/admin/apps/{created.AppId}", created);
         }).WithName("RegisterApplication");
 
-        // Cross-Application Unified Audit Trail & System Health Dashboard (Org-Scoped for User Sessions)
+        // Org-Scoped Audit Trail (only returns audit events for apps/entities owned by the caller's organization)
         var adminObsGroup = app.MapGroup("/api/v1/admin")
             .RequireAuthorization("PlatformAdminOnly");
 
-        adminObsGroup.MapGet("/audit-trail", async (
+        static async Task<IResult> QueryOrgScopedAuditTrailAsync(
             HttpContext http,
             string? appId,
             string? tenantId,
@@ -60,29 +60,63 @@ public static class ControlPlaneEndpoints
             string? search,
             int? limit,
             IAuthzStore store,
-            CancellationToken ct) =>
+            CancellationToken ct)
         {
-            var raw = await store.QueryAuditTrailAsync(appId, category, outcome, search, limit ?? 200, ct, tenantId);
+            var effectiveLimit = Math.Clamp(limit ?? 200, 1, 1000);
             if (http.Items[UserSessionAuthHandler.UserItemKey] is not AuthenticatedUserDto authUser)
-                return Results.Ok(raw);
+                return Results.Ok(await store.QueryAuditTrailAsync(appId, category, outcome, search, effectiveLimit, ct, tenantId));
 
             var orgAppIds = (await store.ListAppsAsync(ct, authUser.OrgId))
                 .Select(a => a.AppId)
                 .ToHashSet(StringComparer.Ordinal);
-            var filtered = raw.Events.Where(e => orgAppIds.Contains(e.AppId)).ToList();
-            var evals = filtered.Where(e => e.Category == "PolicyEvaluation").ToList();
+
+            if (!string.IsNullOrWhiteSpace(appId))
+            {
+                if (!orgAppIds.Contains(appId.Trim()))
+                    return Results.Problem(title: "Cross-Organization Access Denied", detail: $"Application '{appId}' does not belong to organization '{authUser.OrgName}'.", statusCode: StatusCodes.Status403Forbidden);
+
+                return Results.Ok(await store.QueryAuditTrailAsync(appId.Trim(), category, outcome, search, effectiveLimit, ct, tenantId));
+            }
+
+            if (orgAppIds.Count == 0)
+            {
+                return Results.Ok(new AuditTrailResponseDto(
+                    new AuditTrailSummaryDto(0, 0, 0, 0, 0, 0, 0),
+                    []));
+            }
+
+            var mergedEvents = new List<AuditTrailEventDto>();
+            foreach (var ownedAppId in orgAppIds)
+            {
+                var appAudit = await store.QueryAuditTrailAsync(ownedAppId, category, outcome, search, effectiveLimit, ct, tenantId);
+                mergedEvents.AddRange(appAudit.Events);
+            }
+
+            var ordered = mergedEvents
+                .OrderByDescending(e => e.TimestampUtc)
+                .Take(effectiveLimit)
+                .ToList();
+
+            var evals = ordered.Where(e => e.Category == "PolicyEvaluation").ToList();
             var avgMs = evals.Count > 0 ? evals.Where(e => e.DurationMs.HasValue).Select(e => e.DurationMs!.Value).DefaultIfEmpty(0).Average() : 0;
             var summary = new AuditTrailSummaryDto(
-                TotalEvents: filtered.Count,
-                PolicyChangeCount: filtered.Count(e => e.Category == "PolicyChange"),
+                TotalEvents: ordered.Count,
+                PolicyChangeCount: ordered.Count(e => e.Category == "PolicyChange"),
                 PolicyEvaluationCount: evals.Count,
-                RoleGrantCount: filtered.Count(e => e.Category == "RoleGrant"),
+                RoleGrantCount: ordered.Count(e => e.Category == "RoleGrant"),
                 AllowedEvaluations: evals.Count(e => e.Outcome == "Allow"),
                 DeniedEvaluations: evals.Count(e => e.Outcome == "Deny"),
                 AvgEvaluationDurationMs: Math.Round(avgMs, 3));
-            return Results.Ok(new AuditTrailResponseDto(summary, filtered));
-        })
-        .WithName("QueryGlobalAuditTrail");
+
+            return Results.Ok(new AuditTrailResponseDto(summary, ordered));
+        }
+
+        adminObsGroup.MapGet("/audit-trail", QueryOrgScopedAuditTrailAsync)
+            .WithName("QueryGlobalAuditTrail");
+
+        app.MapGet("/api/v1/org/audit-trail", QueryOrgScopedAuditTrailAsync)
+            .RequireAuthorization("PlatformAdminOnly")
+            .WithName("QueryOrgAuditTrail");
 
         adminObsGroup.MapGet("/health/components", async (
             Platform.Authz.Infrastructure.Health.SystemHealthService healthService,

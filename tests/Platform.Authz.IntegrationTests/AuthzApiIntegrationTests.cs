@@ -730,6 +730,11 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         Assert.Empty(myOrgApps!);
         Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.GetAsync("/api/v1/apps/app_brand_dam/policies")).StatusCode);
 
+        // Org-scoped audit trail returns 0 events for a new org and blocks cross-org appId queries
+        var myOrgAudit = await myOrgClient.GetFromJsonAsync<AuditTrailResponseDto>("/api/v1/org/audit-trail");
+        Assert.Empty(myOrgAudit!.Events);
+        Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.GetAsync("/api/v1/org/audit-trail?appId=app_brand_dam")).StatusCode);
+
         // Creating an app under myorg makes it visible ONLY to myorg (not sentinelmock)
         var createMyApp = await myOrgClient.PostAsJsonAsync("/api/v1/admin/apps", new RegisterAppRequest("app_myorg_crm", "MyOrgCrm", "MyOrg CRM"));
         Assert.Equal(HttpStatusCode.Created, createMyApp.StatusCode);

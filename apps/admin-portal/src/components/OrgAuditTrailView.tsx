@@ -4,11 +4,12 @@ import { RefreshCw, Search, ShieldAlert, ShieldCheck, FileDiff, KeyRound } from 
 import { AppSummaryDto, AuditTrailResponseDto } from "../cedar";
 
 interface Props {
+  orgName: string;
   apps: AppSummaryDto[];
   apiFetch: <T>(path: string, init?: RequestInit) => Promise<T>;
 }
 
-export const GlobalAuditTrailView: React.FC<Props> = ({ apps, apiFetch }) => {
+export const OrgAuditTrailView: React.FC<Props> = ({ orgName, apps, apiFetch }) => {
   const [appId, setAppId] = useState<string>("");
   const [category, setCategory] = useState<string>("All");
   const [outcome, setOutcome] = useState<string>("All");
@@ -22,8 +23,8 @@ export const GlobalAuditTrailView: React.FC<Props> = ({ apps, apiFetch }) => {
   queryParams.set("limit", "250");
 
   const { data, isFetching, refetch } = useQuery<AuditTrailResponseDto>({
-    queryKey: ["global-audit-trail", appId, category, outcome, search],
-    queryFn: () => apiFetch(`/api/v1/admin/audit-trail?${queryParams.toString()}`),
+    queryKey: ["org-audit-trail", orgName, appId, category, outcome, search],
+    queryFn: () => apiFetch(`/api/v1/org/audit-trail?${queryParams.toString()}`),
     refetchInterval: 10000
   });
 
@@ -34,9 +35,9 @@ export const GlobalAuditTrailView: React.FC<Props> = ({ apps, apiFetch }) => {
     <div className="p-6 space-y-5 flex-1 overflow-y-auto bg-slate-50">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-bold text-slate-900">Global Audit Trail (Cross-Application)</h1>
+          <h1 className="text-lg font-bold text-slate-900">{orgName} Audit Trail</h1>
           <p className="text-xs text-slate-500">
-            Unified immutable log of policy publishes, rollbacks, role grants, and runtime policy evaluation calls across all registered apps.
+            Immutable audit log of policy changes, evaluations, and role grants for entities and applications owned by {orgName}.
           </p>
         </div>
         <button
@@ -83,7 +84,7 @@ export const GlobalAuditTrailView: React.FC<Props> = ({ apps, apiFetch }) => {
           onChange={(e) => setAppId(e.target.value)}
           className="border border-slate-300 rounded-md px-2.5 py-1.5 text-xs font-medium"
         >
-          <option value="">All Applications ({apps.length})</option>
+          <option value="">All {orgName} Applications ({apps.length})</option>
           {apps.map((a) => (
             <option key={a.appId} value={a.appId}>
               {a.displayName} ({a.appId})
@@ -99,7 +100,7 @@ export const GlobalAuditTrailView: React.FC<Props> = ({ apps, apiFetch }) => {
           <option value="All">All Categories</option>
           <option value="PolicyChange">Policy Changes (Publish / Rollback)</option>
           <option value="PolicyEvaluation">Policy Evaluations (/can, /permissions, /explain)</option>
-          <option value="RoleGrant">Role & Temporary JIT Grants</option>
+          <option value="RoleGrant">Role &amp; Temporary JIT Grants</option>
         </select>
 
         <select
@@ -133,7 +134,7 @@ export const GlobalAuditTrailView: React.FC<Props> = ({ apps, apiFetch }) => {
               <th className="px-4 py-2.5">Application</th>
               <th className="px-4 py-2.5">Category</th>
               <th className="px-4 py-2.5">Actor / Principal</th>
-              <th className="px-4 py-2.5">Details & Determining Policies</th>
+              <th className="px-4 py-2.5">Details &amp; Determining Policies</th>
               <th className="px-4 py-2.5">Outcome</th>
               <th className="px-4 py-2.5 text-right">Latency</th>
             </tr>
@@ -197,7 +198,9 @@ export const GlobalAuditTrailView: React.FC<Props> = ({ apps, apiFetch }) => {
             {events.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
-                  No audit events match the current filter criteria.
+                  {apps.length === 0
+                    ? `No audit events for ${orgName} yet. Register an application to start recording entity audit logs.`
+                    : `No audit events in ${orgName} match the current filter criteria.`}
                 </td>
               </tr>
             )}

@@ -19,7 +19,7 @@ import {
   LogOut,
   Shield
 } from "lucide-react";
-import { GlobalAuditTrailView } from "./components/GlobalAuditTrailView";
+import { OrgAuditTrailView } from "./components/OrgAuditTrailView";
 import { SystemHealthDashboardView } from "./components/SystemHealthDashboardView";
 import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
 import { AppApiKeysTab } from "./components/AppApiKeysTab";
@@ -281,7 +281,7 @@ export const App: React.FC = () => {
                     section === "audit" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
                   }`}
                 >
-                  <ClipboardList className="w-3.5 h-3.5" /> Global Audit Trail
+                  <ClipboardList className="w-3.5 h-3.5" /> Audit Trail
                 </button>
                 <button
                   onClick={() => setSection("health")}
@@ -341,7 +341,7 @@ export const App: React.FC = () => {
       {section === "org" && isAdmin ? (
         <OrganizationView apps={apps} apiFetch={apiFetch} />
       ) : section === "audit" && isAdmin ? (
-        <GlobalAuditTrailView apps={apps} apiFetch={apiFetch} />
+        <OrgAuditTrailView orgName={currentUser?.orgName ?? "Organization"} apps={apps} apiFetch={apiFetch} />
       ) : section === "health" && isAdmin ? (
         <SystemHealthDashboardView apiFetch={apiFetch} />
       ) : (
