@@ -65,6 +65,12 @@ const config: Config = {
         },
         {
           type: 'docSidebar',
+          sidebarId: 'sdkSidebar',
+          label: 'SDKs',
+          position: 'left',
+        },
+        {
+          type: 'docSidebar',
           sidebarId: 'adminSidebar',
           label: 'Cloud Admin Guide',
           position: 'left',

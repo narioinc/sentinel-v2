@@ -1,0 +1,26 @@
+{
+  "name": "@sentinel-authz/sdk",
+  "version": "2.0.0",
+  "description": "Official Node.js / TypeScript SDK for Sentinel v2 Authorization Platform with dual HTTP & gRPC transport parity and App API Key authentication.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/client.test.mjs"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.12.5",
+    "@grpc/proto-loader": "^0.7.13"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.2"
+  }
+}

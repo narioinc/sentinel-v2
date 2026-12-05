@@ -1,14 +1,91 @@
 syntax = "proto3";
 
 option csharp_namespace = "Platform.Authz.Contracts.Grpc";
+option java_multiple_files = true;
+option java_package = "io.sentinel.authz.grpc";
 
 package platform.authz.v1;
 
+// ============================================================================
+// 0. Backward-Compatible Legacy Service (delegates to AuthzDataPlane)
+// ============================================================================
 service InternalAuthz {
   rpc CheckCan (GrpcCanRequest) returns (GrpcCanResponse);
   rpc CheckCanBatch (GrpcCanBatchRequest) returns (GrpcCanBatchResponse);
 }
 
+// ============================================================================
+// 1. Data Plane Service (Hot Path — Strongly Typed Protobuf)
+// ============================================================================
+service AuthzDataPlane {
+  rpc CheckCan (DataPlaneCanRequest) returns (DataPlaneCanResponse);
+  rpc CheckCanBatch (DataPlaneCanBatchRequest) returns (DataPlaneCanBatchResponse);
+  rpc GetPermissions (DataPlanePermissionsRequest) returns (DataPlanePermissionsResponse);
+  rpc ExplainDecision (DataPlaneExplainRequest) returns (DataPlaneExplainResponse);
+}
+
+// ============================================================================
+// 2. Stateless Policy Playground Service
+// ============================================================================
+service AuthzPlayground {
+  rpc Evaluate (JsonRpcRequest) returns (JsonRpcResponse);
+  rpc Generate (JsonRpcRequest) returns (JsonRpcResponse);
+}
+
+// ============================================================================
+// 3. Per-Application Control Plane Service (1:1 Parity with /api/v1/apps/{appId}/*)
+// ============================================================================
+service AuthzControlPlane {
+  // Policies & Bundles
+  rpc ListPolicies (AppScopedRequest) returns (JsonRpcResponse);
+  rpc CreatePolicy (AppJsonRequest) returns (JsonRpcResponse);
+  rpc PublishPolicyBundle (PolicyScopedJsonRequest) returns (JsonRpcResponse);
+  rpc ListPolicyVersions (PolicyScopedRequest) returns (JsonRpcResponse);
+  rpc GetPolicyVersion (PolicyVersionRequest) returns (JsonRpcResponse);
+  rpc ActivatePolicyVersion (PolicyVersionJsonRequest) returns (JsonRpcResponse);
+  rpc ListPolicyActivations (ListActivationsRequest) returns (JsonRpcResponse);
+  rpc GeneratePolicy (AppJsonRequest) returns (JsonRpcResponse);
+
+  // App Sub-Tenants (N:1 Policy Profiles)
+  rpc ListTenants (AppScopedRequest) returns (JsonRpcResponse);
+  rpc RegisterTenant (AppJsonRequest) returns (JsonRpcResponse);
+  rpc AssignTenantPolicy (TenantScopedJsonRequest) returns (JsonRpcResponse);
+
+  // PIP Entities & M2M Service Principals
+  rpc SyncEntities (AppJsonRequest) returns (JsonRpcResponse);
+  rpc ListEntities (ListEntitiesRequest) returns (JsonRpcResponse);
+  rpc RegisterServicePrincipal (AppJsonRequest) returns (JsonRpcResponse);
+  rpc ListM2mClients (AppScopedRequest) returns (JsonRpcResponse);
+
+  // Permanent & Temporary JIT Role Grants
+  rpc ListRoleGrants (TenantFilterRequest) returns (JsonRpcResponse);
+  rpc GrantPermanentRole (PrincipalScopedJsonRequest) returns (JsonRpcResponse);
+  rpc GrantTemporaryRole (PrincipalScopedJsonRequest) returns (JsonRpcResponse);
+  rpc RevokeRoleGrant (RevokeRoleGrantRequest) returns (BoolRpcResponse);
+
+  // Application Audit Trail
+  rpc QueryAppAuditTrail (AuditQueryRequest) returns (JsonRpcResponse);
+
+  // Scoped App API Keys & Fine-Grained Key Policies
+  rpc ListAppApiKeys (AppScopedRequest) returns (JsonRpcResponse);
+  rpc CreateAppApiKey (AppJsonRequest) returns (JsonRpcResponse);
+  rpc UpdateAppApiKeyPolicy (ApiKeyScopedJsonRequest) returns (JsonRpcResponse);
+  rpc RevokeAppApiKey (ApiKeyScopedRequest) returns (BoolRpcResponse);
+}
+
+// ============================================================================
+// 4. Platform Admin Service (Platform.Admin Only — 1:1 Parity with /api/v1/admin/*)
+// ============================================================================
+service AuthzAdmin {
+  rpc ListApps (EmptyRpcRequest) returns (JsonRpcResponse);
+  rpc RegisterApp (JsonRpcRequest) returns (JsonRpcResponse);
+  rpc QueryGlobalAuditTrail (AuditQueryRequest) returns (JsonRpcResponse);
+  rpc GetSystemHealth (EmptyRpcRequest) returns (JsonRpcResponse);
+}
+
+// ============================================================================
+// Legacy InternalAuthz Messages
+// ============================================================================
 message GrpcEntityRef {
   string type = 1;
   string id = 2;
@@ -21,6 +98,7 @@ message GrpcCanRequest {
   GrpcEntityRef resource = 4;
   string context_json = 5;
   string transient_resource_attrs_json = 6;
+  string tenant_id = 7;
 }
 
 message GrpcCanResponse {
@@ -42,6 +120,7 @@ message GrpcCanBatchRequest {
   GrpcEntityRef principal = 2;
   string context_json = 3;
   repeated GrpcCanBatchItem items = 4;
+  string tenant_id = 5;
 }
 
 message GrpcCanBatchItemResult {
@@ -54,4 +133,212 @@ message GrpcCanBatchResponse {
   int64 policy_version = 1;
   repeated GrpcCanBatchItemResult results = 2;
   double evaluation_duration_ms = 3;
+}
+
+// ============================================================================
+// AuthzDataPlane Messages (Full Parity with REST Can/Batch/Permissions/Explain)
+// ============================================================================
+message PrincipalInput {
+  string type = 1;
+  string id = 2;
+  repeated string roles = 3;
+  string attributes_json = 4;
+}
+
+message ResourceInput {
+  string type = 1;
+  string id = 2;
+  repeated GrpcEntityRef parents = 3;
+  string attributes_json = 4;
+}
+
+message DataPlaneCanRequest {
+  string app_id = 1;
+  PrincipalInput principal = 2;
+  string action = 3;
+  ResourceInput resource = 4;
+  string context_json = 5;
+  string additional_entities_json = 6;
+  string tenant_id = 7;
+}
+
+message DataPlaneCanResponse {
+  bool allowed = 1;
+  string decision = 2;
+  int64 policy_version = 3;
+  repeated string determining_policies = 4;
+  repeated string errors = 5;
+  double evaluation_duration_ms = 6;
+  string policy_id = 7;
+}
+
+message DataPlaneCanBatchItem {
+  string correlation_id = 1;
+  string action = 2;
+  ResourceInput resource = 3;
+}
+
+message DataPlaneCanBatchRequest {
+  string app_id = 1;
+  PrincipalInput principal = 2;
+  repeated DataPlaneCanBatchItem items = 3;
+  string context_json = 4;
+  string additional_entities_json = 5;
+  string tenant_id = 6;
+}
+
+message DataPlaneCanBatchItemResult {
+  string correlation_id = 1;
+  bool allowed = 2;
+  string decision = 3;
+  repeated string determining_policies = 4;
+  repeated string errors = 5;
+}
+
+message DataPlaneCanBatchResponse {
+  int64 policy_version = 1;
+  repeated DataPlaneCanBatchItemResult results = 2;
+  double evaluation_duration_ms = 3;
+  string policy_id = 4;
+}
+
+message DataPlanePermissionsRequest {
+  string app_id = 1;
+  PrincipalInput principal = 2;
+  ResourceInput resource = 3;
+  repeated string candidate_actions = 4;
+  string context_json = 5;
+  string additional_entities_json = 6;
+  string tenant_id = 7;
+}
+
+message DataPlanePermissionsResponse {
+  int64 policy_version = 1;
+  repeated string allowed_actions = 2;
+  repeated string denied_actions = 3;
+  double evaluation_duration_ms = 4;
+  string policy_id = 5;
+}
+
+message DataPlaneExplainRequest {
+  string app_id = 1;
+  PrincipalInput principal = 2;
+  string action = 3;
+  ResourceInput resource = 4;
+  string context_json = 5;
+  string additional_entities_json = 6;
+  string tenant_id = 7;
+}
+
+message DataPlaneExplainResponse {
+  bool allowed = 1;
+  string decision = 2;
+  int64 policy_version = 3;
+  string explain_json = 4; // Full ExplainResponse JSON including AST decision tree
+}
+
+// ============================================================================
+// Control Plane / Admin / Playground Envelope Messages
+// ============================================================================
+message EmptyRpcRequest {}
+
+message JsonRpcRequest {
+  string payload_json = 1;
+}
+
+message JsonRpcResponse {
+  string payload_json = 1;
+}
+
+message BoolRpcResponse {
+  bool success = 1;
+}
+
+message AppScopedRequest {
+  string app_id = 1;
+}
+
+message AppJsonRequest {
+  string app_id = 1;
+  string payload_json = 2;
+}
+
+message PolicyScopedRequest {
+  string app_id = 1;
+  string policy_id = 2;
+}
+
+message PolicyScopedJsonRequest {
+  string app_id = 1;
+  string policy_id = 2;
+  string payload_json = 3;
+}
+
+message PolicyVersionRequest {
+  string app_id = 1;
+  string policy_id = 2;
+  int64 version = 3;
+}
+
+message PolicyVersionJsonRequest {
+  string app_id = 1;
+  string policy_id = 2;
+  int64 version = 3;
+  string payload_json = 4;
+}
+
+message ListActivationsRequest {
+  string app_id = 1;
+  string policy_id = 2;
+}
+
+message TenantScopedJsonRequest {
+  string app_id = 1;
+  string tenant_id = 2;
+  string payload_json = 3;
+}
+
+message TenantFilterRequest {
+  string app_id = 1;
+  string tenant_id = 2;
+}
+
+message ListEntitiesRequest {
+  string app_id = 1;
+  string entity_type = 2;
+  string tenant_id = 3;
+}
+
+message PrincipalScopedJsonRequest {
+  string app_id = 1;
+  string principal_type = 2;
+  string principal_id = 3;
+  string payload_json = 4;
+}
+
+message RevokeRoleGrantRequest {
+  string app_id = 1;
+  string principal_type = 2;
+  string principal_id = 3;
+  string grant_id = 4;
+}
+
+message AuditQueryRequest {
+  string app_id = 1;
+  string tenant_id = 2;
+  string category = 3;
+  string outcome = 4;
+  string search = 5;
+  int32 limit = 6;
+}
+
+message ApiKeyScopedRequest {
+  string app_id = 1;
+  string key_id = 2;
+}
+
+message ApiKeyScopedJsonRequest {
+  string app_id = 1;
+  string key_id = 2;
+  string payload_json = 3;
 }

@@ -37,7 +37,7 @@ bool enableControlPlane = serverRole.Equals("All", StringComparison.OrdinalIgnor
 builder.Services.AddAuthzPlatformCore(builder.Configuration);
 builder.Services.AddSingleton<ReadinessGate>();
 builder.Services.AddHostedService<StartupWarmupHostedService>();
-builder.Services.AddGrpc();
+builder.Services.AddGrpc(opts => opts.Interceptors.Add<GrpcAuthAndErrorInterceptor>());
 builder.Services.AddGrpcReflection();
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
@@ -134,15 +134,22 @@ if (enableDocs)
 }
 
 if (enableControlPlane)
+{
     app.MapControlPlaneEndpoints();
+    app.MapGrpcService<AuthzControlPlaneGrpcService>();
+    app.MapGrpcService<AuthzAdminGrpcService>();
+}
 
 if (enableDataPlane)
 {
     app.MapDataPlaneEndpoints();
     app.MapGrpcService<AuthzGrpcService>();
-    if (enableDocs)
-        app.MapGrpcReflectionService();
+    app.MapGrpcService<AuthzDataPlaneGrpcService>();
+    app.MapGrpcService<AuthzPlaygroundGrpcService>();
 }
+
+if (enableDocs && (enableDataPlane || enableControlPlane))
+    app.MapGrpcReflectionService();
 
 app.Run();
 return 0;

@@ -1,0 +1,107 @@
+using System.Net;
+using Grpc.Core;
+
+namespace Sentinel.Authz.Sdk;
+
+public enum SentinelTransport
+{
+    Http,
+    Grpc
+}
+
+/// <summary>
+/// Configuration options for <see cref="SentinelClient"/>.
+/// Switch between HTTP and gRPC by changing <see cref="Transport"/> — zero call-site changes required.
+/// </summary>
+public sealed class SentinelClientOptions
+{
+    /// <summary>Base HTTP endpoint (e.g. "https://authz.internal:8080").</summary>
+    public string Endpoint { get; set; } = "http://localhost:8080";
+
+    /// <summary>Optional dedicated gRPC HTTP/2 endpoint (defaults to <see cref="Endpoint"/> when omitted).</summary>
+    public string? GrpcEndpoint { get; set; }
+
+    /// <summary>Transport protocol: <see cref="SentinelTransport.Http"/> or <see cref="SentinelTransport.Grpc"/>.</summary>
+    public SentinelTransport Transport { get; set; } = SentinelTransport.Http;
+
+    /// <summary>Default application ID used when calls omit an explicit appId override.</summary>
+    public string? DefaultAppId { get; set; }
+
+    /// <summary>
+    /// Scoped App API Key (<c>snt_live_...</c>) sent via <c>X-Api-Key</c> (HTTP) or <c>x-api-key</c> (gRPC).
+    /// Primary recommended authentication credential for SDK-to-service calls.
+    /// </summary>
+    public string? ApiKey { get; set; }
+
+    /// <summary>Optional dynamic OIDC/JWT bearer token provider.</summary>
+    public Func<CancellationToken, Task<string>>? BearerTokenProvider { get; set; }
+
+    /// <summary>Optional Platform Administrator key (<c>X-Platform-Admin-Key</c>) for admin operations.</summary>
+    public string? PlatformAdminKey { get; set; }
+
+    /// <summary>Optional OAuth M2M Client ID header (<c>X-OAuth-Client-Id</c>) for peer-app M2M checks.</summary>
+    public string? OAuthClientId { get; set; }
+
+    /// <summary>Per-request timeout (default: 5 seconds).</summary>
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Optional custom <see cref="HttpMessageHandler"/> (useful for testing or custom TLS/mTLS).</summary>
+    public HttpMessageHandler? HttpMessageHandler { get; set; }
+}
+
+public sealed record StoredEntityDto(
+    string AppId,
+    string EntityType,
+    string EntityId,
+    string? TenantId,
+    IReadOnlyList<string> Parents,
+    string AttributesJson,
+    DateTimeOffset UpdatedAtUtc);
+
+public sealed record M2mClientSummaryDto(
+    string AppId,
+    string OAuthClientId,
+    string PrincipalType,
+    string PrincipalId,
+    string Description,
+    bool Enabled,
+    DateTimeOffset CreatedAtUtc);
+
+public class SentinelException(string message, int? statusCode = null, Exception? inner = null)
+    : Exception(message, inner)
+{
+    public int? StatusCode { get; } = statusCode;
+}
+
+public sealed class SentinelValidationException(string message, Exception? inner = null)
+    : SentinelException(message, 422, inner);
+
+public sealed class SentinelUnauthorizedException(string message, Exception? inner = null)
+    : SentinelException(message, 401, inner);
+
+public sealed class SentinelForbiddenException(string message, Exception? inner = null)
+    : SentinelException(message, 403, inner);
+
+public sealed class SentinelNotFoundException(string message, Exception? inner = null)
+    : SentinelException(message, 404, inner);
+
+internal static class SentinelErrorMapper
+{
+    public static SentinelException FromHttp(HttpStatusCode status, string body) => status switch
+    {
+        HttpStatusCode.Unauthorized => new SentinelUnauthorizedException(body),
+        HttpStatusCode.Forbidden => new SentinelForbiddenException(body),
+        HttpStatusCode.NotFound => new SentinelNotFoundException(body),
+        HttpStatusCode.UnprocessableEntity or HttpStatusCode.BadRequest => new SentinelValidationException(body),
+        _ => new SentinelException($"Sentinel HTTP error {(int)status}: {body}", (int)status)
+    };
+
+    public static SentinelException FromGrpc(RpcException ex) => ex.StatusCode switch
+    {
+        StatusCode.Unauthenticated => new SentinelUnauthorizedException(ex.Status.Detail, ex),
+        StatusCode.PermissionDenied => new SentinelForbiddenException(ex.Status.Detail, ex),
+        StatusCode.NotFound => new SentinelNotFoundException(ex.Status.Detail, ex),
+        StatusCode.InvalidArgument => new SentinelValidationException(ex.Status.Detail, ex),
+        _ => new SentinelException($"Sentinel gRPC error {ex.StatusCode}: {ex.Status.Detail}", (int)ex.StatusCode, ex)
+    };
+}

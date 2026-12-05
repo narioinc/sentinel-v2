@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinel-authz-sdk"
+version = "2.0.0"
+description = "Official Python SDK for Sentinel v2 Authorization Platform with dual HTTP & gRPC transport parity and App API Key authentication."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+grpc = ["grpcio>=1.68.0", "protobuf>=5.28.0"]
+dev = ["pytest>=8.0.0", "grpcio-tools>=1.68.0"]

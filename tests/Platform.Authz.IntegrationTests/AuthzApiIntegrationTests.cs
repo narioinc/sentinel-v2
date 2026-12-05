@@ -1,7 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
+using Grpc.Core;
+using Grpc.Net.Client;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Platform.Authz.Contracts.Dtos;
+using Platform.Authz.Contracts.Grpc;
+using Sentinel.Authz.Sdk;
 using Xunit;
 
 namespace Platform.Authz.IntegrationTests;
@@ -321,5 +325,132 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
 
         var afterRevokeResp = await sdkClient.GetAsync("/api/v1/apps/app_global_corp_hierarchy/policies");
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevokeResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task GrpcParity_AllServices_And_XApiKey_FineGrainedPolicy_Work()
+    {
+        using var adminHttp = _factory.CreateClient();
+        adminHttp.DefaultRequestHeaders.Add("X-Platform-Admin-Key", _ephemeralAdminKey);
+
+        // Create a scoped API key via HTTP for gRPC testing
+        var keyResp = await adminHttp.PostAsJsonAsync(
+            "/api/v1/apps/app_global_corp_hierarchy/api-keys",
+            new CreateAppKeyRequest(
+                Name: "grpc-parity-key",
+                LifetimeMinutes: 60,
+                Policy: new AppKeyPolicyDto([
+                    new AppKeyPolicyStatementDto("Allow", ["authorize"], ["check", "explain"]),
+                    new AppKeyPolicyStatementDto("Allow", ["policies"], ["read"]),
+                    new AppKeyPolicyStatementDto("Deny", ["tenants"], ["*"])
+                ])));
+        Assert.Equal(HttpStatusCode.Created, keyResp.StatusCode);
+        var createdKey = (await keyResp.Content.ReadFromJsonAsync<CreateAppKeyResponse>())!;
+
+        // Connect gRPC channel over TestServer HttpHandler
+        using var channel = GrpcChannel.ForAddress(
+            _factory.Server.BaseAddress,
+            new GrpcChannelOptions { HttpHandler = _factory.Server.CreateHandler() });
+
+        var apiKeyMeta = new Metadata { { "x-api-key", createdKey.PlainTextKey } };
+        var adminMeta = new Metadata { { "x-platform-admin-key", _ephemeralAdminKey } };
+
+        // 1. AuthzDataPlane: CheckCan + GetPermissions + ExplainDecision via x-api-key
+        var dataPlane = new AuthzDataPlane.AuthzDataPlaneClient(channel);
+        var canReply = await dataPlane.CheckCanAsync(new DataPlaneCanRequest
+        {
+            AppId = "app_global_corp_hierarchy",
+            Principal = new PrincipalInput { Type = "User", Id = "ceo_elena" },
+            Action = "View",
+            Resource = new ResourceInput { Type = "Document", Id = "doc_global_strategy" }
+        }, apiKeyMeta);
+        Assert.True(canReply.Allowed);
+        Assert.Equal("Allow", canReply.Decision);
+
+        var permsReply = await dataPlane.GetPermissionsAsync(new DataPlanePermissionsRequest
+        {
+            AppId = "app_global_corp_hierarchy",
+            Principal = new PrincipalInput { Type = "User", Id = "ceo_elena" },
+            Resource = new ResourceInput { Type = "Document", Id = "doc_global_strategy" }
+        }, apiKeyMeta);
+        Assert.Contains("View", permsReply.AllowedActions);
+
+        var explainReply = await dataPlane.ExplainDecisionAsync(new DataPlaneExplainRequest
+        {
+            AppId = "app_global_corp_hierarchy",
+            Principal = new PrincipalInput { Type = "User", Id = "ceo_elena" },
+            Action = "View",
+            Resource = new ResourceInput { Type = "Document", Id = "doc_global_strategy" }
+        }, apiKeyMeta);
+        Assert.True(explainReply.Allowed);
+        Assert.Contains("decisionTree", explainReply.ExplainJson, StringComparison.OrdinalIgnoreCase);
+
+        // 2. AuthzControlPlane: policies:read allowed, tenants:read denied (PermissionDenied)
+        var controlPlane = new AuthzControlPlane.AuthzControlPlaneClient(channel);
+        var policiesReply = await controlPlane.ListPoliciesAsync(
+            new AppScopedRequest { AppId = "app_global_corp_hierarchy" }, apiKeyMeta);
+        Assert.Contains("default", policiesReply.PayloadJson);
+
+        var deniedEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await controlPlane.ListTenantsAsync(
+                new AppScopedRequest { AppId = "app_global_corp_hierarchy" }, apiKeyMeta));
+        Assert.Equal(StatusCode.PermissionDenied, deniedEx.StatusCode);
+
+        // 3. AuthzAdmin: ListApps & GetSystemHealth via Platform Admin metadata
+        var adminGrpc = new AuthzAdmin.AuthzAdminClient(channel);
+        var appsReply = await adminGrpc.ListAppsAsync(new EmptyRpcRequest(), adminMeta);
+        Assert.Contains("app_global_corp_hierarchy", appsReply.PayloadJson);
+
+        var healthReply = await adminGrpc.GetSystemHealthAsync(new EmptyRpcRequest(), adminMeta);
+        Assert.Contains("components", healthReply.PayloadJson, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(SentinelTransport.Http)]
+    [InlineData(SentinelTransport.Grpc)]
+    public async Task DotNetSdk_Works_Identically_Over_Http_And_Grpc_With_ApiKey(SentinelTransport transport)
+    {
+        using var adminSdk = new SentinelClient(new SentinelClientOptions
+        {
+            Endpoint = _factory.Server.BaseAddress.ToString(),
+            Transport = transport,
+            DefaultAppId = "app_global_corp_hierarchy",
+            PlatformAdminKey = _ephemeralAdminKey,
+            HttpMessageHandler = _factory.Server.CreateHandler()
+        });
+
+        var createdKey = await adminSdk.ApiKeys.CreateAsync(new CreateAppKeyRequest(
+            Name: $"sdk-{transport}-key",
+            LifetimeMinutes: 60,
+            Policy: new AppKeyPolicyDto([
+                new AppKeyPolicyStatementDto("Allow", ["authorize"], ["check", "explain"]),
+                new AppKeyPolicyStatementDto("Allow", ["policies"], ["read"])
+            ])));
+        Assert.StartsWith("snt_live_", createdKey.PlainTextKey);
+
+        using var appSdk = new SentinelClient(new SentinelClientOptions
+        {
+            Endpoint = _factory.Server.BaseAddress.ToString(),
+            Transport = transport,
+            DefaultAppId = "app_global_corp_hierarchy",
+            ApiKey = createdKey.PlainTextKey,
+            HttpMessageHandler = _factory.Server.CreateHandler()
+        });
+
+        var canRes = await appSdk.Authz.CanAsync(new CanRequest(
+            new PrincipalCheckInputDto("User", "ceo_elena"),
+            "View",
+            new ResourceCheckInputDto("Document", "doc_global_strategy")));
+        Assert.True(canRes.Allowed);
+
+        var policies = await appSdk.Policies.ListAsync();
+        Assert.NotEmpty(policies);
+
+        // Tenants not permitted by key policy -> standardized SentinelForbiddenException on BOTH HTTP and gRPC!
+        await Assert.ThrowsAsync<SentinelForbiddenException>(() => appSdk.Tenants.ListAsync());
+
+        // Revoke key via admin SDK
+        Assert.True(await adminSdk.ApiKeys.RevokeAsync(createdKey.Metadata.KeyId));
+        await Assert.ThrowsAsync<SentinelUnauthorizedException>(() => appSdk.Policies.ListAsync());
     }
 }

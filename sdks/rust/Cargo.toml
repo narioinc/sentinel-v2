@@ -1,0 +1,18 @@
+[package]
+name = "sentinel-authz-sdk"
+version = "2.0.0"
+edition = "2021"
+description = "Official Rust SDK for Sentinel v2 Authorization Platform with dual HTTP & gRPC transport parity and App API Key authentication."
+
+[dependencies]
+prost = "0.13"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.42", features = ["rt-multi-thread", "macros", "time"] }
+tonic = "0.12"
+
+[build-dependencies]
+protoc-bin-vendored = "3.1"
+tonic-build = "0.12"

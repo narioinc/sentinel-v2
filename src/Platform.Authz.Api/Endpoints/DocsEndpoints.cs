@@ -20,34 +20,22 @@ public static class DocsEndpoints
         app.MapGet("/grpc-docs/schema.json", () => Results.Ok(new
         {
             package = "platform.authz.v1",
-            service = "platform.authz.v1.InternalAuthz",
+            services = new[]
+            {
+                "platform.authz.v1.AuthzDataPlane",
+                "platform.authz.v1.AuthzControlPlane",
+                "platform.authz.v1.AuthzAdmin",
+                "platform.authz.v1.AuthzPlayground",
+                "platform.authz.v1.InternalAuthz"
+            },
             serverRole,
             grpcPort = 8081,
             reflectionEnabled = true,
             protoDownloadUrl = "/grpc-docs/authz.proto",
             restSwaggerUrl = "/swagger",
             restOpenApiUrl = "/openapi/v1.json",
-            methods = new object[]
-            {
-                new
-                {
-                    name = "CheckCan",
-                    fullName = "platform.authz.v1.InternalAuthz/CheckCan",
-                    requestType = "GrpcCanRequest",
-                    responseType = "GrpcCanResponse",
-                    streaming = "Unary",
-                    description = "Evaluates a single authorization decision against the active Cedar policy bundle."
-                },
-                new
-                {
-                    name = "CheckCanBatch",
-                    fullName = "platform.authz.v1.InternalAuthz/CheckCanBatch",
-                    requestType = "GrpcCanBatchRequest",
-                    responseType = "GrpcCanBatchResponse",
-                    streaming = "Unary",
-                    description = "Evaluates a batch of correlated authorization items for one principal in a single RPC."
-                }
-            }
+            totalParityOperations = 34,
+            authMetadataHeaders = new[] { "x-api-key", "authorization", "x-platform-admin-key", "x-app-id", "x-oauth-client-id" }
         }))
         .AllowAnonymous()
         .WithName("GetGrpcDocsSchema")

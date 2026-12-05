@@ -65,6 +65,21 @@ const sidebars: SidebarsConfig = {
       ],
     },
   ],
+  sdkSidebar: [
+    {
+      type: 'category',
+      label: 'Client SDKs (HTTP & gRPC)',
+      collapsed: false,
+      items: [
+        'sdks/overview',
+        'sdks/dotnet',
+        'sdks/java',
+        'sdks/nodejs',
+        'sdks/python',
+        'sdks/rust',
+      ],
+    },
+  ],
 };
 
 export default sidebars;

@@ -65,3 +65,10 @@ docs-site/build/
 docs-site/.docusaurus/
 TestResults/
 coverage/
+
+# SDK build artifacts
+sdks/**/node_modules/
+sdks/**/dist/
+sdks/**/target/
+sdks/**/__pycache__/
+sdks/**/*.pyc
