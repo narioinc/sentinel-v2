@@ -28,6 +28,17 @@ if (args.Length > 0 && args[0] == "--healthcheck")
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Explicitly enable HTTP/2 (h2c) on port 8081 for plaintext gRPC in containers/Kubernetes
+builder.WebHost.ConfigureKestrel((context, options) =>
+{
+    var urls = context.Configuration["ASPNETCORE_URLS"];
+    if (!string.IsNullOrWhiteSpace(urls) && urls.Contains(":8081", StringComparison.Ordinal))
+    {
+        options.ListenAnyIP(8080, lo => lo.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1AndHttp2);
+        options.ListenAnyIP(8081, lo => lo.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http2);
+    }
+});
+
 var serverRole = builder.Configuration["AUTHZ_SERVER_ROLE"] ?? "All"; // "All" | "DataPlane" | "ControlPlane"
 bool enableDataPlane = serverRole.Equals("All", StringComparison.OrdinalIgnoreCase) ||
                        serverRole.Equals("DataPlane", StringComparison.OrdinalIgnoreCase);
