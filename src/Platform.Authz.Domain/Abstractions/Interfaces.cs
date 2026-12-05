@@ -9,6 +9,8 @@ public sealed class AuthzValidationException(string message, IReadOnlyList<strin
     public IReadOnlyList<string> Errors { get; } = errors ?? [message];
 }
 
+public sealed class CrossOrgAccessException(string message) : Exception(message);
+
 public sealed record CompiledBundleSummary(
     string Namespace,
     string NormalizedSchemaJson,

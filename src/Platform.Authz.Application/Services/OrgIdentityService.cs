@@ -373,23 +373,30 @@ public sealed class OrgIdentityService(
             CreatedAtUtc: now,
             LastLoginAtUtc: null);
 
-        await store.UpsertUserAsync(user, ct);
-
         var assignedApps = req.AssignedAppIds ?? [];
         var assignedPols = role == "Developer"
-            ? (req.AssignedAccessPolicyIds is { Count: > 0 } ? req.AssignedAccessPolicyIds : [DefaultDeveloperAccessPolicyId])
+            ? (req.AssignedAccessPolicyIds is { Count: > 0 } ? req.AssignedAccessPolicyIds : [GetDefaultAccessPolicyIdForOrg(org.OrgId)])
             : [];
 
+        await EnsureAccessPoliciesBelongToOrgAsync(org.OrgId, assignedPols, ct);
+
+        await store.UpsertUserAsync(user, ct);
         await store.SetUserAppIdsAsync(user.UserId, assignedApps, actor, ct);
         await store.SetUserAccessPolicyIdsAsync(user.UserId, assignedPols, actor, ct);
 
         return ToOrgUserDto(user, assignedApps, assignedPols);
     }
 
-    public async Task<OrgUserDto> UpdateUserAsync(string userId, UpdateOrgUserRequest req, string actor, CancellationToken ct = default)
+    public async Task<OrgUserDto> UpdateUserAsync(string userId, UpdateOrgUserRequest req, string actor, CancellationToken ct = default, string? callerOrgId = null)
     {
         var user = await store.GetUserByIdAsync(userId, ct)
             ?? throw new KeyNotFoundException($"User '{userId}' not found.");
+
+        if (!string.IsNullOrWhiteSpace(callerOrgId) && !string.Equals(user.OrgId, callerOrgId.Trim(), StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"User '{userId}' does not belong to your organization.");
+
+        if (req.AssignedAccessPolicyIds is not null)
+            await EnsureAccessPoliciesBelongToOrgAsync(user.OrgId, req.AssignedAccessPolicyIds, ct);
 
         var nextRole = req.Role is not null ? NormalizeRole(req.Role) : user.Role;
         var nextStatus = req.Status is not null
@@ -423,9 +430,12 @@ public sealed class OrgIdentityService(
         return ToOrgUserDto(updated, apps, pols);
     }
 
-    public async Task ResetUserTwoFactorAsync(string userId, CancellationToken ct = default)
+    public async Task ResetUserTwoFactorAsync(string userId, CancellationToken ct = default, string? callerOrgId = null)
     {
         var user = await store.GetUserByIdAsync(userId, ct) ?? throw new KeyNotFoundException($"User '{userId}' not found.");
+        if (!string.IsNullOrWhiteSpace(callerOrgId) && !string.Equals(user.OrgId, callerOrgId.Trim(), StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"User '{userId}' does not belong to your organization.");
+
         await store.UpsertUserAsync(user with
         {
             TotpEnabled = false,
@@ -457,11 +467,15 @@ public sealed class OrgIdentityService(
             throw new AuthzValidationException("accessPolicyId and displayName are required.");
 
         var normalized = AppKeyPolicyEvaluator.ValidateAndNormalize(req.Policy);
-        var existing = await store.GetAccessPolicyAsync(req.AccessPolicyId.Trim(), ct);
+        var normalizedId = req.AccessPolicyId.Trim().ToLowerInvariant();
+        var existing = await store.GetAccessPolicyAsync(normalizedId, ct);
+        if (existing is not null && !string.Equals(existing.OrgId, org.OrgId, StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"Access Policy '{normalizedId}' belongs to another organization.");
+
         var now = clock.GetUtcNow();
 
         var record = new SentinelAccessPolicyRecord(
-            AccessPolicyId: req.AccessPolicyId.Trim().ToLowerInvariant(),
+            AccessPolicyId: normalizedId,
             OrgId: org.OrgId,
             DisplayName: req.DisplayName.Trim(),
             Description: req.Description?.Trim(),
@@ -476,10 +490,12 @@ public sealed class OrgIdentityService(
         return ToAccessPolicyDto(record, count);
     }
 
-    public async Task<bool> DeleteAccessPolicyAsync(string accessPolicyId, CancellationToken ct = default)
+    public async Task<bool> DeleteAccessPolicyAsync(string accessPolicyId, CancellationToken ct = default, string? callerOrgId = null)
     {
         var existing = await store.GetAccessPolicyAsync(accessPolicyId, ct);
         if (existing is null) return false;
+        if (!string.IsNullOrWhiteSpace(callerOrgId) && !string.Equals(existing.OrgId, callerOrgId.Trim(), StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"Access Policy '{accessPolicyId}' does not belong to your organization.");
         if (existing.IsSystemDefault)
             throw new AuthzValidationException("The system default Sentinel Access Policy cannot be deleted.");
         var assignedCount = await store.CountUsersWithAccessPolicyAsync(accessPolicyId, ct);
@@ -502,14 +518,21 @@ public sealed class OrgIdentityService(
         if (string.IsNullOrWhiteSpace(req.ProviderId) || string.IsNullOrWhiteSpace(req.IssuerUrl) || string.IsNullOrWhiteSpace(req.ClientId))
             throw new AuthzValidationException("providerId, issuerUrl, and clientId are required.");
 
-        var existing = await store.GetOidcProviderAsync(req.ProviderId.Trim(), ct);
+        var normalizedProviderId = req.ProviderId.Trim().ToLowerInvariant();
+        var existing = await store.GetOidcProviderAsync(normalizedProviderId, ct);
+        if (existing is not null && !string.Equals(existing.OrgId, org.OrgId, StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"OIDC provider '{normalizedProviderId}' belongs to another organization.");
+
+        if (req.DefaultAccessPolicyIds is { Count: > 0 })
+            await EnsureAccessPoliciesBelongToOrgAsync(org.OrgId, req.DefaultAccessPolicyIds, ct);
+
         var now = clock.GetUtcNow();
         var protectedSecret = !string.IsNullOrWhiteSpace(req.ClientSecret)
             ? crypto.ProtectSecret(req.ClientSecret.Trim())
             : existing?.ClientSecretProtected;
 
         var record = new SentinelOidcProviderRecord(
-            ProviderId: req.ProviderId.Trim().ToLowerInvariant(),
+            ProviderId: normalizedProviderId,
             OrgId: org.OrgId,
             DisplayName: string.IsNullOrWhiteSpace(req.DisplayName) ? req.ProviderId.Trim() : req.DisplayName.Trim(),
             ProviderType: string.IsNullOrWhiteSpace(req.ProviderType) ? "GenericOidc" : req.ProviderType.Trim(),
@@ -521,7 +544,7 @@ public sealed class OrgIdentityService(
             AutoProvisionUsers: req.AutoProvisionUsers,
             DefaultAppIdsJson: JsonSerializer.Serialize(req.DefaultAppIds ?? [], JsonOpts),
             DefaultAccessPolicyIdsJson: JsonSerializer.Serialize(
-                req.DefaultAccessPolicyIds is { Count: > 0 } ? req.DefaultAccessPolicyIds : [DefaultDeveloperAccessPolicyId], JsonOpts),
+                req.DefaultAccessPolicyIds is { Count: > 0 } ? req.DefaultAccessPolicyIds : [GetDefaultAccessPolicyIdForOrg(org.OrgId)], JsonOpts),
             GroupClaimName: string.IsNullOrWhiteSpace(req.GroupClaimName) ? null : req.GroupClaimName.Trim(),
             GroupMappingsJson: req.GroupMappings is not null ? JsonSerializer.Serialize(req.GroupMappings, JsonOpts) : null,
             CreatedAtUtc: existing?.CreatedAtUtc ?? now,
@@ -531,8 +554,14 @@ public sealed class OrgIdentityService(
         return ToOidcProviderDto(record);
     }
 
-    public Task<bool> DeleteOidcProviderAsync(string providerId, CancellationToken ct = default) =>
-        store.DeleteOidcProviderAsync(providerId, ct);
+    public async Task<bool> DeleteOidcProviderAsync(string providerId, CancellationToken ct = default, string? callerOrgId = null)
+    {
+        var existing = await store.GetOidcProviderAsync(providerId, ct);
+        if (existing is null) return false;
+        if (!string.IsNullOrWhiteSpace(callerOrgId) && !string.Equals(existing.OrgId, callerOrgId.Trim(), StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"OIDC provider '{providerId}' does not belong to your organization.");
+        return await store.DeleteOidcProviderAsync(providerId, ct);
+    }
 
     public async Task<(SentinelOidcProviderRecord Provider, string? ClientSecret)?> GetOidcProviderForLoginAsync(string providerId, CancellationToken ct = default)
     {
@@ -560,6 +589,9 @@ public sealed class OrgIdentityService(
 
         var user = await store.GetUserByExternalSubjectAsync(provider.ProviderId, externalSubject, ct)
                    ?? await store.GetUserByIdentifierAsync(email, ct);
+
+        if (user is not null && !string.Equals(user.OrgId, provider.OrgId, StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"Federated user '{email}' belongs to a different Sentinel organization.");
 
         if (user is null)
         {
@@ -706,6 +738,21 @@ public sealed class OrgIdentityService(
     {
         if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
             throw new AuthzValidationException("Password must be at least 8 characters long.");
+    }
+
+    private static string GetDefaultAccessPolicyIdForOrg(string orgId) =>
+        string.Equals(orgId, "org_default", StringComparison.Ordinal)
+            ? DefaultDeveloperAccessPolicyId
+            : $"{orgId}:{DefaultDeveloperAccessPolicyId}";
+
+    private async Task EnsureAccessPoliciesBelongToOrgAsync(string orgId, IReadOnlyList<string> policyIds, CancellationToken ct)
+    {
+        foreach (var pid in policyIds.Where(p => !string.IsNullOrWhiteSpace(p)))
+        {
+            var rec = await store.GetAccessPolicyAsync(pid.Trim(), ct);
+            if (rec is not null && !string.Equals(rec.OrgId, orgId, StringComparison.Ordinal))
+                throw new CrossOrgAccessException($"Access Policy '{pid}' belongs to another organization.");
+        }
     }
 
     private static string NormalizeRole(string role) =>

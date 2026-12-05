@@ -6,10 +6,13 @@ using Platform.Authz.Domain.Abstractions;
 
 namespace Platform.Authz.Api.Grpc;
 
-public sealed class AuthzGrpcService(IAuthorizationEngine engine) : InternalAuthz.InternalAuthzBase
+public sealed class AuthzGrpcService(IAuthorizationEngine engine, IAuthzStore store) : InternalAuthz.InternalAuthzBase
 {
     public override async Task<GrpcCanResponse> CheckCan(GrpcCanRequest request, ServerCallContext context)
     {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(
+            context, store, request.AppId, "authorize", "check", allowRegisteredM2m: true);
+
         var canReq = new CanRequest(
             Principal: new PrincipalCheckInputDto(request.Principal.Type, request.Principal.Id),
             Action: request.Action,
@@ -32,6 +35,9 @@ public sealed class AuthzGrpcService(IAuthorizationEngine engine) : InternalAuth
 
     public override async Task<GrpcCanBatchResponse> CheckCanBatch(GrpcCanBatchRequest request, ServerCallContext context)
     {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(
+            context, store, request.AppId, "authorize", "check", allowRegisteredM2m: true);
+
         var items = request.Items.Select(i => new CanBatchItemDto(
             i.CorrelationId,
             i.Action,

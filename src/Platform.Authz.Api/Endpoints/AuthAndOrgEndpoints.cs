@@ -260,6 +260,19 @@ public static class AuthAndOrgEndpoints
         // --- Organization, Users, Sentinel Access Policies & Federated OIDC (Admin Only) ---
         var org = app.MapGroup("/api/v1/org").RequireAuthorization("PlatformAdminOnly");
 
+        static async Task EnsureAppsBelongToOrgAsync(IAuthzStore authzStore, string? callerOrgId, IReadOnlyList<string>? appIds, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(callerOrgId) || appIds is null || appIds.Count == 0)
+                return;
+
+            foreach (var appId in appIds.Where(a => !string.IsNullOrWhiteSpace(a)))
+            {
+                var target = await authzStore.GetAppAsync(appId.Trim(), ct);
+                if (target is not null && !string.Equals(target.OrgId, callerOrgId.Trim(), StringComparison.Ordinal))
+                    throw new CrossOrgAccessException($"Application '{appId}' does not belong to your organization.");
+            }
+        }
+
         org.MapGet("/", async (ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
             Results.Ok(await orgIdentity.GetOrganizationSummaryAsync(ct, user.FindFirst("org_id")?.Value)))
             .WithName("GetOrganizationSummary");
@@ -268,19 +281,24 @@ public static class AuthAndOrgEndpoints
             Results.Ok(await orgIdentity.ListUsersAsync(ct, user.FindFirst("org_id")?.Value)))
             .WithName("ListOrganizationUsers");
 
-        org.MapPost("/users", async (CreateOrgUserRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        org.MapPost("/users", async (CreateOrgUserRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, IAuthzStore authzStore, CancellationToken ct) =>
         {
-            var created = await orgIdentity.CreateUserAsync(req, user.Identity?.Name ?? "admin", ct, user.FindFirst("org_id")?.Value);
+            var callerOrgId = user.FindFirst("org_id")?.Value;
+            await EnsureAppsBelongToOrgAsync(authzStore, callerOrgId, req.AssignedAppIds, ct);
+            var created = await orgIdentity.CreateUserAsync(req, user.Identity?.Name ?? "admin", ct, callerOrgId);
             return Results.Created($"/api/v1/org/users/{created.UserId}", created);
         }).WithName("CreateOrganizationUser");
 
-        org.MapPut("/users/{userId}", async (string userId, UpdateOrgUserRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.UpdateUserAsync(userId, req, user.Identity?.Name ?? "admin", ct)))
-            .WithName("UpdateOrganizationUser");
-
-        org.MapPost("/users/{userId}/reset-2fa", async (string userId, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        org.MapPut("/users/{userId}", async (string userId, UpdateOrgUserRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, IAuthzStore authzStore, CancellationToken ct) =>
         {
-            await orgIdentity.ResetUserTwoFactorAsync(userId, ct);
+            var callerOrgId = user.FindFirst("org_id")?.Value;
+            await EnsureAppsBelongToOrgAsync(authzStore, callerOrgId, req.AssignedAppIds, ct);
+            return Results.Ok(await orgIdentity.UpdateUserAsync(userId, req, user.Identity?.Name ?? "admin", ct, callerOrgId));
+        }).WithName("UpdateOrganizationUser");
+
+        org.MapPost("/users/{userId}/reset-2fa", async (string userId, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        {
+            await orgIdentity.ResetUserTwoFactorAsync(userId, ct, user.FindFirst("org_id")?.Value);
             return Results.NoContent();
         }).WithName("ResetUserTwoFactorAuth");
 
@@ -299,8 +317,8 @@ public static class AuthAndOrgEndpoints
             Results.Ok(await orgIdentity.UpsertAccessPolicyAsync(req with { AccessPolicyId = accessPolicyId }, user.Identity?.Name ?? "admin", ct, user.FindFirst("org_id")?.Value)))
             .WithName("UpdateSentinelAccessPolicy");
 
-        org.MapDelete("/access-policies/{accessPolicyId}", async (string accessPolicyId, OrgIdentityService orgIdentity, CancellationToken ct) =>
-            await orgIdentity.DeleteAccessPolicyAsync(accessPolicyId, ct) ? Results.NoContent() : Results.NotFound())
+        org.MapDelete("/access-policies/{accessPolicyId}", async (string accessPolicyId, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            await orgIdentity.DeleteAccessPolicyAsync(accessPolicyId, ct, user.FindFirst("org_id")?.Value) ? Results.NoContent() : Results.NotFound())
             .WithName("DeleteSentinelAccessPolicy");
 
         // Admin-managed Federated OIDC Providers (Okta, Azure B2C, AWS Cognito, etc.)
@@ -308,18 +326,23 @@ public static class AuthAndOrgEndpoints
             Results.Ok(await orgIdentity.ListOidcProvidersAsync(ct, user.FindFirst("org_id")?.Value)))
             .WithName("ListOidcProviders");
 
-        org.MapPost("/oidc-providers", async (UpsertOidcProviderRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        org.MapPost("/oidc-providers", async (UpsertOidcProviderRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, IAuthzStore authzStore, CancellationToken ct) =>
         {
-            var saved = await orgIdentity.UpsertOidcProviderAsync(req, ct, user.FindFirst("org_id")?.Value);
+            var callerOrgId = user.FindFirst("org_id")?.Value;
+            await EnsureAppsBelongToOrgAsync(authzStore, callerOrgId, req.DefaultAppIds, ct);
+            var saved = await orgIdentity.UpsertOidcProviderAsync(req, ct, callerOrgId);
             return Results.Created($"/api/v1/org/oidc-providers/{saved.ProviderId}", saved);
         }).WithName("CreateOidcProvider");
 
-        org.MapPut("/oidc-providers/{providerId}", async (string providerId, UpsertOidcProviderRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.UpsertOidcProviderAsync(req with { ProviderId = providerId }, ct, user.FindFirst("org_id")?.Value)))
-            .WithName("UpdateOidcProvider");
+        org.MapPut("/oidc-providers/{providerId}", async (string providerId, UpsertOidcProviderRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, IAuthzStore authzStore, CancellationToken ct) =>
+        {
+            var callerOrgId = user.FindFirst("org_id")?.Value;
+            await EnsureAppsBelongToOrgAsync(authzStore, callerOrgId, req.DefaultAppIds, ct);
+            return Results.Ok(await orgIdentity.UpsertOidcProviderAsync(req with { ProviderId = providerId }, ct, callerOrgId));
+        }).WithName("UpdateOidcProvider");
 
-        org.MapDelete("/oidc-providers/{providerId}", async (string providerId, OrgIdentityService orgIdentity, CancellationToken ct) =>
-            await orgIdentity.DeleteOidcProviderAsync(providerId, ct) ? Results.NoContent() : Results.NotFound())
+        org.MapDelete("/oidc-providers/{providerId}", async (string providerId, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            await orgIdentity.DeleteOidcProviderAsync(providerId, ct, user.FindFirst("org_id")?.Value) ? Results.NoContent() : Results.NotFound())
             .WithName("DeleteOidcProvider");
 
         return app;

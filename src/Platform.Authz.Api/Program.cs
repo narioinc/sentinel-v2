@@ -132,6 +132,7 @@ app.UseExceptionHandler(errApp =>
         var (status, title, errors) = ex switch
         {
             AuthzValidationException vex => (StatusCodes.Status422UnprocessableEntity, "Validation Failed", vex.Errors),
+            CrossOrgAccessException => (StatusCodes.Status403Forbidden, "Cross-Organization Access Denied", (IReadOnlyList<string>)[ex.Message]),
             UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "Unauthorized", (IReadOnlyList<string>)[ex.Message]),
             KeyNotFoundException => (StatusCodes.Status404NotFound, "Resource Not Found", (IReadOnlyList<string>)[ex.Message]),
             _ => (StatusCodes.Status500InternalServerError, "Internal Server Error", (IReadOnlyList<string>)[ex?.Message ?? "Unexpected error"])

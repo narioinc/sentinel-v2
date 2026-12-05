@@ -119,10 +119,20 @@ public static class ControlPlaneEndpoints
             .WithName("QueryOrgAuditTrail");
 
         adminObsGroup.MapGet("/health/components", async (
+            HttpContext http,
+            IAuthzStore store,
             Platform.Authz.Infrastructure.Health.SystemHealthService healthService,
             CancellationToken ct) =>
-            Results.Ok(await healthService.CollectHealthAsync(ct)))
-            .WithName("GetSystemHealthDashboard");
+        {
+            var health = await healthService.CollectHealthAsync(ct);
+            if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto authUser)
+            {
+                var orgApps = await store.ListAppsAsync(ct, authUser.OrgId);
+                health = health with { RegisteredAppsCount = orgApps.Count };
+            }
+            return Results.Ok(health);
+        })
+        .WithName("GetSystemHealthDashboard");
 
         // 2. Per-Application Policy Versioning, Rollback & AI Authoring
         var appGroup = app.MapGroup("/api/v1/apps/{appId}")

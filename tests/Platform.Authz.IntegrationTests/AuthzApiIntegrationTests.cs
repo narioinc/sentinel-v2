@@ -735,6 +735,18 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         Assert.Empty(myOrgAudit!.Events);
         Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.GetAsync("/api/v1/org/audit-trail?appId=app_brand_dam")).StatusCode);
 
+        // Cross-org mutation defenses: myorg Admin CANNOT modify sentinelmock's users, reset their 2FA,
+        // assign sentinelmock's apps, or delete/overwrite sentinelmock's access policies
+        Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.PutAsJsonAsync("/api/v1/org/users/sentinelmock", new UpdateOrgUserRequest(DisplayName: "Hijacked"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.PostAsync("/api/v1/org/users/sentinelmock/reset-2fa", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.PostAsJsonAsync("/api/v1/org/users", new CreateOrgUserRequest(
+            "myorg_dev", "dev@myorg.dev", "MyOrg Dev", "Developer", "DevPass!2026", AssignedAppIds: ["app_brand_dam"]))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.DeleteAsync("/api/v1/org/access-policies/org_sentinelmock:default-policy-developer")).StatusCode);
+
+        // System health count is scoped to caller's org (0 apps for myorg before registering its own)
+        var myOrgHealth = await myOrgClient.GetFromJsonAsync<SystemHealthDashboardDto>("/api/v1/admin/health/components");
+        Assert.Equal(0, myOrgHealth!.RegisteredAppsCount);
+
         // Creating an app under myorg makes it visible ONLY to myorg (not sentinelmock)
         var createMyApp = await myOrgClient.PostAsJsonAsync("/api/v1/admin/apps", new RegisterAppRequest("app_myorg_crm", "MyOrgCrm", "MyOrg CRM"));
         Assert.Equal(HttpStatusCode.Created, createMyApp.StatusCode);

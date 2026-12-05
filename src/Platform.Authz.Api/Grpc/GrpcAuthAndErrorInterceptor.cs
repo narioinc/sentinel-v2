@@ -35,6 +35,10 @@ public sealed class GrpcAuthAndErrorInterceptor : Interceptor
         {
             throw new RpcException(new Status(StatusCode.NotFound, ex.Message));
         }
+        catch (CrossOrgAccessException ex)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, ex.Message));
+        }
         catch (UnauthorizedAccessException ex)
         {
             throw new RpcException(new Status(StatusCode.PermissionDenied, ex.Message));
@@ -75,11 +79,37 @@ public static class GrpcAuthorizationHelper
         if (user.Identity?.IsAuthenticated != true)
             throw new RpcException(new Status(StatusCode.Unauthenticated, "Authentication required. Supply x-api-key or Bearer token."));
 
-        if (user.IsInRole("Platform.Admin"))
-            return;
-
         if (string.IsNullOrWhiteSpace(appId))
             throw new RpcException(new Status(StatusCode.InvalidArgument, "app_id is required."));
+
+        // Human UserSession path (Org Admins and Developers): enforce strict organization boundary first
+        if (string.Equals(user.Identity?.AuthenticationType, UserSessionAuthHandler.SchemeName, StringComparison.Ordinal))
+        {
+            if (httpContext.Items[UserSessionAuthHandler.UserItemKey] is not AuthenticatedUserDto authUser)
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "User session context could not be resolved."));
+
+            var targetApp = await store.GetAppAsync(appId, context.CancellationToken);
+            if (targetApp is not null && !string.Equals(targetApp.OrgId, authUser.OrgId, StringComparison.Ordinal))
+                throw new RpcException(new Status(StatusCode.PermissionDenied, $"Application '{appId}' does not belong to organization '{authUser.OrgName}'."));
+
+            if (user.IsInRole("Platform.Admin"))
+                return;
+
+            if (!authUser.AssignedAppIds.Contains(appId, StringComparer.Ordinal))
+                throw new RpcException(new Status(StatusCode.PermissionDenied, $"Developer '{authUser.UserId}' is not assigned to application '{appId}'."));
+
+            var effectiveDevResource = string.IsNullOrWhiteSpace(subResourceId) ? resource : $"{resource}/{subResourceId}";
+            var devPolicy = authUser.EffectiveAccessPolicy ?? new AppKeyPolicyDto([]);
+            var devDecision = AppKeyPolicyEvaluator.Evaluate(devPolicy, effectiveDevResource, action);
+            if (!devDecision.Allowed)
+                throw new RpcException(new Status(StatusCode.PermissionDenied, devDecision.Reason));
+
+            return;
+        }
+
+        // Global Platform.Admin (X-Platform-Admin-Key / system admin) can access any app
+        if (user.IsInRole("Platform.Admin"))
+            return;
 
         // Pluggable Authenticator / App API Key path: delegate to ISentinelCallAuthorizer (fail-closed)
         if (string.Equals(user.Identity?.AuthenticationType, ApiKeyAuthHandler.SchemeName, StringComparison.Ordinal))
@@ -137,6 +167,25 @@ public static class GrpcAuthorizationHelper
         throw new RpcException(new Status(
             StatusCode.PermissionDenied,
             $"Caller is not authorized to access application '{appId}'."));
+    }
+
+    public static void EnsurePlaygroundPermission(ServerCallContext context, string action)
+    {
+        var httpContext = context.GetHttpContext();
+        var user = httpContext.User;
+        if (user.Identity?.IsAuthenticated != true)
+            throw new RpcException(new Status(StatusCode.Unauthenticated, "Authentication required."));
+
+        if (user.IsInRole("Platform.Admin"))
+            return;
+
+        if (httpContext.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto authUser)
+        {
+            var policy = authUser.EffectiveAccessPolicy ?? new AppKeyPolicyDto([]);
+            var decision = AppKeyPolicyEvaluator.Evaluate(policy, "playground", action);
+            if (!decision.Allowed)
+                throw new RpcException(new Status(StatusCode.PermissionDenied, decision.Reason));
+        }
     }
 
     public static string GetActorName(ServerCallContext context, string fallback) =>

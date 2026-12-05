@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Grpc.Core;
+using Platform.Authz.Api.Auth;
 using Platform.Authz.Application.Services;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Contracts.Grpc;
@@ -188,6 +189,7 @@ public sealed class AuthzPlaygroundGrpcService(
 {
     public override async Task<JsonRpcResponse> Evaluate(JsonRpcRequest request, ServerCallContext context)
     {
+        GrpcAuthorizationHelper.EnsurePlaygroundPermission(context, "evaluate");
         var dto = GrpcJson.DeserializeRequired<PlaygroundEvaluateRequest>(request.PayloadJson);
         var res = await engine.EvaluatePlaygroundAsync(dto, context.CancellationToken);
         return GrpcJson.ToResponse(res);
@@ -195,6 +197,7 @@ public sealed class AuthzPlaygroundGrpcService(
 
     public override async Task<JsonRpcResponse> Generate(JsonRpcRequest request, ServerCallContext context)
     {
+        GrpcAuthorizationHelper.EnsurePlaygroundPermission(context, "generate");
         var dto = GrpcJson.DeserializeRequired<PlaygroundGenerateRequest>(request.PayloadJson);
         var res = await generator.GenerateStatelessAsync(dto, context.CancellationToken);
         return GrpcJson.ToResponse(res);
@@ -421,33 +424,79 @@ public sealed class AuthzAdminGrpcService(
     public override async Task<JsonRpcResponse> ListApps(EmptyRpcRequest request, ServerCallContext context)
     {
         GrpcAuthorizationHelper.EnsurePlatformAdmin(context);
-        return GrpcJson.ToResponse(await lifecycle.ListAppsWithSummaryAsync(context.CancellationToken));
+        var authUser = context.GetHttpContext().Items[UserSessionAuthHandler.UserItemKey] as AuthenticatedUserDto;
+        return GrpcJson.ToResponse(await lifecycle.ListAppsWithSummaryAsync(context.CancellationToken, authUser?.OrgId));
     }
 
     public override async Task<JsonRpcResponse> RegisterApp(JsonRpcRequest request, ServerCallContext context)
     {
         GrpcAuthorizationHelper.EnsurePlatformAdmin(context);
+        var authUser = context.GetHttpContext().Items[UserSessionAuthHandler.UserItemKey] as AuthenticatedUserDto;
         var dto = GrpcJson.DeserializeRequired<RegisterAppRequest>(request.PayloadJson);
-        return GrpcJson.ToResponse(await lifecycle.RegisterAppAsync(dto, context.CancellationToken));
+        return GrpcJson.ToResponse(await lifecycle.RegisterAppAsync(dto, context.CancellationToken, authUser?.OrgId));
     }
 
     public override async Task<JsonRpcResponse> QueryGlobalAuditTrail(AuditQueryRequest request, ServerCallContext context)
     {
         GrpcAuthorizationHelper.EnsurePlatformAdmin(context);
-        var res = await store.QueryAuditTrailAsync(
-            GrpcJson.NullIfEmpty(request.AppId),
-            GrpcJson.NullIfEmpty(request.Category),
-            GrpcJson.NullIfEmpty(request.Outcome),
-            GrpcJson.NullIfEmpty(request.Search),
-            request.Limit > 0 ? request.Limit : 200,
-            context.CancellationToken,
-            GrpcJson.NullIfEmpty(request.TenantId));
-        return GrpcJson.ToResponse(res);
+        var ct = context.CancellationToken;
+        var limit = request.Limit > 0 ? request.Limit : 200;
+        var appId = GrpcJson.NullIfEmpty(request.AppId);
+        var category = GrpcJson.NullIfEmpty(request.Category);
+        var outcome = GrpcJson.NullIfEmpty(request.Outcome);
+        var search = GrpcJson.NullIfEmpty(request.Search);
+        var tenantId = GrpcJson.NullIfEmpty(request.TenantId);
+
+        if (context.GetHttpContext().Items[UserSessionAuthHandler.UserItemKey] is not AuthenticatedUserDto authUser)
+        {
+            var res = await store.QueryAuditTrailAsync(appId, category, outcome, search, limit, ct, tenantId);
+            return GrpcJson.ToResponse(res);
+        }
+
+        var orgAppIds = (await store.ListAppsAsync(ct, authUser.OrgId))
+            .Select(a => a.AppId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        if (!string.IsNullOrWhiteSpace(appId))
+        {
+            if (!orgAppIds.Contains(appId))
+                throw new CrossOrgAccessException($"Application '{appId}' does not belong to organization '{authUser.OrgName}'.");
+            return GrpcJson.ToResponse(await store.QueryAuditTrailAsync(appId, category, outcome, search, limit, ct, tenantId));
+        }
+
+        if (orgAppIds.Count == 0)
+            return GrpcJson.ToResponse(new AuditTrailResponseDto(new AuditTrailSummaryDto(0, 0, 0, 0, 0, 0, 0), []));
+
+        var merged = new List<AuditTrailEventDto>();
+        foreach (var ownedAppId in orgAppIds)
+        {
+            var appAudit = await store.QueryAuditTrailAsync(ownedAppId, category, outcome, search, limit, ct, tenantId);
+            merged.AddRange(appAudit.Events);
+        }
+
+        var ordered = merged.OrderByDescending(e => e.TimestampUtc).Take(limit).ToList();
+        var evals = ordered.Where(e => e.Category == "PolicyEvaluation").ToList();
+        var avgMs = evals.Count > 0 ? evals.Where(e => e.DurationMs.HasValue).Select(e => e.DurationMs!.Value).DefaultIfEmpty(0).Average() : 0;
+        var summary = new AuditTrailSummaryDto(
+            ordered.Count,
+            ordered.Count(e => e.Category == "PolicyChange"),
+            evals.Count,
+            ordered.Count(e => e.Category == "RoleGrant"),
+            evals.Count(e => e.Outcome == "Allow"),
+            evals.Count(e => e.Outcome == "Deny"),
+            Math.Round(avgMs, 3));
+        return GrpcJson.ToResponse(new AuditTrailResponseDto(summary, ordered));
     }
 
     public override async Task<JsonRpcResponse> GetSystemHealth(EmptyRpcRequest request, ServerCallContext context)
     {
         GrpcAuthorizationHelper.EnsurePlatformAdmin(context);
-        return GrpcJson.ToResponse(await healthService.CollectHealthAsync(context.CancellationToken));
+        var health = await healthService.CollectHealthAsync(context.CancellationToken);
+        if (context.GetHttpContext().Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto authUser)
+        {
+            var orgApps = await store.ListAppsAsync(context.CancellationToken, authUser.OrgId);
+            health = health with { RegisteredAppsCount = orgApps.Count };
+        }
+        return GrpcJson.ToResponse(health);
     }
 }
