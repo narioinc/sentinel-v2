@@ -55,16 +55,19 @@ var authBuilder = builder.Services.AddAuthentication(options =>
     options.DefaultScheme = "SmartAuth";
     options.DefaultChallengeScheme = "SmartAuth";
 })
-.AddPolicyScheme("SmartAuth", "OIDC Bearer or Dev Header", opts =>
+.AddPolicyScheme("SmartAuth", "App API Key, OIDC Bearer, or Dev Header", opts =>
 {
     opts.ForwardDefaultSelector = ctx =>
     {
+        if (!string.IsNullOrWhiteSpace(ctx.Request.Headers["X-Api-Key"].FirstOrDefault()))
+            return ApiKeyAuthHandler.SchemeName;
         var authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
         if (!string.IsNullOrEmpty(oauthAuthorityOrBearer(authHeader, oidcAuthority)))
             return JwtBearerDefaults.AuthenticationScheme;
         return DevHeaderAuthHandler.SchemeName;
     };
 })
+.AddScheme<AuthenticationSchemeOptions, ApiKeyAuthHandler>(ApiKeyAuthHandler.SchemeName, _ => { })
 .AddScheme<AuthenticationSchemeOptions, DevHeaderAuthHandler>(DevHeaderAuthHandler.SchemeName, _ => { });
 
 if (!string.IsNullOrWhiteSpace(oidcAuthority))

@@ -151,3 +151,18 @@ CREATE TABLE IF NOT EXISTS audit_decisions (
 
 CREATE INDEX IF NOT EXISTS idx_audit_decisions_app_time
     ON audit_decisions (app_id, timestamp_utc DESC);
+
+-- 8. Built-In Encrypted/Hashed Secret Store (backs default ISecretStorageProvider for App API Keys)
+CREATE TABLE IF NOT EXISTS app_secret_envelopes (
+    key_path        TEXT PRIMARY KEY,
+    secret_hash     TEXT NOT NULL,
+    metadata_json   JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at_utc  TIMESTAMPTZ NOT NULL,
+    revoked         BOOLEAN NOT NULL DEFAULT false,
+    revoked_at_utc  TIMESTAMPTZ NULL,
+    last_used_at_utc TIMESTAMPTZ NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_secret_envelopes_prefix
+    ON app_secret_envelopes (key_path text_pattern_ops);

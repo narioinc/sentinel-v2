@@ -110,6 +110,38 @@ export interface AppTenantSummaryDto {
   updatedAtUtc: string;
 }
 
+export interface AppKeyPolicyStatementDto {
+  effect: "Allow" | "Deny";
+  resources: string[];
+  actions: string[];
+}
+
+export interface AppKeyPolicyDto {
+  statements: AppKeyPolicyStatementDto[];
+}
+
+export interface AppKeyMetadataDto {
+  keyId: string;
+  appId: string;
+  name: string;
+  keyPrefix: string;
+  scope: string;
+  policy: AppKeyPolicyDto;
+  status: "Active" | "Expired" | "Revoked";
+  storageProvider: string;
+  createdBy: string;
+  createdAtUtc: string;
+  expiresAtUtc: string;
+  revokedAtUtc?: string;
+  lastUsedAtUtc?: string;
+}
+
+export interface CreateAppKeyResponse {
+  metadata: AppKeyMetadataDto;
+  plainTextKey: string;
+  oneTimeNotice: string;
+}
+
 export interface AuditTrailSummaryDto {
   totalEvents: number;
   policyChangeCount: number;

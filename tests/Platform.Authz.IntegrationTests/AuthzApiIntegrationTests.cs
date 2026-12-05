@@ -237,4 +237,89 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         Assert.False((await Can("auditor_sofia", "Edit", "doc_eu_platform_spec")).Allowed);
         Assert.False((await Can("auditor_sofia", "View", "doc_global_strategy")).Allowed);
     }
+
+    [Fact]
+    public async Task AppApiKeys_Authenticate_And_Enforce_FineGrained_Resource_Action_Policies_And_Revocation()
+    {
+        using var adminClient = _factory.CreateClient();
+        adminClient.DefaultRequestHeaders.Add("X-Platform-Admin-Key", _ephemeralAdminKey);
+
+        // 1. Create a scoped App API Key with fine-grained policy:
+        //    Allow authorize:check, Allow policies:read, Deny tenants:*
+        var createResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/apps/app_global_corp_hierarchy/api-keys",
+            new CreateAppKeyRequest(
+                Name: "sdk-fine-grained-test-key",
+                LifetimeMinutes: 120,
+                Policy: new AppKeyPolicyDto([
+                    new AppKeyPolicyStatementDto("Allow", ["authorize"], ["check"]),
+                    new AppKeyPolicyStatementDto("Allow", ["policies"], ["read"]),
+                    new AppKeyPolicyStatementDto("Deny", ["tenants"], ["*"])
+                ])));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync<CreateAppKeyResponse>();
+        Assert.NotNull(created);
+        Assert.StartsWith("snt_live_", created!.PlainTextKey);
+
+        // 2. Listing keys returns metadata + policy ONLY (plaintext key is never returned again)
+        var listText = await adminClient.GetStringAsync("/api/v1/apps/app_global_corp_hierarchy/api-keys");
+        Assert.DoesNotContain(created.PlainTextKey, listText, StringComparison.Ordinal);
+        Assert.Contains(created.Metadata.KeyId, listText, StringComparison.Ordinal);
+
+        // 3. SDK client authenticates ONLY via X-Api-Key (no X-Platform-Admin-Key, no X-App-Id)
+        using var sdkClient = _factory.CreateClient();
+        sdkClient.DefaultRequestHeaders.Add("X-Api-Key", created.PlainTextKey);
+
+        // Allowed: authorize:check on owning app
+        var canResp = await sdkClient.PostAsJsonAsync(
+            "/api/v1/apps/app_global_corp_hierarchy/authorize/can",
+            new CanRequest(new PrincipalCheckInputDto("User", "ceo_elena"), "View", new ResourceCheckInputDto("Document", "doc_global_strategy")));
+        Assert.Equal(HttpStatusCode.OK, canResp.StatusCode);
+        var canBody = await canResp.Content.ReadFromJsonAsync<CanResponse>();
+        Assert.True(canBody!.Allowed);
+
+        // Allowed: policies:read on owning app
+        var listPoliciesResp = await sdkClient.GetAsync("/api/v1/apps/app_global_corp_hierarchy/policies");
+        Assert.Equal(HttpStatusCode.OK, listPoliciesResp.StatusCode);
+
+        // Denied (403): policies:write is not in key policy
+        var createPolicyResp = await sdkClient.PostAsJsonAsync(
+            "/api/v1/apps/app_global_corp_hierarchy/policies",
+            new CreateAppPolicyRequest("blocked-policy", "Blocked", null));
+        Assert.Equal(HttpStatusCode.Forbidden, createPolicyResp.StatusCode);
+
+        // Denied (403): tenants:read is explicitly denied
+        var tenantsDeniedResp = await sdkClient.GetAsync("/api/v1/apps/app_global_corp_hierarchy/tenants");
+        Assert.Equal(HttpStatusCode.Forbidden, tenantsDeniedResp.StatusCode);
+
+        // Denied (403): authorize:explain is not granted (only authorize:check was granted)
+        var explainDeniedResp = await sdkClient.PostAsJsonAsync(
+            "/api/v1/apps/app_global_corp_hierarchy/authorize/explain",
+            new ExplainRequest(new PrincipalCheckInputDto("User", "ceo_elena"), "View", new ResourceCheckInputDto("Document", "doc_global_strategy")));
+        Assert.Equal(HttpStatusCode.Forbidden, explainDeniedResp.StatusCode);
+
+        // Denied (403): Cross-app isolation (key belongs to app_global_corp_hierarchy, NOT app_brand_dam)
+        var crossAppResp = await sdkClient.GetAsync("/api/v1/apps/app_brand_dam/policies");
+        Assert.Equal(HttpStatusCode.Forbidden, crossAppResp.StatusCode);
+
+        // 4. Live policy update grants tenants:read without rotating the secret
+        var updatePolicyResp = await adminClient.PutAsJsonAsync(
+            $"/api/v1/apps/app_global_corp_hierarchy/api-keys/{created.Metadata.KeyId}/policy",
+            new UpdateAppKeyPolicyRequest(new AppKeyPolicyDto([
+                new AppKeyPolicyStatementDto("Allow", ["authorize"], ["check"]),
+                new AppKeyPolicyStatementDto("Allow", ["policies", "tenants"], ["read"])
+            ])));
+        Assert.Equal(HttpStatusCode.OK, updatePolicyResp.StatusCode);
+
+        var tenantsAllowedResp = await sdkClient.GetAsync("/api/v1/apps/app_global_corp_hierarchy/tenants");
+        Assert.Equal(HttpStatusCode.OK, tenantsAllowedResp.StatusCode);
+
+        // 5. Revoking the key immediately invalidates X-Api-Key (401 Unauthorized)
+        var revokeResp = await adminClient.DeleteAsync(
+            $"/api/v1/apps/app_global_corp_hierarchy/api-keys/{created.Metadata.KeyId}");
+        Assert.Equal(HttpStatusCode.NoContent, revokeResp.StatusCode);
+
+        var afterRevokeResp = await sdkClient.GetAsync("/api/v1/apps/app_global_corp_hierarchy/policies");
+        Assert.Equal(HttpStatusCode.Unauthorized, afterRevokeResp.StatusCode);
+    }
 }

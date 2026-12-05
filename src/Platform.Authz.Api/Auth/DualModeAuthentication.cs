@@ -3,13 +3,82 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Platform.Authz.Application.Services;
+using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 
 namespace Platform.Authz.Api.Auth;
+
+/// <summary>
+/// Endpoint metadata specifying the Sentinel service resource and action required for App API Key authorization.
+/// </summary>
+public sealed record SentinelResourceRequirement(
+    string Resource,
+    string Action,
+    string? SubResourceRouteKey = null,
+    bool RequirePlatformAdminForNonKeyCallers = false);
+
+public static class SentinelEndpointAuthExtensions
+{
+    public static RouteHandlerBuilder RequireKeyPermission(
+        this RouteHandlerBuilder builder,
+        string resource,
+        string action,
+        string? subResourceRouteKey = null,
+        bool requirePlatformAdminForNonKeyCallers = false)
+    {
+        return builder.WithMetadata(new SentinelResourceRequirement(
+            resource,
+            action,
+            subResourceRouteKey,
+            requirePlatformAdminForNonKeyCallers));
+    }
+}
+
+/// <summary>
+/// Authenticates SDK-to-service calls carrying a scoped App API Key (<c>X-Api-Key: snt_live_...</c>).
+/// Works in both production and development environments regardless of <c>Auth:EnableDevHeaders</c>.
+/// Authorization is enforced per-endpoint by <see cref="AppScopeEndpointFilter"/> using the key's fine-grained policy.
+/// </summary>
+public sealed class ApiKeyAuthHandler(
+    IOptionsMonitor<AuthenticationSchemeOptions> options,
+    ILoggerFactory logger,
+    UrlEncoder encoder,
+    AppKeyManagementService keyService)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    public const string SchemeName = "AppApiKey";
+    public const string PolicyItemKey = "Sentinel.AppApiKey.Policy";
+
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        var suppliedKey = Request.Headers["X-Api-Key"].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(suppliedKey))
+            return AuthenticateResult.NoResult();
+
+        var validated = await keyService.ValidateKeyAsync(suppliedKey.Trim(), Context.RequestAborted);
+        if (validated is null)
+            return AuthenticateResult.Fail("Invalid, expired, or revoked X-Api-Key.");
+
+        Context.Items[PolicyItemKey] = validated.Policy;
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.Name, $"apikey:{validated.KeyId}"),
+            new("app_id", validated.AppId),
+            new("api_key_id", validated.KeyId),
+            new("api_key_scope", validated.Scope)
+        };
+
+        var identity = new ClaimsIdentity(claims, SchemeName);
+        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
+    }
+}
 
 public sealed class DevHeaderAuthHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -66,9 +135,11 @@ public sealed class DevHeaderAuthHandler(
 }
 
 /// <summary>
-/// Enforces tenant isolation on /api/v1/apps/{appId}/* endpoints:
+/// Enforces tenant isolation and fine-grained App API Key policies on /api/v1/apps/{appId}/* endpoints:
 /// - Platform.Admin can access any app.
-/// - An app token with claim app_id == {appId} can access its own app.
+/// - An App API Key (<c>X-Api-Key</c>) must match <c>app_id == {appId}</c> AND its fine-grained
+///   <see cref="AppKeyPolicyDto"/> must explicitly allow the endpoint's <see cref="SentinelResourceRequirement"/>.
+/// - A JWT/dev app token with claim <c>app_id == {appId}</c> can access its own app (subject to admin-only actions).
 /// - On DataPlane (/authorize/*) checks, a peer app with client_id/azp registered in app_m2m_clients
 ///   for {appId} is permitted to execute M2M checks.
 /// </summary>
@@ -84,9 +155,61 @@ public sealed class AppScopeEndpointFilter(IAuthzStore store, bool allowRegister
         if (string.IsNullOrWhiteSpace(routeAppId))
             return await next(context);
 
+        var requirement = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<SentinelResourceRequirement>();
         var tokenAppId = user.FindFirst("app_id")?.Value;
+
         if (string.Equals(tokenAppId, routeAppId, StringComparison.Ordinal))
+        {
+            // App API Key path: enforce fine-grained resource + action policy (fail-closed)
+            if (string.Equals(user.Identity?.AuthenticationType, ApiKeyAuthHandler.SchemeName, StringComparison.Ordinal))
+            {
+                if (requirement is null)
+                {
+                    return Results.Problem(
+                        title: "API Key Policy Denied",
+                        detail: "Endpoint does not declare a Sentinel resource permission for App API Key access.",
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+
+                if (context.HttpContext.Items[ApiKeyAuthHandler.PolicyItemKey] is not AppKeyPolicyDto keyPolicy)
+                {
+                    return Results.Problem(
+                        title: "API Key Policy Denied",
+                        detail: "App API Key policy could not be resolved.",
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+
+                var effectiveResource = requirement.Resource;
+                if (!string.IsNullOrWhiteSpace(requirement.SubResourceRouteKey))
+                {
+                    var subId = context.HttpContext.Request.RouteValues[requirement.SubResourceRouteKey]?.ToString();
+                    if (!string.IsNullOrWhiteSpace(subId))
+                        effectiveResource = $"{requirement.Resource}/{subId}";
+                }
+
+                var decision = AppKeyPolicyEvaluator.Evaluate(keyPolicy, effectiveResource, requirement.Action);
+                if (!decision.Allowed)
+                {
+                    return Results.Problem(
+                        title: "API Key Policy Denied",
+                        detail: decision.Reason,
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+
+                return await next(context);
+            }
+
+            // Non-API-key caller (JWT / Dev header): enforce Platform.Admin if endpoint requires it
+            if (requirement is { RequirePlatformAdminForNonKeyCallers: true })
+            {
+                return Results.Problem(
+                    title: "Platform Administrator Required",
+                    detail: $"Action '{requirement.Action}' on '{requirement.Resource}' requires Platform.Admin role or a scoped App API Key with '{requirement.Resource}:{requirement.Action}'.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
             return await next(context);
+        }
 
         if (allowRegisteredM2mCallers)
         {

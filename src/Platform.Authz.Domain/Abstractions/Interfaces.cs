@@ -114,6 +114,12 @@ public interface IAuthzStore
         CancellationToken ct = default,
         string? tenantId = null);
     Task<(bool Healthy, double LatencyMs, string Detail)> PingAsync(CancellationToken ct = default);
+
+    // Built-in Key-Value Secret Storage Primitives (backing the default ISecretStorageProvider)
+    Task WriteSecretAsync(string keyPath, SecretEnvelope envelope, CancellationToken ct = default);
+    Task<SecretEnvelope?> ReadSecretAsync(string keyPath, CancellationToken ct = default);
+    Task<bool> DeleteSecretAsync(string keyPath, CancellationToken ct = default);
+    Task<IReadOnlyList<SecretEnvelope>> ListSecretsAsync(string keyPathPrefix, CancellationToken ct = default);
 }
 
 public interface IPolicySyncNotifier

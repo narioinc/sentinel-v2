@@ -2,6 +2,7 @@ using System.ClientModel;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using OpenAI;
 using Platform.Authz.Application.Services;
@@ -111,9 +112,13 @@ public static class DependencyInjection
 
         services.AddSingleton<INaturalLanguageCedarGenerator, NaturalLanguageCedarGenerator>();
 
-        // 5. Application Orchestration & System Health Services
+        // 5. Pluggable Secret Storage (defaults to Built-In store; override with AddSentinelSecretStorage<T>())
+        services.TryAddSingleton<ISecretStorageProvider, Secrets.BuiltInSecretStorageProvider>();
+
+        // 6. Application Orchestration & System Health Services
         services.AddSingleton<PolicyLifecycleService>();
         services.AddSingleton<PrincipalManagementService>();
+        services.AddSingleton<AppKeyManagementService>();
         services.AddSingleton<Health.SystemHealthService>();
 
         if (registerBackgroundSyncWorkers)
@@ -122,6 +127,17 @@ public static class DependencyInjection
             services.AddHostedService<ClusterPolicySyncWorker>();
         }
 
+        return services;
+    }
+
+    /// <summary>
+    /// Replaces the default built-in secret storage with a custom external <see cref="ISecretStorageProvider"/>
+    /// (e.g., HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, or GCP Secret Manager).
+    /// </summary>
+    public static IServiceCollection AddSentinelSecretStorage<TProvider>(this IServiceCollection services)
+        where TProvider : class, ISecretStorageProvider
+    {
+        services.AddSingleton<ISecretStorageProvider, TProvider>();
         return services;
     }
 }

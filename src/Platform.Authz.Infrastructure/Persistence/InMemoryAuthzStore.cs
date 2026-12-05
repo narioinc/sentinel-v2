@@ -16,6 +16,7 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
     private readonly ConcurrentDictionary<(string AppId, string TenantId, string Type, string Id), StoredEntity> _entities = new();
     private readonly ConcurrentDictionary<string, PrincipalRoleGrant> _grants = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string TargetAppId, string OAuthClientId), M2mClientRegistration> _m2mClients = new();
+    private readonly ConcurrentDictionary<string, SecretEnvelope> _secrets = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<AuditDecisionRecord> _audits = new();
     private long _activationSeq;
     private long _revisionSeq;
@@ -654,4 +655,26 @@ public sealed class InMemoryAuthzStore(TimeProvider timeProvider) : IAuthzStore
 
     public Task<(bool Healthy, double LatencyMs, string Detail)> PingAsync(CancellationToken ct = default) =>
         Task.FromResult((true, 0.01, "In-Memory store operational"));
+
+    public Task WriteSecretAsync(string keyPath, SecretEnvelope envelope, CancellationToken ct = default)
+    {
+        _secrets[keyPath] = envelope;
+        return Task.CompletedTask;
+    }
+
+    public Task<SecretEnvelope?> ReadSecretAsync(string keyPath, CancellationToken ct = default) =>
+        Task.FromResult(_secrets.TryGetValue(keyPath, out var env) ? env : null);
+
+    public Task<bool> DeleteSecretAsync(string keyPath, CancellationToken ct = default) =>
+        Task.FromResult(_secrets.TryRemove(keyPath, out _));
+
+    public Task<IReadOnlyList<SecretEnvelope>> ListSecretsAsync(string keyPathPrefix, CancellationToken ct = default)
+    {
+        var list = _secrets
+            .Where(kv => kv.Key.StartsWith(keyPathPrefix, StringComparison.Ordinal))
+            .Select(kv => kv.Value)
+            .OrderByDescending(e => e.CreatedAtUtc)
+            .ToList();
+        return Task.FromResult<IReadOnlyList<SecretEnvelope>>(list);
+    }
 }

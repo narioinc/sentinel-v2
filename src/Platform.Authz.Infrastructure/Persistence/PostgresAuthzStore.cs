@@ -923,8 +923,101 @@ public sealed class PostgresAuthzStore(
         }
     }
 
+    public async Task WriteSecretAsync(string keyPath, SecretEnvelope envelope, CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO app_secret_envelopes
+                (key_path, secret_hash, metadata_json, created_at_utc, expires_at_utc, revoked, revoked_at_utc, last_used_at_utc)
+            VALUES
+                (@KeyPath, @SecretHash, @MetadataJson::jsonb, @CreatedAtUtc, @ExpiresAtUtc, @Revoked, @RevokedAtUtc, @LastUsedAtUtc)
+            ON CONFLICT (key_path)
+            DO UPDATE SET
+                secret_hash = EXCLUDED.secret_hash,
+                metadata_json = EXCLUDED.metadata_json,
+                expires_at_utc = EXCLUDED.expires_at_utc,
+                revoked = EXCLUDED.revoked,
+                revoked_at_utc = EXCLUDED.revoked_at_utc,
+                last_used_at_utc = EXCLUDED.last_used_at_utc;
+            """,
+            new
+            {
+                KeyPath = keyPath,
+                envelope.SecretHash,
+                MetadataJson = JsonSerializer.Serialize(envelope.Metadata),
+                envelope.CreatedAtUtc,
+                envelope.ExpiresAtUtc,
+                envelope.Revoked,
+                envelope.RevokedAtUtc,
+                envelope.LastUsedAtUtc
+            });
+    }
+
+    public async Task<SecretEnvelope?> ReadSecretAsync(string keyPath, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleOrDefaultAsync<SecretEnvelopeRow>(
+            """
+            SELECT key_path AS KeyPath, secret_hash AS SecretHash, metadata_json::text AS MetadataJson,
+                   created_at_utc AS CreatedAtUtc, expires_at_utc AS ExpiresAtUtc,
+                   revoked AS Revoked, revoked_at_utc AS RevokedAtUtc, last_used_at_utc AS LastUsedAtUtc
+            FROM app_secret_envelopes
+            WHERE key_path = @KeyPath;
+            """,
+            new { KeyPath = keyPath });
+        return row?.ToDomain();
+    }
+
+    public async Task<bool> DeleteSecretAsync(string keyPath, CancellationToken ct = default)
+    {
+        await using var conn = await rwDataSource.OpenConnectionAsync(ct);
+        var affected = await conn.ExecuteAsync(
+            "DELETE FROM app_secret_envelopes WHERE key_path = @KeyPath;",
+            new { KeyPath = keyPath });
+        return affected > 0;
+    }
+
+    public async Task<IReadOnlyList<SecretEnvelope>> ListSecretsAsync(string keyPathPrefix, CancellationToken ct = default)
+    {
+        await using var conn = await _ro.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<SecretEnvelopeRow>(
+            """
+            SELECT key_path AS KeyPath, secret_hash AS SecretHash, metadata_json::text AS MetadataJson,
+                   created_at_utc AS CreatedAtUtc, expires_at_utc AS ExpiresAtUtc,
+                   revoked AS Revoked, revoked_at_utc AS RevokedAtUtc, last_used_at_utc AS LastUsedAtUtc
+            FROM app_secret_envelopes
+            WHERE key_path LIKE @Pattern
+            ORDER BY created_at_utc DESC;
+            """,
+            new { Pattern = $"{keyPathPrefix}%" });
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
     private static DateTimeOffset ToUtcOffset(DateTime dt) =>
         new(DateTime.SpecifyKind(dt, DateTimeKind.Utc));
+
+    private sealed class SecretEnvelopeRow
+    {
+        public string KeyPath { get; set; } = "";
+        public string SecretHash { get; set; } = "";
+        public string MetadataJson { get; set; } = "{}";
+        public DateTime CreatedAtUtc { get; set; }
+        public DateTime ExpiresAtUtc { get; set; }
+        public bool Revoked { get; set; }
+        public DateTime? RevokedAtUtc { get; set; }
+        public DateTime? LastUsedAtUtc { get; set; }
+
+        public SecretEnvelope ToDomain() => new(
+            KeyPath,
+            SecretHash,
+            JsonSerializer.Deserialize<Dictionary<string, string>>(MetadataJson) ?? new Dictionary<string, string>(),
+            ToUtcOffset(CreatedAtUtc),
+            ToUtcOffset(ExpiresAtUtc),
+            Revoked,
+            RevokedAtUtc.HasValue ? ToUtcOffset(RevokedAtUtc.Value) : null,
+            LastUsedAtUtc.HasValue ? ToUtcOffset(LastUsedAtUtc.Value) : null);
+    }
 
     private sealed class AuditEvalRow
     {

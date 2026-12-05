@@ -23,6 +23,7 @@ public static class DataPlaneEndpoints
             IAuthorizationEngine engine,
             CancellationToken ct) =>
             Results.Ok(await engine.CheckCanAsync(appId, req, ct)))
+            .RequireKeyPermission("authorize", "check")
             .WithName("CheckCan");
 
         authzGroup.MapPost("/can-batch", async (
@@ -31,6 +32,7 @@ public static class DataPlaneEndpoints
             IAuthorizationEngine engine,
             CancellationToken ct) =>
             Results.Ok(await engine.CheckCanBatchAsync(appId, req, ct)))
+            .RequireKeyPermission("authorize", "check")
             .WithName("CheckCanBatch");
 
         authzGroup.MapPost("/permissions", async (
@@ -39,6 +41,7 @@ public static class DataPlaneEndpoints
             IAuthorizationEngine engine,
             CancellationToken ct) =>
             Results.Ok(await engine.GetPermissionsOnResourceAsync(appId, req, ct)))
+            .RequireKeyPermission("authorize", "check")
             .WithName("GetPermissionsOnResource");
 
         authzGroup.MapPost("/explain", async (
@@ -47,6 +50,7 @@ public static class DataPlaneEndpoints
             IAuthorizationEngine engine,
             CancellationToken ct) =>
             Results.Ok(await engine.ExplainDecisionAsync(appId, req, ct)))
+            .RequireKeyPermission("authorize", "explain")
             .WithName("ExplainDecision");
 
         // Stateless Policy Playground Sandbox (returns Decision + Hierarchical AST Decision Tree)

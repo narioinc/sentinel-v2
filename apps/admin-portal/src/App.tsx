@@ -13,11 +13,13 @@ import {
   Lock,
   Activity,
   ClipboardList,
-  Building2
+  Building2,
+  Key
 } from "lucide-react";
 import { GlobalAuditTrailView } from "./components/GlobalAuditTrailView";
 import { SystemHealthDashboardView } from "./components/SystemHealthDashboardView";
 import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
+import { AppApiKeysTab } from "./components/AppApiKeysTab";
 import {
   registerCedarLanguage,
   AppSummaryDto,
@@ -50,6 +52,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || err.title || "API request failed");
   }
+  if (res.status === 204) return undefined as T;
   return res.json();
 }
 
@@ -58,7 +61,7 @@ export const App: React.FC = () => {
   const [section, setSection] = useState<"apps" | "audit" | "health">("apps");
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [selectedPolicyId, setSelectedPolicyId] = useState<string>("default");
-  const [activeTab, setActiveTab] = useState<"versions" | "tenants" | "principals">("versions");
+  const [activeTab, setActiveTab] = useState<"versions" | "tenants" | "principals" | "keys">("versions");
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [diffMode, setDiffMode] = useState<boolean>(true);
   const [viewTarget, setViewTarget] = useState<"policies" | "schema">("policies");
@@ -338,8 +341,22 @@ export const App: React.FC = () => {
                   >
                     <KeyRound className="w-3.5 h-3.5" /> M2M & Temporary JIT Roles
                   </button>
+                  <button
+                    onClick={() => setActiveTab("keys")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                      activeTab === "keys"
+                        ? "bg-slate-900 text-white"
+                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    <Key className="w-3.5 h-3.5" /> App API Keys
+                  </button>
                 </div>
               </div>
+
+              {activeTab === "keys" && (
+                <AppApiKeysTab appId={currentApp.appId} apiFetch={apiFetch} />
+              )}
 
               {activeTab === "tenants" && (
                 <TenantsAndPoliciesTab appId={currentApp.appId} apiFetch={apiFetch} />
