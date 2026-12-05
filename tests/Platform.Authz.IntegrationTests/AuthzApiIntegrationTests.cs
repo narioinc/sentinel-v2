@@ -576,4 +576,115 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         // Denied by TestCustomScopeAuthorizer (tenants:read not in allowedScopes)
         await Assert.ThrowsAsync<SentinelForbiddenException>(() => hmacSdk.Tenants.ListAsync());
     }
+
+    [Theory]
+    [InlineData(SentinelTransport.Http)]
+    [InlineData(SentinelTransport.Grpc)]
+    public async Task Full35OperationParity_OverHttpAndGrpc_ViaDotNetSdk(SentinelTransport transport)
+    {
+        var appId = $"app_full_{transport.ToString().ToLowerInvariant()}_{Guid.NewGuid():N}"[..24];
+        using var sdk = new SentinelClient(new SentinelClientOptions
+        {
+            Endpoint = _factory.Server.BaseAddress.ToString(),
+            Transport = transport,
+            DefaultAppId = appId,
+            PlatformAdminKey = _ephemeralAdminKey,
+            HttpMessageHandler = _factory.Server.CreateHandler()
+        });
+
+        // 1. Admin sub-client: RegisterApp, ListApps, QueryGlobalAudit, GetSystemHealth
+        var regApp = await sdk.Admin.RegisterAppAsync(new RegisterAppRequest(appId, "FullNs", "Full Parity App", "desc"));
+        Assert.Equal(appId, regApp.AppId);
+        Assert.Contains(await sdk.Admin.ListAppsAsync(), a => a.AppId == appId);
+        Assert.NotNull(await sdk.Admin.QueryGlobalAuditAsync(appId: appId, limit: 10));
+        Assert.Equal("Healthy", (await sdk.Admin.GetSystemHealthAsync()).OverallStatus);
+
+        // 2. Policies sub-client: Create, PublishBundle, List, ListVersions, GetVersion, ActivateVersion, ListActivations, Generate
+        const string schema = """
+            namespace FullNs {
+              entity Role;
+              entity User in [Role];
+              entity Doc;
+              action "Read", "Write" appliesTo { principal: [User], resource: [Doc] };
+            }
+            """;
+        const string policies = """
+            @id("p1")
+            permit (principal in FullNs::Role::"Writer", action in [FullNs::Action::"Read", FullNs::Action::"Write"], resource);
+            """;
+
+        var pub1 = await sdk.Policies.PublishBundleAsync(new PublishPolicyBundleRequest(schema, policies, "v1"));
+        Assert.Equal(1, pub1.AssignedVersion);
+        var pub2 = await sdk.Policies.PublishBundleAsync(new PublishPolicyBundleRequest(schema, policies, "v2"));
+        Assert.Equal(2, pub2.AssignedVersion);
+
+        Assert.NotEmpty(await sdk.Policies.ListAsync());
+        Assert.Equal(2, (await sdk.Policies.ListVersionsAsync()).Count);
+        Assert.Equal(1, (await sdk.Policies.GetVersionAsync(1)).Version);
+        var act = await sdk.Policies.ActivateVersionAsync(1, new ActivateVersionRequest("Rollback to v1"));
+        Assert.Equal(1, act.ActiveVersion);
+        Assert.NotEmpty(await sdk.Policies.ListActivationsAsync("default"));
+
+        var createdProfile = await sdk.Policies.CreateAsync(new CreateAppPolicyRequest("strict-profile", "Strict", null));
+        Assert.Equal("strict-profile", createdProfile.PolicyId);
+        await sdk.Policies.PublishBundleAsync(new PublishPolicyBundleRequest(schema, policies, "strict-v1"), "strict-profile");
+
+        var genPolicy = await sdk.Policies.GenerateAsync(new GenerateCedarRequest("Allow Writer to Write Doc"));
+        Assert.Contains("permit", genPolicy.GeneratedPolicies);
+
+        // 3. Tenants sub-client: Register, List, AssignPolicy
+        var tenant = await sdk.Tenants.RegisterAsync(new RegisterAppTenantRequest("tenant-1", "Tenant One", "strict-profile"));
+        Assert.Equal("strict-profile", tenant.AssignedPolicyId);
+        Assert.NotEmpty(await sdk.Tenants.ListAsync());
+        var reassigned = await sdk.Tenants.AssignPolicyAsync("tenant-1", new AssignTenantPolicyRequest("default"));
+        Assert.Equal("default", reassigned.AssignedPolicyId);
+
+        // 4. Entities sub-client: Sync, List, RegisterServicePrincipal, ListM2mClients
+        var synced = await sdk.Entities.SyncAsync(new SyncEntitiesRequest([new EntityInputDto("Doc", "d1")]));
+        Assert.Equal(1, synced.UpsertedCount);
+        Assert.NotEmpty(await sdk.Entities.ListAsync("Doc"));
+        var sp = await sdk.Entities.RegisterServicePrincipalAsync(new RegisterServicePrincipalRequest("ServicePrincipal", "svc_bot", "client-bot", ["Writer"]));
+        Assert.Equal("svc_bot", sp.PrincipalId);
+        Assert.NotEmpty(await sdk.Entities.ListM2mClientsAsync());
+
+        // 5. Roles sub-client: GrantPermanent, GrantTemporary, ListGrants, RevokeGrant
+        var perm = await sdk.Roles.GrantPermanentAsync("User", "alice", new GrantRoleRequest("Writer"));
+        var temp = await sdk.Roles.GrantTemporaryAsync("User", "bob", new GrantTemporaryRoleRequest("Writer", 30, "JIT"));
+        Assert.Equal(3, (await sdk.Roles.ListGrantsAsync()).Count);
+        Assert.True(await sdk.Roles.RevokeGrantAsync("User", "bob", temp.GrantId));
+
+        // 6. Data Plane sub-client: Can, CanBatch, Permissions, Explain
+        var can = await sdk.Authz.CanAsync(new CanRequest(new PrincipalCheckInputDto("User", "alice"), "Write", new ResourceCheckInputDto("Doc", "d1")));
+        Assert.True(can.Allowed);
+        var batch = await sdk.Authz.CanBatchAsync(new CanBatchRequest(new PrincipalCheckInputDto("User", "alice"), [new CanBatchItemDto("c1", "Read", new ResourceCheckInputDto("Doc", "d1"))]));
+        Assert.True(batch.Results[0].Allowed);
+        var perms = await sdk.Authz.PermissionsAsync(new PermissionsRequest(new PrincipalCheckInputDto("User", "alice"), new ResourceCheckInputDto("Doc", "d1")));
+        Assert.Contains("Write", perms.Permissions);
+        var explain = await sdk.Authz.ExplainAsync(new ExplainRequest(new PrincipalCheckInputDto("User", "alice"), "Write", new ResourceCheckInputDto("Doc", "d1")));
+        Assert.True(explain.Allowed);
+
+        // 7. Audit sub-client: QueryApp
+        Assert.NotNull(await sdk.Audit.QueryAppAsync(limit: 20));
+
+        // 8. ApiKeys sub-client: Create, RegisterExternal, List, UpdatePolicy, Revoke
+        var createdKey = await sdk.ApiKeys.CreateAsync(new CreateAppKeyRequest("k1", 60, "ReadOnly"));
+        var extKey = await sdk.ApiKeys.RegisterExternalAsync(new RegisterExternalAppKeyRequest("k2", "external_token_1234567890_abcdef", false, null, 60, "AuthorizeOnly"));
+        Assert.True((await sdk.ApiKeys.ListAsync()).Count >= 2);
+        var updatedKey = await sdk.ApiKeys.UpdatePolicyAsync(createdKey.Metadata.KeyId, new UpdateAppKeyPolicyRequest(new AppKeyPolicyDto([new AppKeyPolicyStatementDto("Allow", ["authorize"], ["check"])])));
+        Assert.Equal("Custom", updatedKey.Scope);
+        Assert.True(await sdk.ApiKeys.RevokeAsync(createdKey.Metadata.KeyId));
+        Assert.True(await sdk.ApiKeys.RevokeAsync(extKey.KeyId));
+
+        // 9. Playground sub-client: Evaluate & Generate
+        var pgEval = await sdk.Playground.EvaluateAsync(new PlaygroundEvaluateRequest(
+            Namespace: "FullNs", Policies: policies, Schema: schema,
+            Principal: new PrincipalCheckInputDto("User", "alice", Roles: ["Writer"]), Action: "Write", Resource: new ResourceCheckInputDto("Doc", "d1")));
+        Assert.True(pgEval.Allowed);
+        var pgGen = await sdk.Playground.GenerateAsync(new PlaygroundGenerateRequest("FullNs", "Allow Writer to Write Doc"));
+        Assert.Contains("namespace", pgGen.GeneratedSchema);
+
+        // 10. Standardized error mapping: NotFound & Validation
+        await Assert.ThrowsAsync<SentinelNotFoundException>(() => sdk.Policies.GetVersionAsync(999));
+        await Assert.ThrowsAsync<SentinelValidationException>(() => sdk.ApiKeys.CreateAsync(new CreateAppKeyRequest("", 60)));
+    }
 }

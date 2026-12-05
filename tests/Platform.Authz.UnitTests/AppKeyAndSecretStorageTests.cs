@@ -182,4 +182,73 @@ public sealed class AppKeyAndSecretStorageTests
         Assert.NotNull(validated2);
         Assert.Equal("app_byok", validated2!.AppId);
     }
+
+    [Fact]
+    public async Task BuiltInAuthHooks_SecretStorage_Presets_And_ValidationErrors_Work()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(now);
+        var store = new InMemoryAuthzStore(clock);
+        await store.RegisterAppAsync(new RegisterAppRequest("app_hooks", "HooksApp", "Hooks Demo", null));
+
+        var builtInStorage = new Platform.Authz.Infrastructure.Secrets.BuiltInSecretStorageProvider(store);
+        Assert.Equal("BuiltInInMemory", builtInStorage.ProviderName);
+
+        var keyService = new AppKeyManagementService(store, builtInStorage, clock);
+        var authn = new BuiltInApiKeyAuthenticator(keyService);
+        var authz = new BuiltInAppKeyPolicyAuthorizer();
+        Assert.Equal("AppApiKey", authn.SchemeName);
+
+        // Validation errors on CreateKeyAsync & RegisterExternalKeyAsync
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => keyService.CreateKeyAsync("missing_app", new CreateAppKeyRequest("k"), "a"));
+        await Assert.ThrowsAsync<AuthzValidationException>(() => keyService.CreateKeyAsync("app_hooks", new CreateAppKeyRequest(""), "a"));
+        await Assert.ThrowsAsync<AuthzValidationException>(() => keyService.CreateKeyAsync("app_hooks", new CreateAppKeyRequest("k", LifetimeMinutes: 1), "a"));
+        await Assert.ThrowsAsync<AuthzValidationException>(() => keyService.CreateKeyAsync("app_hooks", new CreateAppKeyRequest("k", Scope: "UnknownPreset"), "a"));
+        await Assert.ThrowsAsync<AuthzValidationException>(() => keyService.RegisterExternalKeyAsync("app_hooks", new RegisterExternalAppKeyRequest("k", "short"), "a"));
+        await Assert.ThrowsAsync<AuthzValidationException>(() => keyService.RegisterExternalKeyAsync("app_hooks", new RegisterExternalAppKeyRequest("k", "not-64-hex", IsPreHashed: true), "a"));
+
+        // Presets + qualified resource:action + policies/* wildcard + validation edge cases
+        foreach (var preset in new[] { "AuthorizeOnly", "ReadOnly", "PolicyPublisher", "FullAppAccess" })
+        {
+            var (label, p) = AppKeyPolicyEvaluator.ResolveAndValidatePolicy(preset, null);
+            Assert.Equal(preset, label);
+            Assert.NotEmpty(p.Statements);
+        }
+        Assert.Throws<AuthzValidationException>(() => AppKeyPolicyEvaluator.ValidateAndNormalize(new AppKeyPolicyDto([])));
+        Assert.Throws<AuthzValidationException>(() => AppKeyPolicyEvaluator.ValidateAndNormalize(new AppKeyPolicyDto([new AppKeyPolicyStatementDto("Maybe", ["*"], ["*"])])));
+        Assert.Throws<AuthzValidationException>(() => AppKeyPolicyEvaluator.ValidateAndNormalize(new AppKeyPolicyDto([new AppKeyPolicyStatementDto("Allow", [], ["*"])])));
+        Assert.Throws<AuthzValidationException>(() => AppKeyPolicyEvaluator.ValidateAndNormalize(new AppKeyPolicyDto([new AppKeyPolicyStatementDto("Allow", ["*"], [])])));
+
+        var qualifiedPolicy = AppKeyPolicyEvaluator.ValidateAndNormalize(new AppKeyPolicyDto([
+            new AppKeyPolicyStatementDto("Allow", ["policies/*"], ["policies:read"])
+        ]));
+        Assert.True(AppKeyPolicyEvaluator.Evaluate(qualifiedPolicy, "policies/billing", "read").Allowed);
+        Assert.False(AppKeyPolicyEvaluator.Evaluate(qualifiedPolicy, "policies/billing", "write").Allowed);
+
+        // BuiltInApiKeyAuthenticator: abstain when header absent, fail on invalid key, succeed on valid key
+        Assert.Null(await authn.AuthenticateAsync(new SentinelAuthnContext(new Dictionary<string, string>(), "app_hooks", "http")));
+        var failed = await authn.AuthenticateAsync(new SentinelAuthnContext(new Dictionary<string, string> { ["X-Api-Key"] = "bad_key" }, "app_hooks", "http"));
+        Assert.NotNull(failed);
+        Assert.False(failed!.Succeeded);
+
+        var created = await keyService.CreateKeyAsync("app_hooks", new CreateAppKeyRequest("built-in-key", 60, "ReadOnly"), "admin");
+        var ok = await authn.AuthenticateAsync(new SentinelAuthnContext(new Dictionary<string, string> { ["X-Api-Key"] = created.PlainTextKey }, "app_hooks", "http"));
+        Assert.NotNull(ok);
+        Assert.True(ok!.Succeeded);
+
+        // BuiltInAppKeyPolicyAuthorizer: allow read, deny write, deny cross-app, allow PlatformAdmin
+        Assert.True((await authz.AuthorizeAsync(new SentinelAuthzContext(ok, "app_hooks", "policies", "read", "http"))).Allowed);
+        Assert.False((await authz.AuthorizeAsync(new SentinelAuthzContext(ok, "app_hooks", "policies", "write", "http"))).Allowed);
+        Assert.False((await authz.AuthorizeAsync(new SentinelAuthzContext(ok, "other_app", "policies", "read", "http"))).Allowed);
+        Assert.True((await authz.AuthorizeAsync(new SentinelAuthzContext(new SentinelAuthnResult(true, IsPlatformAdmin: true), "other_app", "keys", "delete", "http"))).Allowed);
+
+        // UpdateKeyPolicyAsync + delete primitive on BuiltInSecretStorageProvider
+        var updated = await keyService.UpdateKeyPolicyAsync("app_hooks", created.Metadata.KeyId,
+            new UpdateAppKeyPolicyRequest(new AppKeyPolicyDto([new AppKeyPolicyStatementDto("Allow", ["*"], ["*"])])));
+        Assert.NotNull(updated);
+        Assert.Equal("Custom", updated!.Scope);
+        Assert.Null(await keyService.UpdateKeyPolicyAsync("app_hooks", "missing_key", new UpdateAppKeyPolicyRequest(qualifiedPolicy)));
+        Assert.False(await keyService.RevokeKeyAsync("app_hooks", "missing_key"));
+        Assert.True(await builtInStorage.DeleteAsync($"apps/app_hooks/api-keys/{created.Metadata.KeyId}"));
+    }
 }
