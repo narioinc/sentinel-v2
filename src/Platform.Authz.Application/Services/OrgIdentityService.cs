@@ -37,19 +37,39 @@ public sealed class OrgIdentityService(
         if (await store.GetPrimaryOrganizationAsync(ct) is not null)
             throw new AuthzValidationException("Sentinel organization is already initialized. Sign in as an Admin to add users.");
 
+        return await RegisterAccountAsync(req, ct);
+    }
+
+    /// <summary>
+    /// Self-service registration for any new user not yet in Sentinel.
+    /// Silently creates a dedicated Sentinel Organization for the user, seeds its default Developer
+    /// Access Policy, assigns the user as Admin, and signs them in immediately.
+    /// </summary>
+    public async Task<LoginResponse> RegisterAccountAsync(BootstrapOrganizationRequest req, CancellationToken ct = default)
+    {
         ValidateUserFields(req.UserId, req.Email, req.DisplayName);
         ValidatePassword(req.Password);
         if (string.IsNullOrWhiteSpace(req.OrgName))
-            throw new AuthzValidationException("Organization display name is required.");
+            throw new AuthzValidationException("Organization name is required.");
+
+        if (await store.GetUserByIdentifierAsync(req.UserId, ct) is not null)
+            throw new AuthzValidationException($"User ID '{req.UserId}' is already registered.");
+        if (await store.GetUserByIdentifierAsync(req.Email, ct) is not null)
+            throw new AuthzValidationException($"Email '{req.Email}' is already registered.");
 
         var now = clock.GetUtcNow();
-        var orgId = string.IsNullOrWhiteSpace(req.OrgId) ? "org_default" : req.OrgId.Trim().ToLowerInvariant();
+        var isFirstOrg = await store.GetPrimaryOrganizationAsync(ct) is null;
         var userId = req.UserId.Trim();
+        var orgId = !string.IsNullOrWhiteSpace(req.OrgId)
+            ? req.OrgId.Trim().ToLowerInvariant()
+            : isFirstOrg
+                ? "org_default"
+                : $"org_{Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(5))}";
 
         var org = new SentinelOrganization(orgId, req.OrgName.Trim(), false, userId, now, now);
         await store.UpsertOrganizationAsync(org, ct);
 
-        // Seed default reusable Developer Access Policy (allows create/publish/activate/rollback policies + playground)
+        var defaultPolicyId = isFirstOrg ? DefaultDeveloperAccessPolicyId : $"{orgId}:{DefaultDeveloperAccessPolicyId}";
         var defaultDevPolicy = new AppKeyPolicyDto([
             new AppKeyPolicyStatementDto("Allow", ["policies"], ["read", "write", "activate", "generate"]),
             new AppKeyPolicyStatementDto("Allow", ["authorize"], ["check", "explain"]),
@@ -59,7 +79,7 @@ public sealed class OrgIdentityService(
         ]);
 
         await store.UpsertAccessPolicyAsync(new SentinelAccessPolicyRecord(
-            AccessPolicyId: DefaultDeveloperAccessPolicyId,
+            AccessPolicyId: defaultPolicyId,
             OrgId: orgId,
             DisplayName: "Default Policy Developer",
             Description: "Allows developers to create, publish, activate, and rollback policies, use Playground, and view audit logs on their assigned apps.",
@@ -279,9 +299,9 @@ public sealed class OrgIdentityService(
     }
 
     // --- Organization & User Management (Admin Only) ---
-    public async Task<OrganizationSummaryDto> GetOrganizationSummaryAsync(CancellationToken ct = default)
+    public async Task<OrganizationSummaryDto> GetOrganizationSummaryAsync(CancellationToken ct = default, string? orgId = null)
     {
-        var org = await RequirePrimaryOrgAsync(ct);
+        var org = await RequireOrgAsync(orgId, ct);
         var users = await store.ListUsersAsync(org.OrgId, ct);
         var policies = await store.ListAccessPoliciesAsync(org.OrgId, ct);
         var providers = await store.ListOidcProvidersAsync(org.OrgId, ct);
@@ -297,9 +317,9 @@ public sealed class OrgIdentityService(
             org.CreatedAtUtc);
     }
 
-    public async Task<IReadOnlyList<OrgUserDto>> ListUsersAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<OrgUserDto>> ListUsersAsync(CancellationToken ct = default, string? orgId = null)
     {
-        var org = await RequirePrimaryOrgAsync(ct);
+        var org = await RequireOrgAsync(orgId, ct);
         var users = await store.ListUsersAsync(org.OrgId, ct);
         var result = new List<OrgUserDto>(users.Count);
         foreach (var u in users)
@@ -311,9 +331,9 @@ public sealed class OrgIdentityService(
         return result;
     }
 
-    public async Task<OrgUserDto> CreateUserAsync(CreateOrgUserRequest req, string actor, CancellationToken ct = default)
+    public async Task<OrgUserDto> CreateUserAsync(CreateOrgUserRequest req, string actor, CancellationToken ct = default, string? orgId = null)
     {
-        var org = await RequirePrimaryOrgAsync(ct);
+        var org = await RequireOrgAsync(orgId, ct);
         ValidateUserFields(req.UserId, req.Email, req.DisplayName);
         var role = NormalizeRole(req.Role);
 
@@ -417,9 +437,9 @@ public sealed class OrgIdentityService(
     }
 
     // --- Org-Managed Sentinel Access Policies (Admin Only) ---
-    public async Task<IReadOnlyList<SentinelAccessPolicyDto>> ListAccessPoliciesAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<SentinelAccessPolicyDto>> ListAccessPoliciesAsync(CancellationToken ct = default, string? orgId = null)
     {
-        var org = await RequirePrimaryOrgAsync(ct);
+        var org = await RequireOrgAsync(orgId, ct);
         var records = await store.ListAccessPoliciesAsync(org.OrgId, ct);
         var result = new List<SentinelAccessPolicyDto>(records.Count);
         foreach (var r in records)
@@ -430,9 +450,9 @@ public sealed class OrgIdentityService(
         return result;
     }
 
-    public async Task<SentinelAccessPolicyDto> UpsertAccessPolicyAsync(UpsertSentinelAccessPolicyRequest req, string actor, CancellationToken ct = default)
+    public async Task<SentinelAccessPolicyDto> UpsertAccessPolicyAsync(UpsertSentinelAccessPolicyRequest req, string actor, CancellationToken ct = default, string? orgId = null)
     {
-        var org = await RequirePrimaryOrgAsync(ct);
+        var org = await RequireOrgAsync(orgId, ct);
         if (string.IsNullOrWhiteSpace(req.AccessPolicyId) || string.IsNullOrWhiteSpace(req.DisplayName))
             throw new AuthzValidationException("accessPolicyId and displayName are required.");
 
@@ -469,16 +489,16 @@ public sealed class OrgIdentityService(
     }
 
     // --- Federated OIDC Providers (Okta, Azure B2C, AWS Cognito, etc.) ---
-    public async Task<IReadOnlyList<OidcProviderDto>> ListOidcProvidersAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<OidcProviderDto>> ListOidcProvidersAsync(CancellationToken ct = default, string? orgId = null)
     {
-        var org = await RequirePrimaryOrgAsync(ct);
+        var org = await RequireOrgAsync(orgId, ct);
         var list = await store.ListOidcProvidersAsync(org.OrgId, ct);
         return list.Select(ToOidcProviderDto).ToList();
     }
 
-    public async Task<OidcProviderDto> UpsertOidcProviderAsync(UpsertOidcProviderRequest req, CancellationToken ct = default)
+    public async Task<OidcProviderDto> UpsertOidcProviderAsync(UpsertOidcProviderRequest req, CancellationToken ct = default, string? orgId = null)
     {
-        var org = await RequirePrimaryOrgAsync(ct);
+        var org = await RequireOrgAsync(orgId, ct);
         if (string.IsNullOrWhiteSpace(req.ProviderId) || string.IsNullOrWhiteSpace(req.IssuerUrl) || string.IsNullOrWhiteSpace(req.ClientId))
             throw new AuthzValidationException("providerId, issuerUrl, and clientId are required.");
 
@@ -613,8 +633,10 @@ public sealed class OrgIdentityService(
     }
 
     // --- Helpers ---
-    private async Task<SentinelOrganization> RequirePrimaryOrgAsync(CancellationToken ct) =>
-        await store.GetPrimaryOrganizationAsync(ct)
+    private async Task<SentinelOrganization> RequireOrgAsync(string? orgId, CancellationToken ct) =>
+        (!string.IsNullOrWhiteSpace(orgId)
+            ? await store.GetOrganizationAsync(orgId, ct)
+            : await store.GetPrimaryOrganizationAsync(ct))
         ?? throw new KeyNotFoundException("Sentinel organization is not yet initialized.");
 
     private async Task<AuthenticatedUserDto> BuildAuthenticatedUserAsync(SentinelUser user, SentinelOrganization org, CancellationToken ct)

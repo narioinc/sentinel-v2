@@ -41,6 +41,20 @@ public static class AuthAndOrgEndpoints
         .AllowAnonymous()
         .WithName("BootstrapSentinelOrganization");
 
+        auth.MapPost("/register", async (
+            BootstrapOrganizationRequest req,
+            HttpContext http,
+            OrgIdentityService orgIdentity,
+            CancellationToken ct) =>
+        {
+            var res = await orgIdentity.RegisterAccountAsync(req, ct);
+            if (!string.IsNullOrWhiteSpace(res.AccessToken))
+                SetSessionCookie(http, res.AccessToken);
+            return Results.Created("/api/v1/auth/me", res);
+        })
+        .AllowAnonymous()
+        .WithName("RegisterSentinelAccount");
+
         auth.MapPost("/login", async (
             LoginRequest req,
             HttpContext http,
@@ -246,17 +260,17 @@ public static class AuthAndOrgEndpoints
         // --- Organization, Users, Sentinel Access Policies & Federated OIDC (Admin Only) ---
         var org = app.MapGroup("/api/v1/org").RequireAuthorization("PlatformAdminOnly");
 
-        org.MapGet("/", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.GetOrganizationSummaryAsync(ct)))
+        org.MapGet("/", async (ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.GetOrganizationSummaryAsync(ct, user.FindFirst("org_id")?.Value)))
             .WithName("GetOrganizationSummary");
 
-        org.MapGet("/users", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.ListUsersAsync(ct)))
+        org.MapGet("/users", async (ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.ListUsersAsync(ct, user.FindFirst("org_id")?.Value)))
             .WithName("ListOrganizationUsers");
 
         org.MapPost("/users", async (CreateOrgUserRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
         {
-            var created = await orgIdentity.CreateUserAsync(req, user.Identity?.Name ?? "admin", ct);
+            var created = await orgIdentity.CreateUserAsync(req, user.Identity?.Name ?? "admin", ct, user.FindFirst("org_id")?.Value);
             return Results.Created($"/api/v1/org/users/{created.UserId}", created);
         }).WithName("CreateOrganizationUser");
 
@@ -271,18 +285,18 @@ public static class AuthAndOrgEndpoints
         }).WithName("ResetUserTwoFactorAuth");
 
         // Admin-managed Sentinel Access Policies (reusable fine-grained Resource x Action policies for Developers)
-        org.MapGet("/access-policies", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.ListAccessPoliciesAsync(ct)))
+        org.MapGet("/access-policies", async (ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.ListAccessPoliciesAsync(ct, user.FindFirst("org_id")?.Value)))
             .WithName("ListSentinelAccessPolicies");
 
         org.MapPost("/access-policies", async (UpsertSentinelAccessPolicyRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
         {
-            var saved = await orgIdentity.UpsertAccessPolicyAsync(req, user.Identity?.Name ?? "admin", ct);
+            var saved = await orgIdentity.UpsertAccessPolicyAsync(req, user.Identity?.Name ?? "admin", ct, user.FindFirst("org_id")?.Value);
             return Results.Created($"/api/v1/org/access-policies/{saved.AccessPolicyId}", saved);
         }).WithName("CreateSentinelAccessPolicy");
 
         org.MapPut("/access-policies/{accessPolicyId}", async (string accessPolicyId, UpsertSentinelAccessPolicyRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.UpsertAccessPolicyAsync(req with { AccessPolicyId = accessPolicyId }, user.Identity?.Name ?? "admin", ct)))
+            Results.Ok(await orgIdentity.UpsertAccessPolicyAsync(req with { AccessPolicyId = accessPolicyId }, user.Identity?.Name ?? "admin", ct, user.FindFirst("org_id")?.Value)))
             .WithName("UpdateSentinelAccessPolicy");
 
         org.MapDelete("/access-policies/{accessPolicyId}", async (string accessPolicyId, OrgIdentityService orgIdentity, CancellationToken ct) =>
@@ -290,18 +304,18 @@ public static class AuthAndOrgEndpoints
             .WithName("DeleteSentinelAccessPolicy");
 
         // Admin-managed Federated OIDC Providers (Okta, Azure B2C, AWS Cognito, etc.)
-        org.MapGet("/oidc-providers", async (OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.ListOidcProvidersAsync(ct)))
+        org.MapGet("/oidc-providers", async (ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.ListOidcProvidersAsync(ct, user.FindFirst("org_id")?.Value)))
             .WithName("ListOidcProviders");
 
-        org.MapPost("/oidc-providers", async (UpsertOidcProviderRequest req, OrgIdentityService orgIdentity, CancellationToken ct) =>
+        org.MapPost("/oidc-providers", async (UpsertOidcProviderRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
         {
-            var saved = await orgIdentity.UpsertOidcProviderAsync(req, ct);
+            var saved = await orgIdentity.UpsertOidcProviderAsync(req, ct, user.FindFirst("org_id")?.Value);
             return Results.Created($"/api/v1/org/oidc-providers/{saved.ProviderId}", saved);
         }).WithName("CreateOidcProvider");
 
-        org.MapPut("/oidc-providers/{providerId}", async (string providerId, UpsertOidcProviderRequest req, OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.UpsertOidcProviderAsync(req with { ProviderId = providerId }, ct)))
+        org.MapPut("/oidc-providers/{providerId}", async (string providerId, UpsertOidcProviderRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
+            Results.Ok(await orgIdentity.UpsertOidcProviderAsync(req with { ProviderId = providerId }, ct, user.FindFirst("org_id")?.Value)))
             .WithName("UpdateOidcProvider");
 
         org.MapDelete("/oidc-providers/{providerId}", async (string providerId, OrgIdentityService orgIdentity, CancellationToken ct) =>
