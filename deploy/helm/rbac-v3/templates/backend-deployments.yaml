@@ -265,6 +265,14 @@ spec:
           env:
             - name: Storage__Provider
               value: "Postgres"
+            {{- if and .Values.openTelemetry .Values.openTelemetry.enabled }}
+            - name: OpenTelemetry__Enabled
+              value: "true"
+            - name: OpenTelemetry__OtlpEndpoint
+              value: {{ .Values.openTelemetry.otlpEndpoint | quote }}
+            - name: OpenTelemetry__ServiceName
+              value: {{ .Values.openTelemetry.serviceName | default "sentinel-authz-api" | quote }}
+            {{- end }}
             - name: ConnectionStrings__PostgresReadWrite
               valueFrom:
                 secretKeyRef:

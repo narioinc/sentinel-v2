@@ -4,6 +4,7 @@ using MonoCloud.Cedar.Value;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 using Platform.Authz.Engines.Cedar.Compilation;
 
 namespace Platform.Authz.Infrastructure.Pip;
@@ -34,15 +35,23 @@ public sealed class TimeAwareEntitySliceHydrator(
         string? tenantId = null)
     {
         var tenantScope = AuthzScopes.NormalizeTenantScope(tenantId);
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.pip.hydrate_slice");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.tenant_id", tenantScope);
+        activity?.SetTag("sentinel.principal_type", principal.Type);
+        activity?.SetTag("sentinel.resource_type", resource.Type);
+
         var now = timeProvider.GetUtcNow();
         var entities = new HashSet<Entity>(bundle.SchemaActionEntities);
 
         // 1. Hydrate Principal + Stored Roles (merging app-wide "_app" + tenant-specific) + ZERO-DRIFT Temporary Role Expiry Filter
         var principalKey = $"pip:{appId}:{tenantScope}:{principal.Type}:{principal.Id}";
+        var principalCacheMiss = false;
         var principalCached = await cache.GetOrCreateAsync(
             principalKey,
             async token =>
             {
+                principalCacheMiss = true;
                 var graph = await store.GetEntityWithAncestorsAsync(appId, principal.Type, principal.Id, 10, token, tenantScope);
                 var grants = await store.GetPrincipalRoleGrantsAsync(
                     appId, principal.Type, principal.Id, now.AddMinutes(-30), token, tenantScope);
@@ -50,6 +59,9 @@ public sealed class TimeAwareEntitySliceHydrator(
             },
             DefaultCacheOptions,
             cancellationToken: ct);
+        activity?.SetTag("sentinel.pip.principal_cache_hit", !principalCacheMiss);
+        activity?.SetTag("sentinel.pip.principal_ancestors", principalCached.EntitiesWithAncestors.Count);
+        activity?.SetTag("sentinel.pip.role_grants", principalCached.RoleGrants.Count);
 
         var principalUid = bundle.QualifyEntity(principal.Type, principal.Id);
         var principalParents = new HashSet<EntityUID>();

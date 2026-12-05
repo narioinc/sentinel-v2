@@ -156,9 +156,9 @@ export const OtelDiagnosticsTab: React.FC<Props> = ({ apiFetch }) => {
       {metrics && (
         <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
-            <div className="text-[10px] uppercase font-semibold text-slate-400">Buffered Spans</div>
+            <div className="text-[10px] uppercase font-semibold text-slate-400">Jaeger Spans</div>
             <div className="text-xl font-bold text-white mt-1 font-mono">{metrics.totalCapturedSpans}</div>
-            <div className="text-[10px] text-slate-500 mt-0.5">Ring capacity 500</div>
+            <div className="text-[10px] text-slate-500 mt-0.5">Last 1h lookback</div>
           </div>
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
             <div className="text-[10px] uppercase font-semibold text-slate-400">Error Rate</div>

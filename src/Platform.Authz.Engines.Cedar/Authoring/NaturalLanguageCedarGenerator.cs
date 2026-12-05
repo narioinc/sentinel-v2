@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Domain.Telemetry;
 using Platform.Authz.Engines.Cedar.Compilation;
 
 namespace Platform.Authz.Engines.Cedar.Authoring;
@@ -27,6 +28,10 @@ public sealed partial class NaturalLanguageCedarGenerator(
         GenerateCedarRequest request,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ai.generate_cedar");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.ai_mode", chatClient is not null ? "llm" : "deterministic");
+
         if (string.IsNullOrWhiteSpace(request.Description))
             throw new AuthzValidationException("A plain-English 'description' is required to generate a Cedar policy.");
 

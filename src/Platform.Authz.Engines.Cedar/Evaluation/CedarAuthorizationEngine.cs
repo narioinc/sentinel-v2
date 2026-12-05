@@ -6,6 +6,7 @@ using MonoCloud.Cedar.Value;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 using Platform.Authz.Engines.Cedar.Compilation;
 using Platform.Authz.Engines.Cedar.Diagnostics;
 
@@ -23,6 +24,11 @@ public sealed class CedarAuthorizationEngine(
 
     public async Task<CanResponse> CheckCanAsync(string appId, CanRequest request, CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.pdp.check_can");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.tenant_id", request.TenantId ?? AuthzScopes.AppLevelTenantId);
+        activity?.SetTag("sentinel.action", request.Action);
+
         var sw = Stopwatch.StartNew();
         var resolution = await bundleProvider.ResolveBundleForTenantAsync(appId, request.TenantId, ct);
         if (resolution.Bundle is null)
@@ -67,6 +73,10 @@ public sealed class CedarAuthorizationEngine(
         sw.Stop();
 
         var (allowed, reasons, errors) = UnpackResponse(bundle, resp);
+        activity?.SetTag("sentinel.policy_version", bundle.Version);
+        activity?.SetTag("sentinel.decision", allowed ? "Allow" : "Deny");
+        activity?.SetTag("sentinel.eval_ms", Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+
         auditSink.Enqueue(new AuditDecisionRecord(
             timeProvider.GetUtcNow(),
             appId,

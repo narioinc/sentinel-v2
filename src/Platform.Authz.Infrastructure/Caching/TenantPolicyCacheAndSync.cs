@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 using Platform.Authz.Engines.Cedar.Compilation;
 using StackExchange.Redis;
 
@@ -63,8 +64,17 @@ public sealed class TenantPolicyCache(
     public async Task<CompiledTenantPolicyBundle> GetVersionBundleAsync(string appId, long version, CancellationToken ct = default, string policyId = AuthzScopes.DefaultPolicyId)
     {
         var pid = AuthzScopes.NormalizePolicyId(policyId);
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.cache.get_version_bundle");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.policy_id", pid);
+        activity?.SetTag("sentinel.policy_version", version);
+
         if (_compiledBundles.TryGetValue((appId, pid, version), out var cached))
+        {
+            activity?.SetTag("sentinel.cache_hit", true);
             return cached;
+        }
+        activity?.SetTag("sentinel.cache_hit", false);
 
         var app = await store.GetAppAsync(appId, ct)
             ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");

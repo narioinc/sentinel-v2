@@ -8,6 +8,7 @@ using MonoCloud.Cedar.Model.Schema;
 using MonoCloud.Cedar.Value;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Engines.Cedar.Compilation;
 
@@ -49,6 +50,13 @@ public sealed class CedarBundleCompiler : IPolicyBundleCompiler
         string policiesSource,
         bool strictValidation = true)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.cedar.compile_bundle");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.namespace", expectedNamespace);
+        activity?.SetTag("sentinel.policy_version", version);
+        activity?.SetTag("sentinel.schema_bytes", schemaSource?.Length ?? 0);
+        activity?.SetTag("sentinel.policies_bytes", policiesSource?.Length ?? 0);
+
         if (string.IsNullOrWhiteSpace(policiesSource))
             throw new AuthzValidationException("Cedar policies document cannot be empty.");
 

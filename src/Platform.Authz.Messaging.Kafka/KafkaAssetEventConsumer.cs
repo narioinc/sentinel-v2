@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Messaging.Kafka;
 
@@ -75,6 +76,12 @@ public sealed class KafkaAssetEventConsumer(
 
                 if (evt is not null && !string.IsNullOrWhiteSpace(evt.AppId))
                 {
+                    using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.kafka.consume_asset_event");
+                    activity?.SetTag("messaging.system", "kafka");
+                    activity?.SetTag("messaging.destination.name", topic);
+                    activity?.SetTag("sentinel.app_id", evt.AppId);
+                    activity?.SetTag("sentinel.entity_type", evt.EntityType);
+
                     await store.UpsertEntitiesAsync(
                         evt.AppId,
                         [new EntityInputDto(evt.EntityType, evt.EntityId, evt.Parents, evt.Attributes)],

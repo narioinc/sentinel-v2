@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Infrastructure.Audit;
 
@@ -48,7 +49,11 @@ public sealed class AuditFlushWorker(
                     batch.Add(item);
 
                 if (batch.Count > 0)
+                {
+                    using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.worker.audit_flush");
+                    activity?.SetTag("sentinel.batch_size", batch.Count);
                     await store.AppendAuditBatchAsync(batch, stoppingToken);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -77,13 +82,16 @@ public sealed class TemporaryRoleExpiryWorker(
             try
             {
                 var reaped = await store.ReapExpiredTemporaryRolesAsync(timeProvider.GetUtcNow(), 250, stoppingToken);
-                foreach (var item in reaped)
-                {
-                    await syncNotifier.PublishEntityInvalidatedAsync(item.AppId, item.PrincipalType, item.PrincipalId, stoppingToken);
-                }
-
                 if (reaped.Count > 0)
+                {
+                    using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.worker.reap_expired_jit_roles");
+                    activity?.SetTag("sentinel.reaped_count", reaped.Count);
+                    foreach (var item in reaped)
+                    {
+                        await syncNotifier.PublishEntityInvalidatedAsync(item.AppId, item.PrincipalType, item.PrincipalId, stoppingToken);
+                    }
                     logger.LogInformation("Marked {Count} expired temporary role grants as Expired.", reaped.Count);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

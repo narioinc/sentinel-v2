@@ -3,6 +3,7 @@ using System.Text;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Application.Services;
 
@@ -69,6 +70,10 @@ public sealed class PolicyLifecycleService(
         string policyId = AuthzScopes.DefaultPolicyId)
     {
         var pid = AuthzScopes.NormalizePolicyId(policyId);
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.control.publish_bundle");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.policy_id", pid);
+        activity?.SetTag("sentinel.actor", actor);
         var app = await store.GetAppAsync(appId, ct)
             ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
 
