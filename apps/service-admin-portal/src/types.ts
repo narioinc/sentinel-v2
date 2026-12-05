@@ -104,4 +104,5 @@ export interface OtelDiagnosticsResponseDto {
   resourceAttributes: Record<string, string>;
   metrics: OtelMetricsSnapshotDto;
   spans: OtelSpanDto[];
+  availableServices?: string[];
 }

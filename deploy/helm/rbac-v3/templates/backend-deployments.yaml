@@ -105,7 +105,7 @@ spec:
             - name: OpenTelemetry__JaegerQueryUrl
               value: {{ .Values.openTelemetry.jaegerQueryUrl | quote }}
             - name: OpenTelemetry__ServiceName
-              value: {{ .Values.openTelemetry.serviceName | default "sentinel-authz-api" | quote }}
+              value: "sentinel-pdp-api"
             {{- end }}
             - name: ASPNETCORE_URLS
               value: "http://+:8080;http://+:8081"
@@ -196,7 +196,7 @@ spec:
             - name: OpenTelemetry__JaegerQueryUrl
               value: {{ .Values.openTelemetry.jaegerQueryUrl | quote }}
             - name: OpenTelemetry__ServiceName
-              value: {{ .Values.openTelemetry.serviceName | default "sentinel-authz-api" | quote }}
+              value: "sentinel-control-api"
             {{- end }}
             - name: ASPNETCORE_URLS
               value: "http://+:8080"
@@ -271,7 +271,7 @@ spec:
             - name: OpenTelemetry__OtlpEndpoint
               value: {{ .Values.openTelemetry.otlpEndpoint | quote }}
             - name: OpenTelemetry__ServiceName
-              value: {{ .Values.openTelemetry.serviceName | default "sentinel-authz-api" | quote }}
+              value: "sentinel-worker"
             {{- end }}
             - name: ConnectionStrings__PostgresReadWrite
               valueFrom:

@@ -45,13 +45,14 @@ public sealed class OtelDiagnosticsService(IConfiguration configuration)
         string? status = null,
         double? minDurationMs = null,
         int limit = 100,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? serviceFilter = null)
     {
         var serverRole = configuration["ServerRole"] ?? "Combined";
         var resourceAttrs = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["service.name"] = ServiceName,
-            ["service.version"] = "2.2.2",
+            ["service.version"] = "2.3.1",
             ["sentinel.server.role"] = serverRole,
             ["host.name"] = Environment.MachineName,
             ["process.runtime.description"] = RuntimeInformation.FrameworkDescription
@@ -64,7 +65,7 @@ public sealed class OtelDiagnosticsService(IConfiguration configuration)
             return new OtelDiagnosticsResponseDto(
                 Enabled: false,
                 ServiceName: ServiceName,
-                ServiceVersion: "2.2.2",
+                ServiceVersion: "2.3.1",
                 ServerRole: serverRole,
                 OtlpEndpoint: OtlpEndpoint,
                 JaegerQueryUrl: string.IsNullOrWhiteSpace(JaegerQueryUrl) ? null : JaegerQueryUrl,
@@ -73,37 +74,61 @@ public sealed class OtelDiagnosticsService(IConfiguration configuration)
                 CapturedAtUtc: DateTimeOffset.UtcNow,
                 ResourceAttributes: resourceAttrs,
                 Metrics: baseMetrics,
-                Spans: []);
+                Spans: [],
+                AvailableServices: []);
         }
 
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-            var traceLimit = Math.Clamp(limit, 1, 200);
-            var url = $"{JaegerQueryUrl}/api/traces?service={Uri.EscapeDataString(ServiceName)}&limit={traceLimit}&lookback=1h";
-            if (minDurationMs is > 0)
-                url += $"&minDuration={Math.Round(minDurationMs.Value)}ms";
 
-            using var resp = await http.GetAsync(url, ct);
-            if (!resp.IsSuccessStatusCode)
+            // Discover all Sentinel services registered in Jaeger (sentinel-control-api, sentinel-pdp-api, sentinel-worker, etc.)
+            var discoveredServices = new List<string>();
+            using (var svcResp = await http.GetAsync($"{JaegerQueryUrl}/api/services", ct))
             {
-                return new OtelDiagnosticsResponseDto(
-                    Enabled: true,
-                    ServiceName: ServiceName,
-                    ServiceVersion: "2.2.2",
-                    ServerRole: serverRole,
-                    OtlpEndpoint: OtlpEndpoint,
-                    JaegerQueryUrl: JaegerQueryUrl,
-                    JaegerError: $"Jaeger Query API returned HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).",
-                    DocsPath: SetupDocsPath,
-                    CapturedAtUtc: DateTimeOffset.UtcNow,
-                    ResourceAttributes: resourceAttrs,
-                    Metrics: baseMetrics,
-                    Spans: []);
+                if (svcResp.IsSuccessStatusCode)
+                {
+                    var svcDoc = await svcResp.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+                    if (svcDoc.TryGetProperty("data", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in arr.EnumerateArray())
+                        {
+                            var name = item.GetString();
+                            if (!string.IsNullOrWhiteSpace(name) && !name.StartsWith("jaeger", StringComparison.OrdinalIgnoreCase))
+                                discoveredServices.Add(name);
+                        }
+                    }
+                }
             }
 
-            var doc = await resp.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
-            var parsedSpans = ParseJaegerTraces(doc);
+            if (discoveredServices.Count == 0)
+                discoveredServices.Add(ServiceName);
+            discoveredServices.Sort(StringComparer.Ordinal);
+
+            var targetServices = !string.IsNullOrWhiteSpace(serviceFilter) && !serviceFilter.Equals("All", StringComparison.OrdinalIgnoreCase)
+                ? [serviceFilter.Trim()]
+                : discoveredServices;
+
+            var traceLimitPerSvc = Math.Clamp(limit / Math.Max(1, targetServices.Count), 20, 200);
+            var seenSpanKeys = new HashSet<string>(StringComparer.Ordinal);
+            var parsedSpans = new List<OtelSpanDto>();
+
+            foreach (var svc in targetServices)
+            {
+                var url = $"{JaegerQueryUrl}/api/traces?service={Uri.EscapeDataString(svc)}&limit={traceLimitPerSvc}&lookback=1h";
+                if (minDurationMs is > 0)
+                    url += $"&minDuration={Math.Round(minDurationMs.Value)}ms";
+
+                using var resp = await http.GetAsync(url, ct);
+                if (!resp.IsSuccessStatusCode) continue;
+
+                var doc = await resp.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+                foreach (var sp in ParseJaegerTraces(doc))
+                {
+                    if (seenSpanKeys.Add($"{sp.TraceId}:{sp.SpanId}"))
+                        parsedSpans.Add(sp);
+                }
+            }
 
             IEnumerable<OtelSpanDto> filtered = parsedSpans;
             if (!string.IsNullOrWhiteSpace(status) && !status.Equals("All", StringComparison.OrdinalIgnoreCase))
@@ -131,7 +156,7 @@ public sealed class OtelDiagnosticsService(IConfiguration configuration)
             return new OtelDiagnosticsResponseDto(
                 Enabled: true,
                 ServiceName: ServiceName,
-                ServiceVersion: "2.2.2",
+                ServiceVersion: "2.3.1",
                 ServerRole: serverRole,
                 OtlpEndpoint: OtlpEndpoint,
                 JaegerQueryUrl: JaegerQueryUrl,
@@ -140,14 +165,15 @@ public sealed class OtelDiagnosticsService(IConfiguration configuration)
                 CapturedAtUtc: DateTimeOffset.UtcNow,
                 ResourceAttributes: resourceAttrs,
                 Metrics: BuildRuntimeMetrics(parsedSpans),
-                Spans: ordered);
+                Spans: ordered,
+                AvailableServices: discoveredServices);
         }
         catch (Exception ex)
         {
             return new OtelDiagnosticsResponseDto(
                 Enabled: true,
                 ServiceName: ServiceName,
-                ServiceVersion: "2.2.2",
+                ServiceVersion: "2.3.1",
                 ServerRole: serverRole,
                 OtlpEndpoint: OtlpEndpoint,
                 JaegerQueryUrl: JaegerQueryUrl,
@@ -156,7 +182,8 @@ public sealed class OtelDiagnosticsService(IConfiguration configuration)
                 CapturedAtUtc: DateTimeOffset.UtcNow,
                 ResourceAttributes: resourceAttrs,
                 Metrics: baseMetrics,
-                Spans: []);
+                Spans: [],
+                AvailableServices: []);
         }
     }
 

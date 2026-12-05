@@ -21,6 +21,7 @@ interface Props {
 }
 
 export const OtelDiagnosticsTab: React.FC<Props> = ({ apiFetch }) => {
+  const [service, setService] = useState("All");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("All");
   const [minDuration, setMinDuration] = useState("");
@@ -28,13 +29,14 @@ export const OtelDiagnosticsTab: React.FC<Props> = ({ apiFetch }) => {
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   const params = new URLSearchParams();
+  if (service !== "All") params.set("service", service);
   if (search.trim()) params.set("search", search.trim());
   if (status !== "All") params.set("status", status);
   if (minDuration && Number(minDuration) > 0) params.set("minDurationMs", minDuration);
   params.set("limit", "200");
 
   const { data, isFetching, refetch } = useQuery<OtelDiagnosticsResponseDto>({
-    queryKey: ["service-otel", search, status, minDuration],
+    queryKey: ["service-otel", service, search, status, minDuration],
     queryFn: () => apiFetch(`/api/v1/admin/telemetry/otel?${params.toString()}`),
     refetchInterval: autoRefresh ? 5000 : false
   });
@@ -202,6 +204,18 @@ export const OtelDiagnosticsTab: React.FC<Props> = ({ apiFetch }) => {
 
       {/* Filter Bar */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center gap-3">
+        <select
+          value={service}
+          onChange={(e) => setService(e.target.value)}
+          className="bg-slate-950 border border-slate-700 text-slate-200 rounded-md px-2.5 py-1.5 text-xs font-medium"
+        >
+          <option value="All">All Sentinel Services ({data?.availableServices?.length ?? 0})</option>
+          {(data?.availableServices ?? []).map((svc) => (
+            <option key={svc} value={svc}>
+              {svc}
+            </option>
+          ))}
+        </select>
         <div className="relative flex-1 min-w-[240px]">
           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
           <input

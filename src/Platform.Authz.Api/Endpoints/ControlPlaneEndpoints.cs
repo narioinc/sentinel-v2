@@ -134,6 +134,7 @@ public static class ControlPlaneEndpoints
         // Sentinel Service Operator OpenTelemetry / Jaeger Trace Diagnostics (Service/Infra Admin Only)
         adminObsGroup.MapGet("/telemetry/otel", async (
             HttpContext http,
+            string? service,
             string? search,
             string? status,
             double? minDurationMs,
@@ -144,7 +145,7 @@ public static class ControlPlaneEndpoints
             if (http.Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto)
                 return Results.Problem(title: "Forbidden", detail: "OpenTelemetry diagnostics are restricted to Sentinel service administrators.", statusCode: StatusCodes.Status403Forbidden);
 
-            return Results.Ok(await otel.CollectDiagnosticsAsync(search, status, minDurationMs, limit ?? 100, ct));
+            return Results.Ok(await otel.CollectDiagnosticsAsync(search, status, minDurationMs, limit ?? 100, ct, service));
         })
         .WithName("GetOtelDiagnostics");
 

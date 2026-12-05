@@ -90,4 +90,5 @@ public sealed record OtelDiagnosticsResponseDto(
     DateTimeOffset CapturedAtUtc,
     IReadOnlyDictionary<string, string> ResourceAttributes,
     OtelMetricsSnapshotDto Metrics,
-    IReadOnlyList<OtelSpanDto> Spans);
+    IReadOnlyList<OtelSpanDto> Spans,
+    IReadOnlyList<string>? AvailableServices = null);
