@@ -1,9 +1,11 @@
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
-use tonic::metadata::MetadataValue;
+use tonic::metadata::{MetadataKey, MetadataValue};
 use tonic::transport::Channel;
 use tonic::Request;
 
@@ -18,12 +20,24 @@ pub enum Transport {
 }
 
 #[derive(Debug, Clone)]
+pub struct SentinelRequestContext<'a> {
+    pub method: &'a str,
+    pub path: &'a str,
+    pub body: Option<&'a str>,
+    pub transport: Transport,
+}
+
+pub type AuthHeadersProvider =
+    Arc<dyn Fn(&SentinelRequestContext<'_>) -> HashMap<String, String> + Send + Sync>;
+
+#[derive(Clone)]
 pub struct SentinelClientOptions {
     pub endpoint: String,
     pub grpc_endpoint: Option<String>,
     pub transport: Transport,
     pub default_app_id: Option<String>,
     pub api_key: Option<String>,
+    pub auth_headers_provider: Option<AuthHeadersProvider>,
     pub bearer_token: Option<String>,
     pub platform_admin_key: Option<String>,
     pub oauth_client_id: Option<String>,
@@ -38,6 +52,7 @@ impl Default for SentinelClientOptions {
             transport: Transport::Http,
             default_app_id: None,
             api_key: None,
+            auth_headers_provider: None,
             bearer_token: None,
             platform_admin_key: None,
             oauth_client_id: None,
@@ -151,7 +166,7 @@ impl SentinelClient {
             .ok_or_else(|| SentinelError::Validation("app_id or default_app_id is required".into()))
     }
 
-    fn http_headers(&self) -> Result<HeaderMap, SentinelError> {
+    fn http_headers(&self, method: &str, path: &str, body: Option<&str>) -> Result<HeaderMap, SentinelError> {
         let mut h = HeaderMap::new();
         h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         if let Some(ref key) = self.options.api_key {
@@ -166,6 +181,14 @@ impl SentinelClient {
         if let Some(ref cid) = self.options.oauth_client_id {
             h.insert("X-OAuth-Client-Id", HeaderValue::from_str(cid).map_err(|e| SentinelError::Validation(e.to_string()))?);
         }
+        if let Some(ref provider) = self.options.auth_headers_provider {
+            let ctx = SentinelRequestContext { method, path, body, transport: Transport::Http };
+            for (k, v) in provider(&ctx) {
+                let name = HeaderName::from_bytes(k.as_bytes()).map_err(|e| SentinelError::Validation(e.to_string()))?;
+                let val = HeaderValue::from_str(&v).map_err(|e| SentinelError::Validation(e.to_string()))?;
+                h.insert(name, val);
+            }
+        }
         Ok(h)
     }
 
@@ -176,9 +199,10 @@ impl SentinelClient {
         body: Option<&Value>,
     ) -> Result<T, SentinelError> {
         let url = format!("{}{}", self.options.endpoint.trim_end_matches('/'), path);
-        let mut req = self.http.request(method, url).headers(self.http_headers()?);
-        if let Some(b) = body {
-            req = req.json(b);
+        let serialized = body.map(|b| b.to_string());
+        let mut req = self.http.request(method.clone(), url).headers(self.http_headers(method.as_str(), path, serialized.as_deref())?);
+        if let Some(b) = serialized {
+            req = req.body(b);
         }
         let resp = req.send().await.map_err(|e| SentinelError::Transport(e.to_string()))?;
         let status = resp.status();
@@ -215,6 +239,14 @@ impl SentinelClient {
         }
         if let Some(ref admin) = self.options.platform_admin_key {
             req.metadata_mut().insert("x-platform-admin-key", MetadataValue::try_from(admin.as_str()).map_err(|e| SentinelError::Validation(e.to_string()))?);
+        }
+        if let Some(ref provider) = self.options.auth_headers_provider {
+            let ctx = SentinelRequestContext { method: "GRPC", path: "platform.authz.v1", body: None, transport: Transport::Grpc };
+            for (k, v) in provider(&ctx) {
+                let key = MetadataKey::from_bytes(k.to_lowercase().as_bytes()).map_err(|e| SentinelError::Validation(e.to_string()))?;
+                let val = MetadataValue::try_from(v.as_str()).map_err(|e| SentinelError::Validation(e.to_string()))?;
+                req.metadata_mut().insert(key, val);
+            }
         }
         Ok(req)
     }
@@ -365,6 +397,10 @@ impl<'a> ApiKeysClient<'a> {
     pub async fn create(&self, req: &Value, app_id: Option<&str>) -> Result<Value, SentinelError> {
         let app = self.client.resolve_app(app_id)?;
         self.client.http_json(reqwest::Method::POST, &format!("/api/v1/apps/{app}/api-keys"), Some(req)).await
+    }
+    pub async fn register_external(&self, req: &Value, app_id: Option<&str>) -> Result<Value, SentinelError> {
+        let app = self.client.resolve_app(app_id)?;
+        self.client.http_json(reqwest::Method::POST, &format!("/api/v1/apps/{app}/api-keys/external"), Some(req)).await
     }
     pub async fn update_policy(&self, key_id: &str, policy: &Value, app_id: Option<&str>) -> Result<Value, SentinelError> {
         let app = self.client.resolve_app(app_id)?;

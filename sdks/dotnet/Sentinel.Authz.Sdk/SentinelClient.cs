@@ -72,6 +72,7 @@ public interface IApiKeysClient
 {
     Task<IReadOnlyList<AppKeyMetadataDto>> ListAsync(string? appId = null, CancellationToken ct = default);
     Task<CreateAppKeyResponse> CreateAsync(CreateAppKeyRequest request, string? appId = null, CancellationToken ct = default);
+    Task<AppKeyMetadataDto> RegisterExternalAsync(RegisterExternalAppKeyRequest request, string? appId = null, CancellationToken ct = default);
     Task<AppKeyMetadataDto> UpdatePolicyAsync(string keyId, UpdateAppKeyPolicyRequest request, string? appId = null, CancellationToken ct = default);
     Task<bool> RevokeAsync(string keyId, string? appId = null, CancellationToken ct = default);
 }
@@ -209,6 +210,8 @@ public sealed class SentinelClient : ISentinelClient
             parent._transport.ListApiKeysAsync(parent.ResolveAppId(appId), ct);
         public Task<CreateAppKeyResponse> CreateAsync(CreateAppKeyRequest request, string? appId = null, CancellationToken ct = default) =>
             parent._transport.CreateApiKeyAsync(parent.ResolveAppId(appId), request, ct);
+        public Task<AppKeyMetadataDto> RegisterExternalAsync(RegisterExternalAppKeyRequest request, string? appId = null, CancellationToken ct = default) =>
+            parent._transport.RegisterExternalApiKeyAsync(parent.ResolveAppId(appId), request, ct);
         public Task<AppKeyMetadataDto> UpdatePolicyAsync(string keyId, UpdateAppKeyPolicyRequest request, string? appId = null, CancellationToken ct = default) =>
             parent._transport.UpdateApiKeyPolicyAsync(parent.ResolveAppId(appId), keyId, request, ct);
         public Task<bool> RevokeAsync(string keyId, string? appId = null, CancellationToken ct = default) =>

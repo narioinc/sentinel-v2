@@ -11,6 +11,7 @@ import {
   ISentinelTransport,
   PermissionsRequest,
   PermissionsResponse,
+  RegisterExternalAppKeyRequest,
   SentinelClientOptions,
   SentinelError,
   SentinelForbiddenError,
@@ -28,7 +29,7 @@ export class HttpSentinelTransport implements ISentinelTransport {
     this.timeoutMs = options.timeoutMs ?? 5000;
   }
 
-  private async buildHeaders(): Promise<Record<string, string>> {
+  private async buildHeaders(method: string, path: string, body?: string): Promise<Record<string, string>> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.options.apiKey) headers["X-Api-Key"] = this.options.apiKey;
     if (this.options.bearerTokenProvider) {
@@ -37,17 +38,22 @@ export class HttpSentinelTransport implements ISentinelTransport {
     }
     if (this.options.platformAdminKey) headers["X-Platform-Admin-Key"] = this.options.platformAdminKey;
     if (this.options.oauthClientId) headers["X-OAuth-Client-Id"] = this.options.oauthClientId;
+    if (this.options.authHeadersProvider) {
+      const custom = await this.options.authHeadersProvider({ method, path, body, transport: "http" });
+      Object.assign(headers, custom);
+    }
     return headers;
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const jsonBody = body !== undefined ? JSON.stringify(body) : undefined;
     try {
       const res = await fetch(`${this.baseUrl}${path}`, {
         method,
-        headers: await this.buildHeaders(),
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        headers: await this.buildHeaders(method, path, jsonBody),
+        body: jsonBody,
         signal: controller.signal
       });
       if (!res.ok) {
@@ -121,6 +127,7 @@ export class HttpSentinelTransport implements ISentinelTransport {
 
   listApiKeys(appId: string) { return this.request<AppKeyMetadata[]>("GET", `/api/v1/apps/${appId}/api-keys`); }
   createApiKey(appId: string, req: CreateAppKeyRequest) { return this.request<CreateAppKeyResponse>("POST", `/api/v1/apps/${appId}/api-keys`, req); }
+  registerExternalApiKey(appId: string, req: RegisterExternalAppKeyRequest) { return this.request<AppKeyMetadata>("POST", `/api/v1/apps/${appId}/api-keys/external`, req); }
   updateApiKeyPolicy(appId: string, keyId: string, policy: AppKeyPolicy) { return this.request<AppKeyMetadata>("PUT", `/api/v1/apps/${appId}/api-keys/${keyId}/policy`, { policy }); }
   revokeApiKey(appId: string, keyId: string) { return this.requestDelete(`/api/v1/apps/${appId}/api-keys/${keyId}`); }
 

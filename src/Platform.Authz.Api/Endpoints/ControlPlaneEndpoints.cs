@@ -353,6 +353,20 @@ public static class ControlPlaneEndpoints
         .RequireKeyPermission("keys", "write")
         .WithName("CreateAppApiKey");
 
+        appGroup.MapPost("/api-keys/external", async (
+            string appId,
+            RegisterExternalAppKeyRequest req,
+            ClaimsPrincipal user,
+            AppKeyManagementService keys,
+            CancellationToken ct) =>
+        {
+            var actor = user.Identity?.Name ?? "app-admin";
+            var registered = await keys.RegisterExternalKeyAsync(appId, req, actor, ct);
+            return Results.Created($"/api/v1/apps/{appId}/api-keys/{registered.KeyId}", registered);
+        })
+        .RequireKeyPermission("keys", "write")
+        .WithName("RegisterExternalAppApiKey");
+
         appGroup.MapPut("/api-keys/{keyId}/policy", async (
             string appId,
             string keyId,

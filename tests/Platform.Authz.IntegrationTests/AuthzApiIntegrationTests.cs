@@ -1,10 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Contracts.Grpc;
+using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Infrastructure;
 using Sentinel.Authz.Sdk;
 using Xunit;
 
@@ -452,5 +456,124 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         // Revoke key via admin SDK
         Assert.True(await adminSdk.ApiKeys.RevokeAsync(createdKey.Metadata.KeyId));
         await Assert.ThrowsAsync<SentinelUnauthorizedException>(() => appSdk.Policies.ListAsync());
+    }
+
+    private sealed class TestHmacCallAuthenticator : ISentinelCallAuthenticator
+    {
+        public const string SharedSecret = "super_secret_enterprise_hmac_signing_key_2026";
+        public string SchemeName => "EnterpriseHmac";
+
+        public Task<SentinelAuthnResult?> AuthenticateAsync(SentinelAuthnContext context, CancellationToken ct = default)
+        {
+            if (!context.Headers.TryGetValue("x-key-id", out var keyId) ||
+                !context.Headers.TryGetValue("x-request-signature", out var sig))
+                return Task.FromResult<SentinelAuthnResult?>(null);
+
+            var expected = Convert.ToHexStringLower(
+                HMACSHA256.HashData(Encoding.UTF8.GetBytes(SharedSecret), Encoding.UTF8.GetBytes($"{keyId}:{context.RouteAppId}")));
+
+            if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(sig), Encoding.ASCII.GetBytes(expected)))
+                return Task.FromResult<SentinelAuthnResult?>(new SentinelAuthnResult(false, FailureReason: "Invalid HMAC signature."));
+
+            return Task.FromResult<SentinelAuthnResult?>(new SentinelAuthnResult(
+                Succeeded: true,
+                PrincipalName: $"hmac:{keyId}",
+                AppId: "app_global_corp_hierarchy",
+                KeyId: keyId,
+                CustomContext: new HashSet<string>(["authorize:check", "policies:read"], StringComparer.OrdinalIgnoreCase)));
+        }
+    }
+
+    private sealed class TestCustomScopeAuthorizer : ISentinelCallAuthorizer
+    {
+        public Task<SentinelAuthzResult> AuthorizeAsync(SentinelAuthzContext context, CancellationToken ct = default)
+        {
+            if (context.Caller.CustomContext is not HashSet<string> allowedScopes)
+                return Task.FromResult(new SentinelAuthzResult(false, "Missing custom scopes."));
+
+            var permission = $"{context.Resource.Split('/')[0]}:{context.Action}";
+            return Task.FromResult(allowedScopes.Contains(permission)
+                ? new SentinelAuthzResult(true, $"Custom authorizer permitted {permission}.")
+                : new SentinelAuthzResult(false, $"Custom authorizer denied {permission}."));
+        }
+    }
+
+    [Fact]
+    public async Task ByokExternalKey_And_CustomHmacAuthHooks_Work_EndToEnd_With_Sdk()
+    {
+        // 1. Test BYOK external API key registration & revocation via standard server
+        using var adminSdk = new SentinelClient(new SentinelClientOptions
+        {
+            Endpoint = _factory.Server.BaseAddress.ToString(),
+            Transport = SentinelTransport.Http,
+            DefaultAppId = "app_global_corp_hierarchy",
+            PlatformAdminKey = _ephemeralAdminKey,
+            HttpMessageHandler = _factory.Server.CreateHandler()
+        });
+
+        var externalKey = "kong_external_api_key_abc1234567890xyz";
+        var byokMeta = await adminSdk.ApiKeys.RegisterExternalAsync(new RegisterExternalAppKeyRequest(
+            Name: "kong-external-key",
+            ExternalKeyOrHash: externalKey,
+            IsPreHashed: false,
+            ExternalKeyId: "ext_kong_01",
+            LifetimeMinutes: 60,
+            Scope: "AuthorizeOnly"));
+        Assert.Equal("ext_kong_01", byokMeta.KeyId);
+
+        using var byokSdk = new SentinelClient(new SentinelClientOptions
+        {
+            Endpoint = _factory.Server.BaseAddress.ToString(),
+            Transport = SentinelTransport.Http,
+            DefaultAppId = "app_global_corp_hierarchy",
+            ApiKey = externalKey,
+            HttpMessageHandler = _factory.Server.CreateHandler()
+        });
+
+        var byokCan = await byokSdk.Authz.CanAsync(new CanRequest(
+            new PrincipalCheckInputDto("User", "ceo_elena"), "View", new ResourceCheckInputDto("Document", "doc_global_strategy")));
+        Assert.True(byokCan.Allowed);
+        await Assert.ThrowsAsync<SentinelForbiddenException>(() => byokSdk.Tenants.ListAsync());
+        Assert.True(await adminSdk.ApiKeys.RevokeAsync("ext_kong_01"));
+        await Assert.ThrowsAsync<SentinelUnauthorizedException>(() => byokSdk.Authz.CanAsync(new CanRequest(
+            new PrincipalCheckInputDto("User", "ceo_elena"), "View", new ResourceCheckInputDto("Document", "doc_global_strategy"))));
+
+        // 2. Test custom ISentinelCallAuthenticator (HMAC x-request-signature) + ISentinelCallAuthorizer + SDK AuthHeadersProvider
+        using var customFactory = _factory.WithWebHostBuilder(b => b.ConfigureServices(services =>
+        {
+            services.AddSentinelCallAuthenticator<TestHmacCallAuthenticator>();
+            services.AddSentinelCallAuthorizer<TestCustomScopeAuthorizer>();
+        }));
+
+        using var hmacSdk = new SentinelClient(new SentinelClientOptions
+        {
+            Endpoint = customFactory.Server.BaseAddress.ToString(),
+            Transport = SentinelTransport.Http,
+            DefaultAppId = "app_global_corp_hierarchy",
+            HttpMessageHandler = customFactory.Server.CreateHandler(),
+            AuthHeadersProvider = (req, _) =>
+            {
+                var keyId = "ent_key_99";
+                var sig = Convert.ToHexStringLower(HMACSHA256.HashData(
+                    Encoding.UTF8.GetBytes(TestHmacCallAuthenticator.SharedSecret),
+                    Encoding.UTF8.GetBytes($"{keyId}:app_global_corp_hierarchy")));
+                IReadOnlyDictionary<string, string> headers = new Dictionary<string, string>
+                {
+                    ["x-key-id"] = keyId,
+                    ["x-request-signature"] = sig
+                };
+                return Task.FromResult(headers);
+            }
+        });
+
+        var hmacCan = await hmacSdk.Authz.CanAsync(new CanRequest(
+            new PrincipalCheckInputDto("User", "ceo_elena"), "View", new ResourceCheckInputDto("Document", "doc_global_strategy")));
+        Assert.True(hmacCan.Allowed);
+
+        var hmacPolicies = await hmacSdk.Policies.ListAsync();
+        Assert.NotEmpty(hmacPolicies);
+
+        // Denied by TestCustomScopeAuthorizer (tenants:read not in allowedScopes)
+        await Assert.ThrowsAsync<SentinelForbiddenException>(() => hmacSdk.Tenants.ListAsync());
     }
 }

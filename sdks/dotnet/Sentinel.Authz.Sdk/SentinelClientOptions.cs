@@ -13,6 +13,16 @@ public enum SentinelTransport
 /// Configuration options for <see cref="SentinelClient"/>.
 /// Switch between HTTP and gRPC by changing <see cref="Transport"/> — zero call-site changes required.
 /// </summary>
+/// <summary>
+/// Outgoing request context passed to <see cref="SentinelClientOptions.AuthHeadersProvider"/> so
+/// custom authenticators can inject rotating keys, custom header names, or HMAC request signatures.
+/// </summary>
+public sealed record SentinelRequestContext(
+    string Method,
+    string Path,
+    string? Body,
+    SentinelTransport Transport);
+
 public sealed class SentinelClientOptions
 {
     /// <summary>Base HTTP endpoint (e.g. "https://authz.internal:8080").</summary>
@@ -28,10 +38,15 @@ public sealed class SentinelClientOptions
     public string? DefaultAppId { get; set; }
 
     /// <summary>
-    /// Scoped App API Key (<c>snt_live_...</c>) sent via <c>X-Api-Key</c> (HTTP) or <c>x-api-key</c> (gRPC).
-    /// Primary recommended authentication credential for SDK-to-service calls.
+    /// Scoped App API Key (<c>snt_live_...</c> or BYOK external key) sent via <c>X-Api-Key</c> (HTTP) or <c>x-api-key</c> (gRPC).
     /// </summary>
     public string? ApiKey { get; set; }
+
+    /// <summary>
+    /// Optional request-aware custom authentication headers provider (for HMAC signatures, custom gateway headers,
+    /// or rotating tokens paired with a server-side <c>ISentinelCallAuthenticator</c>).
+    /// </summary>
+    public Func<SentinelRequestContext, CancellationToken, Task<IReadOnlyDictionary<string, string>>>? AuthHeadersProvider { get; set; }
 
     /// <summary>Optional dynamic OIDC/JWT bearer token provider.</summary>
     public Func<CancellationToken, Task<string>>? BearerTokenProvider { get; set; }

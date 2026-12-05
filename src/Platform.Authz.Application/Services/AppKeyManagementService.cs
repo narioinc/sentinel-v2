@@ -89,6 +89,104 @@ public sealed class AppKeyManagementService(
             PlainTextKey: plainTextKey);
     }
 
+    /// <summary>
+    /// Registers an externally generated API key (BYOK). Stores only the SHA-256 hash and a secondary
+    /// hash-pointer envelope at <c>apps/_by-hash/{sha256}</c> so ANY pluggable <see cref="ISecretStorageProvider"/>
+    /// can validate arbitrary external key formats in O(1) time without extra database indexes.
+    /// </summary>
+    public async Task<AppKeyMetadataDto> RegisterExternalKeyAsync(
+        string appId,
+        RegisterExternalAppKeyRequest request,
+        string actor,
+        CancellationToken ct = default)
+    {
+        _ = await appStore.GetAppAsync(appId, ct)
+            ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+
+        if (string.IsNullOrWhiteSpace(request.Name))
+            throw new AuthzValidationException("A descriptive key 'name' is required.");
+
+        if (string.IsNullOrWhiteSpace(request.ExternalKeyOrHash))
+            throw new AuthzValidationException("'externalKeyOrHash' is required.");
+
+        if (request.LifetimeMinutes is < MinLifetimeMinutes or > MaxLifetimeMinutes)
+            throw new AuthzValidationException(
+                $"Key 'lifetimeMinutes' must be between {MinLifetimeMinutes} minutes and {MaxLifetimeMinutes} minutes (365 days).");
+
+        var rawInput = request.ExternalKeyOrHash.Trim();
+        string secretHash;
+        string keyPrefix;
+
+        if (request.IsPreHashed)
+        {
+            if (rawInput.Length != 64 || !rawInput.All(Uri.IsHexDigit))
+                throw new AuthzValidationException("When 'isPreHashed' is true, 'externalKeyOrHash' must be a 64-character SHA-256 hex digest.");
+            secretHash = rawInput.ToLowerInvariant();
+            keyPrefix = $"ext_sha256_{secretHash[..8]}...";
+        }
+        else
+        {
+            if (rawInput.Length < 16)
+                throw new AuthzValidationException("External API keys must be at least 16 characters long.");
+            secretHash = ComputeSha256Hex(rawInput);
+            keyPrefix = $"ext_{rawInput[..Math.Min(8, rawInput.Length)]}...";
+        }
+
+        var (scopeLabel, policy) = AppKeyPolicyEvaluator.ResolveAndValidatePolicy(request.Scope, request.Policy);
+        var policyJson = JsonSerializer.Serialize(policy, PolicyJsonOptions);
+
+        var now = timeProvider.GetUtcNow();
+        var expiresAt = now.AddMinutes(request.LifetimeMinutes);
+        var keyId = !string.IsNullOrWhiteSpace(request.ExternalKeyId)
+            ? request.ExternalKeyId.Trim()
+            : $"ext_{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6))}";
+        var keyPath = BuildKeyPath(appId, keyId);
+
+        var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["appId"] = appId,
+            ["keyId"] = keyId,
+            ["name"] = request.Name.Trim(),
+            ["keyPrefix"] = keyPrefix,
+            ["scope"] = scopeLabel,
+            ["policyJson"] = policyJson,
+            ["createdBy"] = actor,
+            ["keyOrigin"] = "External"
+        };
+
+        var envelope = new SecretEnvelope(
+            KeyPath: keyPath,
+            SecretHash: secretHash,
+            Metadata: metadata,
+            CreatedAtUtc: now,
+            ExpiresAtUtc: expiresAt,
+            Revoked: false,
+            RevokedAtUtc: null,
+            LastUsedAtUtc: null);
+
+        await secretStorage.WriteAsync(keyPath, envelope, ct);
+
+        // Secondary O(1) hash pointer so arbitrary external key formats resolve directly via ReadAsync
+        var hashPointerPath = BuildExternalHashPath(secretHash);
+        var pointerEnvelope = new SecretEnvelope(
+            KeyPath: hashPointerPath,
+            SecretHash: secretHash,
+            Metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["targetKeyPath"] = keyPath,
+                ["appId"] = appId,
+                ["keyId"] = keyId
+            },
+            CreatedAtUtc: now,
+            ExpiresAtUtc: expiresAt,
+            Revoked: false,
+            RevokedAtUtc: null,
+            LastUsedAtUtc: null);
+        await secretStorage.WriteAsync(hashPointerPath, pointerEnvelope, ct);
+
+        return ToDto(envelope, now, secretStorage.ProviderName);
+    }
+
     public async Task<IReadOnlyList<AppKeyMetadataDto>> ListKeysAsync(string appId, CancellationToken ct = default)
     {
         _ = await appStore.GetAppAsync(appId, ct)
@@ -140,6 +238,13 @@ public sealed class AppKeyManagementService(
                 keyPath,
                 existing with { Revoked = true, RevokedAtUtc = now },
                 ct);
+
+            // Clean up BYOK hash pointer if this was an externally registered key
+            if (existing.Metadata.TryGetValue("keyOrigin", out var origin) &&
+                string.Equals(origin, "External", StringComparison.OrdinalIgnoreCase))
+            {
+                await secretStorage.DeleteAsync(BuildExternalHashPath(existing.SecretHash), ct);
+            }
         }
 
         return true;
@@ -147,29 +252,48 @@ public sealed class AppKeyManagementService(
 
     public async Task<ValidatedAppApiKey?> ValidateKeyAsync(string plainTextKey, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(plainTextKey) || !plainTextKey.StartsWith(KeyPrefixToken, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(plainTextKey))
             return null;
 
-        var body = plainTextKey[KeyPrefixToken.Length..];
-        var parts = body.Split('.');
-        if (parts.Length != 3)
-            return null;
+        string? keyPath = null;
+        string? appId = null;
+        string? keyId = null;
+        var candidateHash = ComputeSha256Hex(plainTextKey);
 
-        string appId;
-        try
+        if (plainTextKey.StartsWith(KeyPrefixToken, StringComparison.Ordinal))
         {
-            appId = Encoding.UTF8.GetString(Base64UrlDecode(parts[0]));
+            var body = plainTextKey[KeyPrefixToken.Length..];
+            var parts = body.Split('.');
+            if (parts.Length != 3)
+                return null;
+
+            try
+            {
+                appId = Encoding.UTF8.GetString(Base64UrlDecode(parts[0]));
+            }
+            catch
+            {
+                return null;
+            }
+
+            keyId = parts[1];
+            if (string.IsNullOrWhiteSpace(appId) || string.IsNullOrWhiteSpace(keyId))
+                return null;
+
+            keyPath = BuildKeyPath(appId, keyId);
         }
-        catch
+        else
         {
-            return null;
+            // BYOK external key lookup via O(1) hash pointer
+            var pointer = await secretStorage.ReadAsync(BuildExternalHashPath(candidateHash), ct);
+            if (pointer is null || pointer.Revoked)
+                return null;
+            if (!pointer.Metadata.TryGetValue("targetKeyPath", out keyPath) ||
+                !pointer.Metadata.TryGetValue("appId", out appId) ||
+                !pointer.Metadata.TryGetValue("keyId", out keyId))
+                return null;
         }
 
-        var keyId = parts[1];
-        if (string.IsNullOrWhiteSpace(appId) || string.IsNullOrWhiteSpace(keyId))
-            return null;
-
-        var keyPath = BuildKeyPath(appId, keyId);
         var envelope = await secretStorage.ReadAsync(keyPath, ct);
         if (envelope is null || envelope.Revoked)
             return null;
@@ -178,7 +302,6 @@ public sealed class AppKeyManagementService(
         if (envelope.ExpiresAtUtc <= now)
             return null;
 
-        var candidateHash = ComputeSha256Hex(plainTextKey);
         if (!CryptographicOperations.FixedTimeEquals(
                 Encoding.ASCII.GetBytes(candidateHash),
                 Encoding.ASCII.GetBytes(envelope.SecretHash)))
@@ -226,6 +349,7 @@ public sealed class AppKeyManagementService(
 
     private static string BuildAppPrefix(string appId) => $"apps/{appId}/api-keys/";
     private static string BuildKeyPath(string appId, string keyId) => $"apps/{appId}/api-keys/{keyId}";
+    private static string BuildExternalHashPath(string secretHash) => $"apps/_by-hash/{secretHash}";
 
     private static string ComputeSha256Hex(string input) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)));

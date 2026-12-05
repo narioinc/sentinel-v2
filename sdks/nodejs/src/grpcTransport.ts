@@ -16,6 +16,7 @@ import {
   PermissionsRequest,
   PermissionsResponse,
   PrincipalInput,
+  RegisterExternalAppKeyRequest,
   ResourceInput,
   SentinelClientOptions,
   SentinelError,
@@ -57,7 +58,7 @@ export class GrpcSentinelTransport implements ISentinelTransport {
     this.playground = new v1.AuthzPlayground(rawTarget, creds);
   }
 
-  private async buildMetadata(): Promise<grpc.Metadata> {
+  private async buildMetadata(method: string): Promise<grpc.Metadata> {
     const meta = new grpc.Metadata();
     if (this.options.apiKey) meta.set("x-api-key", this.options.apiKey);
     if (this.options.bearerTokenProvider) {
@@ -66,11 +67,15 @@ export class GrpcSentinelTransport implements ISentinelTransport {
     }
     if (this.options.platformAdminKey) meta.set("x-platform-admin-key", this.options.platformAdminKey);
     if (this.options.oauthClientId) meta.set("x-oauth-client-id", this.options.oauthClientId);
+    if (this.options.authHeadersProvider) {
+      const custom = await this.options.authHeadersProvider({ method: "GRPC", path: method, transport: "grpc" });
+      for (const [k, v] of Object.entries(custom)) meta.set(k.toLowerCase(), v);
+    }
     return meta;
   }
 
   private async invoke<T>(client: any, method: string, req: Record<string, unknown>): Promise<T> {
-    const meta = await this.buildMetadata();
+    const meta = await this.buildMetadata(method);
     const deadline = new Date(Date.now() + this.timeoutMs);
     return new Promise<T>((resolve, reject) => {
       client[method](req, meta, { deadline }, (err: grpc.ServiceError | null, resp: T) => {
@@ -209,6 +214,7 @@ export class GrpcSentinelTransport implements ISentinelTransport {
 
   listApiKeys(appId: string) { return this.invokeJson<AppKeyMetadata[]>(this.controlPlane, "ListAppApiKeys", { app_id: appId }); }
   createApiKey(appId: string, req: CreateAppKeyRequest) { return this.invokeJson<CreateAppKeyResponse>(this.controlPlane, "CreateAppApiKey", { app_id: appId, payload_json: JSON.stringify(req) }); }
+  registerExternalApiKey(appId: string, req: RegisterExternalAppKeyRequest) { return this.invokeJson<AppKeyMetadata>(this.controlPlane, "RegisterExternalAppApiKey", { app_id: appId, payload_json: JSON.stringify(req) }); }
   updateApiKeyPolicy(appId: string, keyId: string, policy: AppKeyPolicy) { return this.invokeJson<AppKeyMetadata>(this.controlPlane, "UpdateAppApiKeyPolicy", { app_id: appId, key_id: keyId, payload_json: JSON.stringify({ policy }) }); }
   async revokeApiKey(appId: string, keyId: string) {
     return (await this.invoke<{ success: boolean }>(this.controlPlane, "RevokeAppApiKey", { app_id: appId, key_id: keyId })).success;

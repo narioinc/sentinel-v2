@@ -1,5 +1,12 @@
 export type SentinelTransportMode = "http" | "grpc";
 
+export interface SentinelRequestContext {
+  method: string;
+  path: string;
+  body?: string;
+  transport: SentinelTransportMode;
+}
+
 export interface SentinelClientOptions {
   /** Base HTTP endpoint (e.g. "http://localhost:8080") */
   endpoint: string;
@@ -9,8 +16,10 @@ export interface SentinelClientOptions {
   transport?: SentinelTransportMode;
   /** Default application ID used when calls omit an explicit appId */
   defaultAppId?: string;
-  /** Scoped App API Key (snt_live_...) sent via X-Api-Key / x-api-key */
+  /** Scoped App API Key (snt_live_... or BYOK external key) sent via X-Api-Key / x-api-key */
   apiKey?: string;
+  /** Optional request-aware custom authentication headers provider (HMAC signatures, custom gateway headers, etc.) */
+  authHeadersProvider?: (req: SentinelRequestContext) => Promise<Record<string, string>> | Record<string, string>;
   /** Optional dynamic OIDC/JWT bearer token provider */
   bearerTokenProvider?: () => Promise<string> | string;
   /** Optional Platform Admin key for admin endpoints */
@@ -115,6 +124,15 @@ export interface CreateAppKeyRequest {
   scope?: string;
   policy?: AppKeyPolicy;
 }
+export interface RegisterExternalAppKeyRequest {
+  name: string;
+  externalKeyOrHash: string;
+  isPreHashed?: boolean;
+  externalKeyId?: string;
+  lifetimeMinutes?: number;
+  scope?: string;
+  policy?: AppKeyPolicy;
+}
 export interface AppKeyMetadata {
   keyId: string;
   appId: string;
@@ -172,6 +190,7 @@ export interface ISentinelTransport {
 
   listApiKeys(appId: string): Promise<AppKeyMetadata[]>;
   createApiKey(appId: string, req: CreateAppKeyRequest): Promise<CreateAppKeyResponse>;
+  registerExternalApiKey(appId: string, req: RegisterExternalAppKeyRequest): Promise<AppKeyMetadata>;
   updateApiKeyPolicy(appId: string, keyId: string, policy: AppKeyPolicy): Promise<AppKeyMetadata>;
   revokeApiKey(appId: string, keyId: string): Promise<boolean>;
 

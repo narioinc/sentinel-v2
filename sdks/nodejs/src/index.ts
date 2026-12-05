@@ -8,6 +8,7 @@ import {
   ExplainRequest,
   ISentinelTransport,
   PermissionsRequest,
+  RegisterExternalAppKeyRequest,
   SentinelClientOptions
 } from "./types.js";
 
@@ -77,6 +78,7 @@ export class SentinelClient {
   readonly apiKeys = {
     list: (appId?: string) => this.transport.listApiKeys(this.resolveAppId(appId)),
     create: (req: CreateAppKeyRequest, appId?: string) => this.transport.createApiKey(this.resolveAppId(appId), req),
+    registerExternal: (req: RegisterExternalAppKeyRequest, appId?: string) => this.transport.registerExternalApiKey(this.resolveAppId(appId), req),
     updatePolicy: (keyId: string, policy: AppKeyPolicy, appId?: string) => this.transport.updateApiKeyPolicy(this.resolveAppId(appId), keyId, policy),
     revoke: (keyId: string, appId?: string) => this.transport.revokeApiKey(this.resolveAppId(appId), keyId)
   };

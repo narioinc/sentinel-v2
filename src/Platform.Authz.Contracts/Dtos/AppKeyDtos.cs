@@ -21,6 +21,20 @@ public sealed record CreateAppKeyRequest(
     string? Scope = null,        // Optional preset: "AuthorizeOnly" | "ReadOnly" | "PolicyPublisher" | "FullAppAccess"
     AppKeyPolicyDto? Policy = null); // Optional custom fine-grained policy (takes precedence over Scope preset)
 
+/// <summary>
+/// Registers an externally generated API key (BYOK — Bring Your Own Key) under an application.
+/// Sentinel immediately hashes raw keys with SHA-256 (or accepts a pre-hashed lowercase hex SHA-256 digest
+/// when <see cref="IsPreHashed"/> is true) and never persists plaintext secrets.
+/// </summary>
+public sealed record RegisterExternalAppKeyRequest(
+    string Name,
+    string ExternalKeyOrHash,
+    bool IsPreHashed = false,
+    string? ExternalKeyId = null,
+    int LifetimeMinutes = 43200,
+    string? Scope = null,
+    AppKeyPolicyDto? Policy = null);
+
 public sealed record UpdateAppKeyPolicyRequest(
     AppKeyPolicyDto Policy);
 

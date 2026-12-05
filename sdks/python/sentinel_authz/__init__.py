@@ -10,6 +10,7 @@ from .models import (
     SentinelError,
     SentinelForbiddenError,
     SentinelNotFoundError,
+    SentinelRequestContext,
     SentinelUnauthorizedError,
     SentinelValidationError,
     Transport,
@@ -18,6 +19,7 @@ from .models import (
 __all__ = [
     "SentinelClient",
     "SentinelClientOptions",
+    "SentinelRequestContext",
     "Transport",
     "CanRequest",
     "PrincipalInput",

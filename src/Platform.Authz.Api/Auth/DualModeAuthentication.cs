@@ -41,39 +41,61 @@ public static class SentinelEndpointAuthExtensions
 }
 
 /// <summary>
-/// Authenticates SDK-to-service calls carrying a scoped App API Key (<c>X-Api-Key: snt_live_...</c>).
+/// Authenticates SDK-to-service calls via the pluggable <see cref="ISentinelCallAuthenticator"/>
+/// (defaults to <see cref="BuiltInApiKeyAuthenticator"/> for <c>X-Api-Key</c> and BYOK external keys;
+/// developers can replace it via <c>AddSentinelCallAuthenticator&lt;T&gt;()</c> for HMAC, gateway tokens, etc.).
 /// Works in both production and development environments regardless of <c>Auth:EnableDevHeaders</c>.
-/// Authorization is enforced per-endpoint by <see cref="AppScopeEndpointFilter"/> using the key's fine-grained policy.
 /// </summary>
 public sealed class ApiKeyAuthHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    AppKeyManagementService keyService)
+    ISentinelCallAuthenticator authenticator)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "AppApiKey";
-    public const string PolicyItemKey = "Sentinel.AppApiKey.Policy";
+    public const string AuthnResultItemKey = "Sentinel.AuthnResult";
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var suppliedKey = Request.Headers["X-Api-Key"].FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(suppliedKey))
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in Request.Headers)
+        {
+            var val = kv.Value.FirstOrDefault();
+            if (!string.IsNullOrEmpty(val))
+                headers[kv.Key] = val;
+        }
+
+        var isGrpc = Request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true;
+        var routeAppId = Request.RouteValues["appId"]?.ToString();
+
+        var result = await authenticator.AuthenticateAsync(
+            new SentinelAuthnContext(headers, routeAppId, isGrpc ? "grpc" : "http"),
+            Context.RequestAborted);
+
+        if (result is null)
             return AuthenticateResult.NoResult();
 
-        var validated = await keyService.ValidateKeyAsync(suppliedKey.Trim(), Context.RequestAborted);
-        if (validated is null)
-            return AuthenticateResult.Fail("Invalid, expired, or revoked X-Api-Key.");
+        if (!result.Succeeded)
+            return AuthenticateResult.Fail(result.FailureReason ?? "Authentication failed.");
 
-        Context.Items[PolicyItemKey] = validated.Policy;
+        Context.Items[AuthnResultItemKey] = result;
 
         var claims = new List<Claim>
         {
-            new(ClaimTypes.Name, $"apikey:{validated.KeyId}"),
-            new("app_id", validated.AppId),
-            new("api_key_id", validated.KeyId),
-            new("api_key_scope", validated.Scope)
+            new(ClaimTypes.Name, result.PrincipalName ?? $"custom:{result.KeyId ?? "caller"}")
         };
+        if (!string.IsNullOrWhiteSpace(result.AppId))
+            claims.Add(new Claim("app_id", result.AppId));
+        if (!string.IsNullOrWhiteSpace(result.KeyId))
+            claims.Add(new Claim("api_key_id", result.KeyId));
+        if (result.IsPlatformAdmin)
+            claims.Add(new Claim(ClaimTypes.Role, "Platform.Admin"));
+        if (result.Claims is not null)
+        {
+            foreach (var c in result.Claims)
+                claims.Add(new Claim(c.Key, c.Value));
+        }
 
         var identity = new ClaimsIdentity(claims, SchemeName);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
@@ -156,49 +178,66 @@ public sealed class AppScopeEndpointFilter(IAuthzStore store, bool allowRegister
             return await next(context);
 
         var requirement = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<SentinelResourceRequirement>();
+
+        // Pluggable Authenticator / App API Key path: delegate to ISentinelCallAuthorizer (fail-closed)
+        if (string.Equals(user.Identity?.AuthenticationType, ApiKeyAuthHandler.SchemeName, StringComparison.Ordinal))
+        {
+            if (requirement is null)
+            {
+                return Results.Problem(
+                    title: "API Key Policy Denied",
+                    detail: "Endpoint does not declare a Sentinel resource permission for App API Key access.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            if (context.HttpContext.Items[ApiKeyAuthHandler.AuthnResultItemKey] is not SentinelAuthnResult authnResult)
+            {
+                return Results.Problem(
+                    title: "API Key Policy Denied",
+                    detail: "Caller authentication context could not be resolved.",
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            var effectiveResource = requirement.Resource;
+            if (!string.IsNullOrWhiteSpace(requirement.SubResourceRouteKey))
+            {
+                var subId = context.HttpContext.Request.RouteValues[requirement.SubResourceRouteKey]?.ToString();
+                if (!string.IsNullOrWhiteSpace(subId))
+                    effectiveResource = $"{requirement.Resource}/{subId}";
+            }
+
+            var authorizer = context.HttpContext.RequestServices.GetRequiredService<ISentinelCallAuthorizer>();
+            SentinelAuthzResult decision;
+            try
+            {
+                decision = await authorizer.AuthorizeAsync(
+                    new SentinelAuthzContext(authnResult, routeAppId, effectiveResource, requirement.Action, "http"),
+                    context.HttpContext.RequestAborted);
+            }
+            catch (Exception ex)
+            {
+                // Fail-closed if a custom authorizer throws
+                return Results.Problem(
+                    title: "Authorization Hook Failed",
+                    detail: ex.Message,
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            if (!decision.Allowed)
+            {
+                return Results.Problem(
+                    title: "API Key Policy Denied",
+                    detail: decision.Reason,
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            return await next(context);
+        }
+
         var tokenAppId = user.FindFirst("app_id")?.Value;
 
         if (string.Equals(tokenAppId, routeAppId, StringComparison.Ordinal))
         {
-            // App API Key path: enforce fine-grained resource + action policy (fail-closed)
-            if (string.Equals(user.Identity?.AuthenticationType, ApiKeyAuthHandler.SchemeName, StringComparison.Ordinal))
-            {
-                if (requirement is null)
-                {
-                    return Results.Problem(
-                        title: "API Key Policy Denied",
-                        detail: "Endpoint does not declare a Sentinel resource permission for App API Key access.",
-                        statusCode: StatusCodes.Status403Forbidden);
-                }
-
-                if (context.HttpContext.Items[ApiKeyAuthHandler.PolicyItemKey] is not AppKeyPolicyDto keyPolicy)
-                {
-                    return Results.Problem(
-                        title: "API Key Policy Denied",
-                        detail: "App API Key policy could not be resolved.",
-                        statusCode: StatusCodes.Status403Forbidden);
-                }
-
-                var effectiveResource = requirement.Resource;
-                if (!string.IsNullOrWhiteSpace(requirement.SubResourceRouteKey))
-                {
-                    var subId = context.HttpContext.Request.RouteValues[requirement.SubResourceRouteKey]?.ToString();
-                    if (!string.IsNullOrWhiteSpace(subId))
-                        effectiveResource = $"{requirement.Resource}/{subId}";
-                }
-
-                var decision = AppKeyPolicyEvaluator.Evaluate(keyPolicy, effectiveResource, requirement.Action);
-                if (!decision.Allowed)
-                {
-                    return Results.Problem(
-                        title: "API Key Policy Denied",
-                        detail: decision.Reason,
-                        statusCode: StatusCodes.Status403Forbidden);
-                }
-
-                return await next(context);
-            }
-
             // Non-API-key caller (JWT / Dev header): enforce Platform.Admin if endpoint requires it
             if (requirement is { RequirePlatformAdminForNonKeyCallers: true })
             {

@@ -16,6 +16,7 @@ const sidebars: SidebarsConfig = {
         'developers/m2m-and-temporary-roles',
         'developers/multi-tenant-app-policies',
         'developers/hierarchical-org-example',
+        'developers/extensible-auth-and-byok',
         {
           type: 'category',
           label: 'API Entities Reference',

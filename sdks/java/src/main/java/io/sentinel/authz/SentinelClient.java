@@ -132,6 +132,7 @@ public final class SentinelClient implements AutoCloseable {
     public final class ApiKeysClient {
         public String list(String appId) { return transport.get("/api/v1/apps/" + resolveAppId(appId) + "/api-keys"); }
         public String create(String requestJson, String appId) { return transport.post("/api/v1/apps/" + resolveAppId(appId) + "/api-keys", requestJson); }
+        public String registerExternal(String requestJson, String appId) { return transport.post("/api/v1/apps/" + resolveAppId(appId) + "/api-keys/external", requestJson); }
         public String updatePolicy(String keyId, String policyJson, String appId) {
             return transport.put("/api/v1/apps/" + resolveAppId(appId) + "/api-keys/" + keyId + "/policy", policyJson);
         }

@@ -125,6 +125,8 @@ class _ApiKeysSubClient:
         return self._p._transport.list_api_keys(self._p._resolve_app(app_id))
     def create(self, req: dict[str, Any], app_id: Optional[str] = None) -> dict[str, Any]:
         return self._p._transport.create_api_key(self._p._resolve_app(app_id), req)
+    def register_external(self, req: dict[str, Any], app_id: Optional[str] = None) -> dict[str, Any]:
+        return self._p._transport.register_external_api_key(self._p._resolve_app(app_id), req)
     def update_policy(self, key_id: str, policy: AppKeyPolicy | dict[str, Any], app_id: Optional[str] = None) -> dict[str, Any]:
         return self._p._transport.update_api_key_policy(self._p._resolve_app(app_id), key_id, policy)
     def revoke(self, key_id: str, app_id: Optional[str] = None) -> bool:

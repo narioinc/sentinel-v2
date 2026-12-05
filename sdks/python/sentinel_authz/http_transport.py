@@ -13,8 +13,10 @@ from .models import (
     SentinelError,
     SentinelForbiddenError,
     SentinelNotFoundError,
+    SentinelRequestContext,
     SentinelUnauthorizedError,
     SentinelValidationError,
+    Transport,
 )
 
 
@@ -23,7 +25,7 @@ class HttpSentinelTransport:
         self._options = options
         self._base_url = options.endpoint.rstrip("/")
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, method: str, path: str, body: Optional[str]) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._options.api_key:
             headers["X-Api-Key"] = self._options.api_key
@@ -35,14 +37,21 @@ class HttpSentinelTransport:
             headers["X-Platform-Admin-Key"] = self._options.platform_admin_key
         if self._options.oauth_client_id:
             headers["X-OAuth-Client-Id"] = self._options.oauth_client_id
+        if self._options.auth_headers_provider:
+            headers.update(
+                self._options.auth_headers_provider(
+                    SentinelRequestContext(method=method, path=path, body=body, transport=Transport.HTTP)
+                )
+            )
         return headers
 
     def _request(self, method: str, path: str, body: Optional[dict[str, Any]] = None) -> Any:
-        data = json.dumps(body).encode("utf-8") if body is not None else None
+        json_body = json.dumps(body) if body is not None else None
+        data = json_body.encode("utf-8") if json_body is not None else None
         req = urllib.request.Request(
             url=f"{self._base_url}{path}",
             data=data,
-            headers=self._headers(),
+            headers=self._headers(method, path, json_body),
             method=method,
         )
         try:
@@ -168,6 +177,9 @@ class HttpSentinelTransport:
 
     def create_api_key(self, app_id: str, req: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", f"/api/v1/apps/{app_id}/api-keys", req)
+
+    def register_external_api_key(self, app_id: str, req: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/api/v1/apps/{app_id}/api-keys/external", req)
 
     def update_api_key_policy(self, app_id: str, key_id: str, policy: AppKeyPolicy | dict[str, Any]) -> dict[str, Any]:
         p = policy.to_dict() if isinstance(policy, AppKeyPolicy) else policy

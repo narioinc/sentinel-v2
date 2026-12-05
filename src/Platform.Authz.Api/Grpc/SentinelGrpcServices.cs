@@ -385,6 +385,14 @@ public sealed class AuthzControlPlaneGrpcService(
         return GrpcJson.ToResponse(await keyService.CreateKeyAsync(request.AppId, dto, actor, context.CancellationToken));
     }
 
+    public override async Task<JsonRpcResponse> RegisterExternalAppApiKey(AppJsonRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "keys", "write");
+        var dto = GrpcJson.DeserializeRequired<RegisterExternalAppKeyRequest>(request.PayloadJson);
+        var actor = GrpcAuthorizationHelper.GetActorName(context, "app-admin");
+        return GrpcJson.ToResponse(await keyService.RegisterExternalKeyAsync(request.AppId, dto, actor, context.CancellationToken));
+    }
+
     public override async Task<JsonRpcResponse> UpdateAppApiKeyPolicy(ApiKeyScopedJsonRequest request, ServerCallContext context)
     {
         await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "keys", "write", request.KeyId);

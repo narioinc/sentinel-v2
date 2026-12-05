@@ -127,4 +127,59 @@ public sealed class AppKeyAndSecretStorageTests
         Assert.False(AppKeyPolicyEvaluator.Evaluate(policy, "policies/default", "activate").Allowed);
         Assert.False(AppKeyPolicyEvaluator.Evaluate(policy, "keys", "read").Allowed);
     }
+
+    [Fact]
+    public async Task ByokExternalApiKey_SupportsRawAndPreHashed_And_Revocation()
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(now);
+        var store = new InMemoryAuthzStore(clock);
+        await store.RegisterAppAsync(new RegisterAppRequest("app_byok", "ByokApp", "BYOK Demo", null));
+
+        var vault = new CustomVaultSecretStorageProvider();
+        var service = new AppKeyManagementService(store, vault, clock);
+
+        // 1. Register raw external key (e.g. issued by Apigee / Kong)
+        var externalRawKey = "apigee_prod_9b4f2a7c8d1e30567890abcdef123456";
+        var meta = await service.RegisterExternalKeyAsync(
+            "app_byok",
+            new RegisterExternalAppKeyRequest(
+                Name: "apigee-gateway-key",
+                ExternalKeyOrHash: externalRawKey,
+                IsPreHashed: false,
+                ExternalKeyId: "ext_apigee_01",
+                LifetimeMinutes: 120,
+                Scope: "AuthorizeOnly"),
+            actor: "admin@corp.local");
+
+        Assert.Equal("ext_apigee_01", meta.KeyId);
+        Assert.Equal("Active", meta.Status);
+
+        var validated = await service.ValidateKeyAsync(externalRawKey);
+        Assert.NotNull(validated);
+        Assert.Equal("app_byok", validated!.AppId);
+        Assert.Equal("ext_apigee_01", validated.KeyId);
+
+        // 2. Revoking immediately invalidates the BYOK hash pointer
+        Assert.True(await service.RevokeKeyAsync("app_byok", "ext_apigee_01"));
+        Assert.Null(await service.ValidateKeyAsync(externalRawKey));
+
+        // 3. Register pre-hashed SHA-256 external key (plaintext never sent to Sentinel)
+        var rawKey2 = "kong_secret_token_99887766554433221100";
+        var preHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(rawKey2)));
+        var meta2 = await service.RegisterExternalKeyAsync(
+            "app_byok",
+            new RegisterExternalAppKeyRequest(
+                Name: "kong-prehashed-key",
+                ExternalKeyOrHash: preHash,
+                IsPreHashed: true,
+                LifetimeMinutes: 120,
+                Scope: "ReadOnly"),
+            actor: "admin@corp.local");
+
+        Assert.StartsWith("ext_sha256_", meta2.KeyPrefix);
+        var validated2 = await service.ValidateKeyAsync(rawKey2);
+        Assert.NotNull(validated2);
+        Assert.Equal("app_byok", validated2!.AppId);
+    }
 }

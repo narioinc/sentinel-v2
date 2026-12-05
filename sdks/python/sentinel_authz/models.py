@@ -11,12 +11,21 @@ class Transport(str, Enum):
 
 
 @dataclass
+class SentinelRequestContext:
+    method: str
+    path: str
+    body: Optional[str] = None
+    transport: Transport = Transport.HTTP
+
+
+@dataclass
 class SentinelClientOptions:
     endpoint: str = "http://localhost:8080"
     grpc_endpoint: Optional[str] = None
     transport: Transport = Transport.HTTP
     default_app_id: Optional[str] = None
     api_key: Optional[str] = None
+    auth_headers_provider: Optional[Callable[[SentinelRequestContext], dict[str, str]]] = None
     bearer_token_provider: Optional[Callable[[], str]] = None
     platform_admin_key: Optional[str] = None
     oauth_client_id: Optional[str] = None

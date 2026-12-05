@@ -81,26 +81,38 @@ public static class GrpcAuthorizationHelper
         if (string.IsNullOrWhiteSpace(appId))
             throw new RpcException(new Status(StatusCode.InvalidArgument, "app_id is required."));
 
+        // Pluggable Authenticator / App API Key path: delegate to ISentinelCallAuthorizer (fail-closed)
+        if (string.Equals(user.Identity?.AuthenticationType, ApiKeyAuthHandler.SchemeName, StringComparison.Ordinal))
+        {
+            if (httpContext.Items[ApiKeyAuthHandler.AuthnResultItemKey] is not SentinelAuthnResult authnResult)
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Caller authentication context could not be resolved."));
+
+            var effectiveResource = string.IsNullOrWhiteSpace(subResourceId)
+                ? resource
+                : $"{resource}/{subResourceId}";
+
+            var authorizer = httpContext.RequestServices.GetRequiredService<ISentinelCallAuthorizer>();
+            SentinelAuthzResult decision;
+            try
+            {
+                decision = await authorizer.AuthorizeAsync(
+                    new SentinelAuthzContext(authnResult, appId, effectiveResource, action, "grpc"),
+                    context.CancellationToken);
+            }
+            catch (Exception ex)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, $"Authorization hook failed: {ex.Message}"));
+            }
+
+            if (!decision.Allowed)
+                throw new RpcException(new Status(StatusCode.PermissionDenied, decision.Reason));
+
+            return;
+        }
+
         var tokenAppId = user.FindFirst("app_id")?.Value;
         if (string.Equals(tokenAppId, appId, StringComparison.Ordinal))
         {
-            // App API Key path: enforce fine-grained resource + action policy (fail-closed)
-            if (string.Equals(user.Identity?.AuthenticationType, ApiKeyAuthHandler.SchemeName, StringComparison.Ordinal))
-            {
-                if (httpContext.Items[ApiKeyAuthHandler.PolicyItemKey] is not AppKeyPolicyDto keyPolicy)
-                    throw new RpcException(new Status(StatusCode.PermissionDenied, "App API Key policy could not be resolved."));
-
-                var effectiveResource = string.IsNullOrWhiteSpace(subResourceId)
-                    ? resource
-                    : $"{resource}/{subResourceId}";
-
-                var decision = AppKeyPolicyEvaluator.Evaluate(keyPolicy, effectiveResource, action);
-                if (!decision.Allowed)
-                    throw new RpcException(new Status(StatusCode.PermissionDenied, decision.Reason));
-
-                return;
-            }
-
             if (requirePlatformAdminForNonKeyCallers)
             {
                 throw new RpcException(new Status(

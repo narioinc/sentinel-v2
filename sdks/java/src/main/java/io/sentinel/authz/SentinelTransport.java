@@ -31,7 +31,7 @@ final class HttpSentinelTransport implements SentinelTransport {
                 .build();
     }
 
-    private HttpRequest.Builder baseBuilder(String path) {
+    private HttpRequest.Builder baseBuilder(String method, String path, String body) {
         var b = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + path))
                 .timeout(options.getTimeout())
@@ -51,6 +51,13 @@ final class HttpSentinelTransport implements SentinelTransport {
         }
         if (options.getOauthClientId() != null && !options.getOauthClientId().isBlank()) {
             b.header("X-OAuth-Client-Id", options.getOauthClientId());
+        }
+        if (options.getAuthHeadersProvider() != null) {
+            var custom = options.getAuthHeadersProvider().apply(
+                    new SentinelClientOptions.RequestContext(method, path, body, Transport.HTTP));
+            if (custom != null) {
+                custom.forEach(b::header);
+            }
         }
         return b;
     }
@@ -77,23 +84,23 @@ final class HttpSentinelTransport implements SentinelTransport {
 
     @Override
     public String post(String path, String jsonBody) {
-        return send(baseBuilder(path).POST(HttpRequest.BodyPublishers.ofString(jsonBody)).build());
+        return send(baseBuilder("POST", path, jsonBody).POST(HttpRequest.BodyPublishers.ofString(jsonBody)).build());
     }
 
     @Override
     public String put(String path, String jsonBody) {
-        return send(baseBuilder(path).PUT(HttpRequest.BodyPublishers.ofString(jsonBody)).build());
+        return send(baseBuilder("PUT", path, jsonBody).PUT(HttpRequest.BodyPublishers.ofString(jsonBody)).build());
     }
 
     @Override
     public String get(String path) {
-        return send(baseBuilder(path).GET().build());
+        return send(baseBuilder("GET", path, null).GET().build());
     }
 
     @Override
     public boolean delete(String path) {
         try {
-            send(baseBuilder(path).DELETE().build());
+            send(baseBuilder("DELETE", path, null).DELETE().build());
             return true;
         } catch (SentinelException.NotFoundException e) {
             return false;

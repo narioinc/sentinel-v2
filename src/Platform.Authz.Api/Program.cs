@@ -75,6 +75,15 @@ var authBuilder = builder.Services.AddAuthentication(options =>
         var authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
         if (!string.IsNullOrEmpty(oauthAuthorityOrBearer(authHeader, oidcAuthority)))
             return JwtBearerDefaults.AuthenticationScheme;
+        // If a developer registered a custom ISentinelCallAuthenticator (e.g. HMAC x-request-signature,
+        // x-enterprise-key, etc.) and standard admin/dev headers aren't being used, route to it!
+        var hookOpts = ctx.RequestServices.GetService<SentinelAuthHookOptions>();
+        if (hookOpts is { HasCustomAuthenticator: true } &&
+            string.IsNullOrWhiteSpace(ctx.Request.Headers["X-Platform-Admin-Key"].FirstOrDefault()) &&
+            string.IsNullOrWhiteSpace(ctx.Request.Headers["X-App-Id"].FirstOrDefault()))
+        {
+            return ApiKeyAuthHandler.SchemeName;
+        }
         return DevHeaderAuthHandler.SchemeName;
     };
 })

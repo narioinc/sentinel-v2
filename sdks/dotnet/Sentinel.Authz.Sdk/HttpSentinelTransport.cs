@@ -54,6 +54,7 @@ internal interface ISentinelTransport : IDisposable
     // App API Keys
     Task<IReadOnlyList<AppKeyMetadataDto>> ListApiKeysAsync(string appId, CancellationToken ct);
     Task<CreateAppKeyResponse> CreateApiKeyAsync(string appId, CreateAppKeyRequest req, CancellationToken ct);
+    Task<AppKeyMetadataDto> RegisterExternalApiKeyAsync(string appId, RegisterExternalAppKeyRequest req, CancellationToken ct);
     Task<AppKeyMetadataDto> UpdateApiKeyPolicyAsync(string appId, string keyId, UpdateAppKeyPolicyRequest req, CancellationToken ct);
     Task<bool> RevokeApiKeyAsync(string appId, string keyId, CancellationToken ct);
 
@@ -82,10 +83,11 @@ internal sealed class HttpSentinelTransport : ISentinelTransport
 
     private async Task<T> SendAsync<T>(HttpMethod method, string relativePath, object? body, CancellationToken ct)
     {
+        var jsonBody = body is not null ? JsonSerializer.Serialize(body, JsonOpts) : null;
         using var req = new HttpRequestMessage(method, relativePath.TrimStart('/'));
-        await AttachAuthHeadersAsync(req, ct);
-        if (body is not null)
-            req.Content = new StringContent(JsonSerializer.Serialize(body, JsonOpts), Encoding.UTF8, "application/json");
+        await AttachAuthHeadersAsync(req, method.Method, relativePath, jsonBody, ct);
+        if (jsonBody is not null)
+            req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
         using var resp = await _http.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode)
@@ -100,7 +102,7 @@ internal sealed class HttpSentinelTransport : ISentinelTransport
     private async Task<bool> SendDeleteAsync(string relativePath, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Delete, relativePath.TrimStart('/'));
-        await AttachAuthHeadersAsync(req, ct);
+        await AttachAuthHeadersAsync(req, "DELETE", relativePath, null, ct);
         using var resp = await _http.SendAsync(req, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return false;
         if (!resp.IsSuccessStatusCode)
@@ -111,7 +113,7 @@ internal sealed class HttpSentinelTransport : ISentinelTransport
         return true;
     }
 
-    private async Task AttachAuthHeadersAsync(HttpRequestMessage req, CancellationToken ct)
+    private async Task AttachAuthHeadersAsync(HttpRequestMessage req, string method, string path, string? body, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(_options.ApiKey))
             req.Headers.TryAddWithoutValidation("X-Api-Key", _options.ApiKey);
@@ -125,6 +127,12 @@ internal sealed class HttpSentinelTransport : ISentinelTransport
             req.Headers.TryAddWithoutValidation("X-Platform-Admin-Key", _options.PlatformAdminKey);
         if (!string.IsNullOrWhiteSpace(_options.OAuthClientId))
             req.Headers.TryAddWithoutValidation("X-OAuth-Client-Id", _options.OAuthClientId);
+        if (_options.AuthHeadersProvider is not null)
+        {
+            var custom = await _options.AuthHeadersProvider(new SentinelRequestContext(method, path, body, SentinelTransport.Http), ct);
+            foreach (var kv in custom)
+                req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+        }
     }
 
     public Task<CanResponse> CanAsync(string appId, CanRequest req, CancellationToken ct) =>
@@ -198,6 +206,8 @@ internal sealed class HttpSentinelTransport : ISentinelTransport
         SendAsync<IReadOnlyList<AppKeyMetadataDto>>(HttpMethod.Get, $"/api/v1/apps/{appId}/api-keys", null, ct);
     public Task<CreateAppKeyResponse> CreateApiKeyAsync(string appId, CreateAppKeyRequest req, CancellationToken ct) =>
         SendAsync<CreateAppKeyResponse>(HttpMethod.Post, $"/api/v1/apps/{appId}/api-keys", req, ct);
+    public Task<AppKeyMetadataDto> RegisterExternalApiKeyAsync(string appId, RegisterExternalAppKeyRequest req, CancellationToken ct) =>
+        SendAsync<AppKeyMetadataDto>(HttpMethod.Post, $"/api/v1/apps/{appId}/api-keys/external", req, ct);
     public Task<AppKeyMetadataDto> UpdateApiKeyPolicyAsync(string appId, string keyId, UpdateAppKeyPolicyRequest req, CancellationToken ct) =>
         SendAsync<AppKeyMetadataDto>(HttpMethod.Put, $"/api/v1/apps/{appId}/api-keys/{keyId}/policy", req, ct);
     public Task<bool> RevokeApiKeyAsync(string appId, string keyId, CancellationToken ct) =>

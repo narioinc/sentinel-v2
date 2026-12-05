@@ -56,7 +56,11 @@ const POLICY_PRESETS: Record<string, AppKeyPolicyStatementDto[]> = {
 export const AppApiKeysTab: React.FC<Props> = ({ appId, apiFetch }) => {
   const queryClient = useQueryClient();
 
+  const [keyMode, setKeyMode] = useState<"generate" | "external">("generate");
   const [name, setName] = useState("");
+  const [externalKeyOrHash, setExternalKeyOrHash] = useState("");
+  const [isPreHashed, setIsPreHashed] = useState(false);
+  const [externalKeyId, setExternalKeyId] = useState("");
   const [lifetimeMinutes, setLifetimeMinutes] = useState(43200);
   const [preset, setPreset] = useState<string>("AuthorizeOnly");
   const [statements, setStatements] = useState<AppKeyPolicyStatementDto[]>(POLICY_PRESETS.AuthorizeOnly);
@@ -90,6 +94,28 @@ export const AppApiKeysTab: React.FC<Props> = ({ appId, apiFetch }) => {
       setCreatedKey(res);
       setCopied(false);
       setName("");
+      queryClient.invalidateQueries({ queryKey: ["app-api-keys", appId] });
+    }
+  });
+
+  const registerExternalKeyMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<AppKeyMetadataDto>(`/api/v1/apps/${appId}/api-keys/external`, {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          externalKeyOrHash: externalKeyOrHash.trim(),
+          isPreHashed,
+          externalKeyId: externalKeyId.trim() || null,
+          lifetimeMinutes,
+          scope: preset === "Custom" ? "Custom" : preset,
+          policy: { statements }
+        })
+      }),
+    onSuccess: () => {
+      setName("");
+      setExternalKeyOrHash("");
+      setExternalKeyId("");
       queryClient.invalidateQueries({ queryKey: ["app-api-keys", appId] });
     }
   });
@@ -342,13 +368,34 @@ export const AppApiKeysTab: React.FC<Props> = ({ appId, apiFetch }) => {
       <div className="grid grid-cols-12 gap-6">
         {/* Left: Create Key + Fine-Grained Policy Builder */}
         <div className="col-span-5 bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <Key className="w-4 h-4 text-indigo-600" />
-            <h3 className="text-sm font-bold text-slate-900">Generate Scoped App API Key</h3>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Key className="w-4 h-4 text-indigo-600" />
+              <h3 className="text-sm font-bold text-slate-900">
+                {keyMode === "generate" ? "Generate Scoped App API Key" : "Import External API Key (BYOK)"}
+              </h3>
+            </div>
+            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setKeyMode("generate")}
+                className={`px-2.5 py-1 transition ${keyMode === "generate" ? "bg-slate-900 text-white" : "bg-white text-slate-600"}`}
+              >
+                Generate
+              </button>
+              <button
+                type="button"
+                onClick={() => setKeyMode("external")}
+                className={`px-2.5 py-1 transition ${keyMode === "external" ? "bg-slate-900 text-white" : "bg-white text-slate-600"}`}
+              >
+                Import (BYOK)
+              </button>
+            </div>
           </div>
           <p className="text-xs text-slate-500">
-            SDK calls authenticate with <code className="font-mono">X-Api-Key</code> and are authorized fail-closed
-            against the key's fine-grained Sentinel resource &amp; action policy.
+            {keyMode === "generate"
+              ? <>SDK calls authenticate with <code className="font-mono">X-Api-Key</code> and are authorized fail-closed against the key's fine-grained Sentinel resource &amp; action policy.</>
+              : <>Register an externally generated key (Apigee, Kong, AWS, Vault) or its pre-computed SHA-256 hash. Sentinel hashes raw keys immediately and never stores plaintext.</>}
           </p>
 
           <div className="space-y-3">
@@ -357,10 +404,43 @@ export const AppApiKeysTab: React.FC<Props> = ({ appId, apiFetch }) => {
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. prod-orders-sdk or ci-policy-deployer"
+                placeholder={keyMode === "generate" ? "e.g. prod-orders-sdk or ci-policy-deployer" : "e.g. apigee-gateway-prod-key"}
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
+
+            {keyMode === "external" && (
+              <div className="p-3 rounded-lg bg-indigo-50/60 border border-indigo-200 space-y-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {isPreHashed ? "SHA-256 Hex Digest (64 hex chars)" : "External API Key (min 16 chars)"}
+                  </label>
+                  <input
+                    type="password"
+                    value={externalKeyOrHash}
+                    onChange={(e) => setExternalKeyOrHash(e.target.value)}
+                    placeholder={isPreHashed ? "e.g. 9f86d081884c7d659a2feaa0c55ad015..." : "Paste externally issued API key"}
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isPreHashed}
+                      onChange={(e) => setIsPreHashed(e.target.checked)}
+                    />
+                    Value is already a SHA-256 hex hash
+                  </label>
+                  <input
+                    value={externalKeyId}
+                    onChange={(e) => setExternalKeyId(e.target.value)}
+                    placeholder="Optional Key ID (e.g. ext_gw_01)"
+                    className="w-48 px-2 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -422,21 +502,33 @@ export const AppApiKeysTab: React.FC<Props> = ({ appId, apiFetch }) => {
               {renderPolicyEditor(statements, setStatements, true)}
             </div>
 
-            {createKeyMutation.isError && (
+            {(createKeyMutation.isError || registerExternalKeyMutation.isError) && (
               <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
-                {(createKeyMutation.error as Error).message}
+                {((createKeyMutation.error || registerExternalKeyMutation.error) as Error).message}
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={!name.trim() || createKeyMutation.isPending}
-              onClick={() => createKeyMutation.mutate()}
-              className="w-full py-2 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              {createKeyMutation.isPending ? "Generating Key..." : "Generate One-Time API Key"}
-            </button>
+            {keyMode === "generate" ? (
+              <button
+                type="button"
+                disabled={!name.trim() || createKeyMutation.isPending}
+                onClick={() => createKeyMutation.mutate()}
+                className="w-full py-2 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                {createKeyMutation.isPending ? "Generating Key..." : "Generate One-Time API Key"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!name.trim() || !externalKeyOrHash.trim() || registerExternalKeyMutation.isPending}
+                onClick={() => registerExternalKeyMutation.mutate()}
+                className="w-full py-2 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                {registerExternalKeyMutation.isPending ? "Registering External Key..." : "Register External API Key (BYOK)"}
+              </button>
+            )}
           </div>
         </div>
 

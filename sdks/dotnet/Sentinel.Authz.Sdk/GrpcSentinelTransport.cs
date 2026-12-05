@@ -48,6 +48,12 @@ internal sealed class GrpcSentinelTransport : ISentinelTransport
             meta.Add("x-platform-admin-key", _options.PlatformAdminKey);
         if (!string.IsNullOrWhiteSpace(_options.OAuthClientId))
             meta.Add("x-oauth-client-id", _options.OAuthClientId);
+        if (_options.AuthHeadersProvider is not null)
+        {
+            var custom = await _options.AuthHeadersProvider(new SentinelRequestContext("GRPC", "platform.authz.v1", null, SentinelTransport.Grpc), ct);
+            foreach (var kv in custom)
+                meta.Add(kv.Key.ToLowerInvariant(), kv.Value);
+        }
         return meta;
     }
 
@@ -252,6 +258,9 @@ internal sealed class GrpcSentinelTransport : ISentinelTransport
 
     public async Task<CreateAppKeyResponse> CreateApiKeyAsync(string appId, CreateAppKeyRequest req, CancellationToken ct) =>
         Deserialize<CreateAppKeyResponse>((await ExecAsync(opts => _controlPlane.CreateAppApiKeyAsync(new AppJsonRequest { AppId = appId, PayloadJson = Serialize(req) }, opts).ResponseAsync, ct)).PayloadJson);
+
+    public async Task<AppKeyMetadataDto> RegisterExternalApiKeyAsync(string appId, RegisterExternalAppKeyRequest req, CancellationToken ct) =>
+        Deserialize<AppKeyMetadataDto>((await ExecAsync(opts => _controlPlane.RegisterExternalAppApiKeyAsync(new AppJsonRequest { AppId = appId, PayloadJson = Serialize(req) }, opts).ResponseAsync, ct)).PayloadJson);
 
     public async Task<AppKeyMetadataDto> UpdateApiKeyPolicyAsync(string appId, string keyId, UpdateAppKeyPolicyRequest req, CancellationToken ct) =>
         Deserialize<AppKeyMetadataDto>((await ExecAsync(opts => _controlPlane.UpdateAppApiKeyPolicyAsync(new ApiKeyScopedJsonRequest { AppId = appId, KeyId = keyId, PayloadJson = Serialize(req) }, opts).ResponseAsync, ct)).PayloadJson);

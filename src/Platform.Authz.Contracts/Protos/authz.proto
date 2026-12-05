@@ -69,6 +69,7 @@ service AuthzControlPlane {
   // Scoped App API Keys & Fine-Grained Key Policies
   rpc ListAppApiKeys (AppScopedRequest) returns (JsonRpcResponse);
   rpc CreateAppApiKey (AppJsonRequest) returns (JsonRpcResponse);
+  rpc RegisterExternalAppApiKey (AppJsonRequest) returns (JsonRpcResponse);
   rpc UpdateAppApiKeyPolicy (ApiKeyScopedJsonRequest) returns (JsonRpcResponse);
   rpc RevokeAppApiKey (ApiKeyScopedRequest) returns (BoolRpcResponse);
 }

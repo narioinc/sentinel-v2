@@ -112,8 +112,11 @@ public static class DependencyInjection
 
         services.AddSingleton<INaturalLanguageCedarGenerator, NaturalLanguageCedarGenerator>();
 
-        // 5. Pluggable Secret Storage (defaults to Built-In store; override with AddSentinelSecretStorage<T>())
+        // 5. Pluggable Secret Storage & AuthN/AuthZ Hooks
         services.TryAddSingleton<ISecretStorageProvider, Secrets.BuiltInSecretStorageProvider>();
+        services.TryAddSingleton<SentinelAuthHookOptions>();
+        services.TryAddSingleton<ISentinelCallAuthenticator, BuiltInApiKeyAuthenticator>();
+        services.TryAddSingleton<ISentinelCallAuthorizer, BuiltInAppKeyPolicyAuthorizer>();
 
         // 6. Application Orchestration & System Health Services
         services.AddSingleton<PolicyLifecycleService>();
@@ -137,7 +140,34 @@ public static class DependencyInjection
     public static IServiceCollection AddSentinelSecretStorage<TProvider>(this IServiceCollection services)
         where TProvider : class, ISecretStorageProvider
     {
+        services.RemoveAll<ISecretStorageProvider>();
         services.AddSingleton<ISecretStorageProvider, TProvider>();
+        return services;
+    }
+
+    /// <summary>
+    /// Replaces Sentinel's built-in <c>X-Api-Key</c> authenticator with a developer-provided
+    /// <see cref="ISentinelCallAuthenticator"/> (e.g., HMAC request signatures, external gateway keys, or mTLS).
+    /// </summary>
+    public static IServiceCollection AddSentinelCallAuthenticator<TAuthenticator>(this IServiceCollection services)
+        where TAuthenticator : class, ISentinelCallAuthenticator
+    {
+        services.RemoveAll<ISentinelCallAuthenticator>();
+        services.AddSingleton<ISentinelCallAuthenticator, TAuthenticator>();
+        services.RemoveAll<SentinelAuthHookOptions>();
+        services.AddSingleton(new SentinelAuthHookOptions { HasCustomAuthenticator = true });
+        return services;
+    }
+
+    /// <summary>
+    /// Replaces Sentinel's built-in fine-grained App API Key policy evaluator with a developer-provided
+    /// <see cref="ISentinelCallAuthorizer"/>. Enforced fail-closed across both HTTP REST and gRPC endpoints.
+    /// </summary>
+    public static IServiceCollection AddSentinelCallAuthorizer<TAuthorizer>(this IServiceCollection services)
+        where TAuthorizer : class, ISentinelCallAuthorizer
+    {
+        services.RemoveAll<ISentinelCallAuthorizer>();
+        services.AddSingleton<ISentinelCallAuthorizer, TAuthorizer>();
         return services;
     }
 }
