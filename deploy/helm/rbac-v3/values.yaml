@@ -122,5 +122,11 @@ aiAuthoring:
   enabled: true
   endpoint: "https://ai-gateway.platform.internal/v1"
   modelId: "gpt-4o-mini"
+
+openTelemetry:
+  enabled: false
+  otlpEndpoint: ""
+  jaegerQueryUrl: ""
+  serviceName: "sentinel-authz-api"
   existingSecret: "platform-existing-llm-creds"
   apiKeySecretKey: "api-key"

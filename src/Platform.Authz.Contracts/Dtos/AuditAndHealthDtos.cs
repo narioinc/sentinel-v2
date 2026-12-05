@@ -79,11 +79,14 @@ public sealed record OtelMetricsSnapshotDto(
     double UptimeSeconds);
 
 public sealed record OtelDiagnosticsResponseDto(
+    bool Enabled,
     string ServiceName,
     string ServiceVersion,
     string ServerRole,
     string OtlpEndpoint,
-    bool OtlpConfigured,
+    string? JaegerQueryUrl,
+    string? JaegerError,
+    string DocsPath,
     DateTimeOffset CapturedAtUtc,
     IReadOnlyDictionary<string, string> ResourceAttributes,
     OtelMetricsSnapshotDto Metrics,

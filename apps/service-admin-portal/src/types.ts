@@ -92,11 +92,14 @@ export interface OtelMetricsSnapshotDto {
 }
 
 export interface OtelDiagnosticsResponseDto {
+  enabled: boolean;
   serviceName: string;
   serviceVersion: string;
   serverRole: string;
   otlpEndpoint: string;
-  otlpConfigured: boolean;
+  jaegerQueryUrl?: string | null;
+  jaegerError?: string | null;
+  docsPath: string;
   capturedAtUtc: string;
   resourceAttributes: Record<string, string>;
   metrics: OtelMetricsSnapshotDto;

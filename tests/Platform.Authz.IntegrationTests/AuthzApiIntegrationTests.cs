@@ -747,15 +747,16 @@ public sealed class AuthzApiIntegrationTests : IClassFixture<WebApplicationFacto
         Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.GetAsync("/api/v1/admin/health/components")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await myOrgClient.GetAsync("/api/v1/admin/telemetry/otel")).StatusCode);
 
-        // Service admin (X-Platform-Admin-Key) CAN access OpenTelemetry diagnostics with live captured spans
+        // Service admin (X-Platform-Admin-Key) CAN access OpenTelemetry diagnostics (disabled by default with docs path)
         using var serviceAdminClient = isolated.CreateClient();
         serviceAdminClient.DefaultRequestHeaders.Add("X-Platform-Admin-Key", _ephemeralAdminKey);
         var otelResp = await serviceAdminClient.GetAsync("/api/v1/admin/telemetry/otel");
         Assert.Equal(HttpStatusCode.OK, otelResp.StatusCode);
         var otel = await otelResp.Content.ReadFromJsonAsync<OtelDiagnosticsResponseDto>();
         Assert.NotNull(otel);
-        Assert.Equal("sentinel-authz-api", otel!.ServiceName);
-        Assert.NotEmpty(otel.ResourceAttributes);
+        Assert.False(otel!.Enabled);
+        Assert.Contains("ops-opentelemetry-jaeger", otel.DocsPath);
+        Assert.Equal("sentinel-authz-api", otel.ServiceName);
 
         // Creating an app under myorg makes it visible ONLY to myorg (not sentinelmock)
         var createMyApp = await myOrgClient.PostAsJsonAsync("/api/v1/admin/apps", new RegisterAppRequest("app_myorg_crm", "MyOrgCrm", "MyOrg CRM"));

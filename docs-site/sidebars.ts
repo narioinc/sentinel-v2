@@ -61,6 +61,7 @@ const sidebars: SidebarsConfig = {
             'administrators/operations/ops-distroless-containers',
             'administrators/operations/ops-audit-trail-api',
             'administrators/operations/ops-health-probes-security',
+            'administrators/operations/ops-opentelemetry-jaeger',
           ],
         },
       ],

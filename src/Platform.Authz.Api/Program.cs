@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using Platform.Authz.Api.Auth;
 using Platform.Authz.Api.Endpoints;
 using Platform.Authz.Api.Grpc;
@@ -126,9 +128,26 @@ else
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy("PlatformAdminOnly", p => p.RequireRole("Platform.Admin"));
 
+// Opt-in OpenTelemetry OTLP trace export (enabled only when OpenTelemetry:Enabled=true and OtlpEndpoint is set)
+var otelEnabled = (bool.TryParse(builder.Configuration["OpenTelemetry:Enabled"], out var oe1) && oe1)
+    || (bool.TryParse(builder.Configuration["OTEL_ENABLED"], out var oe2) && oe2);
+var otlpEndpoint = builder.Configuration["OpenTelemetry:OtlpEndpoint"]
+    ?? builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+if (otelEnabled && !string.IsNullOrWhiteSpace(otlpEndpoint))
+{
+    var otelServiceName = builder.Configuration["OpenTelemetry:ServiceName"]
+        ?? builder.Configuration["OTEL_SERVICE_NAME"]
+        ?? "sentinel-authz-api";
+    builder.Services.AddOpenTelemetry()
+        .ConfigureResource(r => r.AddService(otelServiceName, serviceVersion: "2.2.2"))
+        .WithTracing(t => t
+            .AddAspNetCoreInstrumentation()
+            .AddHttpClientInstrumentation()
+            .AddSource("Sentinel.Authz", "Npgsql")
+            .AddOtlpExporter(o => o.Endpoint = new Uri(otlpEndpoint)));
+}
+
 var app = builder.Build();
-// Activate the built-in OpenTelemetry ActivityListener ring buffer on startup
-_ = app.Services.GetRequiredService<Platform.Authz.Infrastructure.Health.OtelDiagnosticsService>();
 
 app.UseExceptionHandler(errApp =>
 {
