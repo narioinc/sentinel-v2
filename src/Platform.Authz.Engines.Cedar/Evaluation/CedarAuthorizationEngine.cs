@@ -304,7 +304,7 @@ public sealed class CedarAuthorizationEngine(
             : activeBundle;
 
         var slice = await sliceProvider.HydrateAsync(
-            appId, bundle, request.Principal, request.Resource, request.Context, request.AdditionalEntities, ct, request.TenantId);
+            appId, bundle, request.Principal, request.Resource, request.Context, request.AdditionalEntities, ct, request.TenantId, includeDiagnostics: true);
 
         var principalUid = bundle.QualifyEntity(request.Principal.Type, request.Principal.Id);
         var actionUid = bundle.QualifyAction(request.Action);

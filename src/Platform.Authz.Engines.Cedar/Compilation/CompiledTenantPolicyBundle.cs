@@ -44,7 +44,8 @@ public interface IPipSliceProvider
         IReadOnlyDictionary<string, object?>? context,
         IReadOnlyList<EntityInputDto>? additionalEntities,
         CancellationToken ct = default,
-        string? tenantId = null);
+        string? tenantId = null,
+        bool includeDiagnostics = false);
 }
 
 public sealed class CompiledTenantPolicyBundle

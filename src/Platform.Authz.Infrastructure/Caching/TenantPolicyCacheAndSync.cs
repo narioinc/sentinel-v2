@@ -16,6 +16,7 @@ public sealed class TenantPolicyCache(
     HybridCache hybridCache,
     ILogger<TenantPolicyCache> logger) : ITenantBundleProvider
 {
+    private readonly ConcurrentDictionary<string, string> _appDefaultPolicies = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string AppId, string PolicyId), long> _activeVersions = new();
     private readonly ConcurrentDictionary<(string AppId, string PolicyId, long Version), CompiledTenantPolicyBundle> _compiledBundles = new();
     private readonly ConcurrentDictionary<(string AppId, string TenantId), AppTenant?> _tenantAssignments = new();
@@ -27,6 +28,7 @@ public sealed class TenantPolicyCache(
         var apps = await store.ListAppsAsync(ct);
         foreach (var app in apps)
         {
+            _appDefaultPolicies[app.AppId] = app.DefaultPolicyId;
             var policies = await store.ListPoliciesAsync(app.AppId, ct);
             foreach (var pol in policies)
             {
@@ -51,6 +53,10 @@ public sealed class TenantPolicyCache(
     public async Task<CompiledTenantPolicyBundle> GetActiveBundleAsync(string appId, CancellationToken ct = default, string policyId = AuthzScopes.DefaultPolicyId)
     {
         var pid = AuthzScopes.NormalizePolicyId(policyId);
+        // Zero-DB fast path: _activeVersions is pre-warmed at startup and hot-swapped via Redis Pub/Sub on every publish/rollback
+        if (_activeVersions.TryGetValue((appId, pid), out var cachedActiveVersion) && cachedActiveVersion > 0)
+            return await GetVersionBundleAsync(appId, cachedActiveVersion, ct, pid);
+
         var policy = await store.GetPolicyAsync(appId, pid, ct)
             ?? throw new KeyNotFoundException($"Policy '{pid}' is not registered for application '{appId}'.");
 
@@ -135,9 +141,14 @@ public sealed class TenantPolicyCache(
         // 1. Single-policy / app-wide evaluation when tenantId is omitted
         if (string.IsNullOrWhiteSpace(tenantId))
         {
-            var app = await store.GetAppAsync(appId, ct)
-                ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
-            var defaultBundle = await GetActiveBundleAsync(appId, ct, app.DefaultPolicyId);
+            if (!_appDefaultPolicies.TryGetValue(appId, out var defaultPolicyId))
+            {
+                var app = await store.GetAppAsync(appId, ct)
+                    ?? throw new KeyNotFoundException($"Application '{appId}' is not registered.");
+                defaultPolicyId = app.DefaultPolicyId;
+                _appDefaultPolicies[appId] = defaultPolicyId;
+            }
+            var defaultBundle = await GetActiveBundleAsync(appId, ct, defaultPolicyId);
             return new TenantBundleResolution(defaultBundle, defaultBundle.PolicyId, null, null);
         }
 

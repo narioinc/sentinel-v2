@@ -24,6 +24,13 @@ public sealed class TimeAwareEntitySliceHydrator(
         LocalCacheExpiration = TimeSpan.FromMinutes(1)
     };
 
+    private static readonly HydratedSnapshotDto EmptySnapshot = new(
+        Principal: new HydratedEntityViewDto("", "", [], new Dictionary<string, object?>()),
+        Resource: new HydratedEntityViewDto("", "", [], new Dictionary<string, object?>()),
+        Context: new Dictionary<string, object?>(),
+        ActiveTemporaryRoles: [],
+        RecentlyExpiredRoles: []);
+
     public async Task<HydratedEvaluationSlice> HydrateAsync(
         string appId,
         CompiledTenantPolicyBundle bundle,
@@ -32,7 +39,8 @@ public sealed class TimeAwareEntitySliceHydrator(
         IReadOnlyDictionary<string, object?>? context,
         IReadOnlyList<EntityInputDto>? additionalEntities,
         CancellationToken ct = default,
-        string? tenantId = null)
+        string? tenantId = null,
+        bool includeDiagnostics = false)
     {
         var tenantScope = AuthzScopes.NormalizeTenantScope(tenantId);
         using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.pip.hydrate_slice");
@@ -40,57 +48,89 @@ public sealed class TimeAwareEntitySliceHydrator(
         activity?.SetTag("sentinel.tenant_id", tenantScope);
         activity?.SetTag("sentinel.principal_type", principal.Type);
         activity?.SetTag("sentinel.resource_type", resource.Type);
+        activity?.SetTag("sentinel.include_diagnostics", includeDiagnostics);
 
         var now = timeProvider.GetUtcNow();
-        var entities = new HashSet<Entity>(bundle.SchemaActionEntities);
 
-        // 1. Hydrate Principal + Stored Roles (merging app-wide "_app" + tenant-specific) + ZERO-DRIFT Temporary Role Expiry Filter
+        // 1. Parallelize Principal (graph + role grants concurrently) and Resource hydration
         var principalKey = $"pip:{appId}:{tenantScope}:{principal.Type}:{principal.Id}";
+        var resourceKey = $"pip:{appId}:{tenantScope}:{resource.Type}:{resource.Id}";
         var principalCacheMiss = false;
-        var principalCached = await cache.GetOrCreateAsync(
+        var resourceCacheMiss = false;
+
+        var principalTask = cache.GetOrCreateAsync(
             principalKey,
             async token =>
             {
                 principalCacheMiss = true;
-                var graph = await store.GetEntityWithAncestorsAsync(appId, principal.Type, principal.Id, 10, token, tenantScope);
-                var grants = await store.GetPrincipalRoleGrantsAsync(
+                var graphTask = store.GetEntityWithAncestorsAsync(appId, principal.Type, principal.Id, 10, token, tenantScope);
+                var grantsTask = store.GetPrincipalRoleGrantsAsync(
                     appId, principal.Type, principal.Id, now.AddMinutes(-30), token, tenantScope);
-                return new CachedEntityGraphSlice(graph, grants);
+                await Task.WhenAll(graphTask, grantsTask);
+                return new CachedEntityGraphSlice(graphTask.Result, grantsTask.Result);
             },
             DefaultCacheOptions,
-            cancellationToken: ct);
+            cancellationToken: ct).AsTask();
+
+        var resourceTask = cache.GetOrCreateAsync(
+            resourceKey,
+            async token =>
+            {
+                resourceCacheMiss = true;
+                var graph = await store.GetEntityWithAncestorsAsync(appId, resource.Type, resource.Id, 15, token, tenantScope);
+                return new CachedEntityGraphSlice(graph, []);
+            },
+            DefaultCacheOptions,
+            cancellationToken: ct).AsTask();
+
+        await Task.WhenAll(principalTask, resourceTask);
+
+        var principalCached = principalTask.Result;
+        var resourceCached = resourceTask.Result;
+
         activity?.SetTag("sentinel.pip.principal_cache_hit", !principalCacheMiss);
+        activity?.SetTag("sentinel.pip.resource_cache_hit", !resourceCacheMiss);
         activity?.SetTag("sentinel.pip.principal_ancestors", principalCached.EntitiesWithAncestors.Count);
         activity?.SetTag("sentinel.pip.role_grants", principalCached.RoleGrants.Count);
 
+        // O(1) dictionary keyed by EntityUID eliminates O(N) HashSet.RemoveWhere / All() scans
+        var entityMap = new Dictionary<EntityUID, Entity>(bundle.SchemaActionEntities.Count + 8);
+        foreach (var actionEntity in bundle.SchemaActionEntities)
+            entityMap[actionEntity.EUID] = actionEntity;
+
         var principalUid = bundle.QualifyEntity(principal.Type, principal.Id);
         var principalParents = new HashSet<EntityUID>();
-        var activeTempRoles = new List<string>();
-        var recentlyExpiredRoles = new List<string>();
+        List<string>? activeTempRoles = includeDiagnostics ? [] : null;
+        List<string>? recentlyExpiredRoles = includeDiagnostics ? [] : null;
 
-        var storedPrincipal = principalCached.EntitiesWithAncestors
-            .FirstOrDefault(e => e.EntityType == principal.Type && e.EntityId == principal.Id);
+        StoredEntity? storedPrincipal = null;
 
         // Ancestor entities from stored entity graph (e.g., UserGroup / Organization)
         foreach (var anc in principalCached.EntitiesWithAncestors)
         {
             if (anc.EntityType == principal.Type && anc.EntityId == principal.Id)
             {
+                storedPrincipal = anc;
                 foreach (var pref in anc.ParentRefs)
                 {
                     var pUid = bundle.QualifyEntity(pref.Type, pref.Id);
                     principalParents.Add(pUid);
-                    entities.Add(new Entity(pUid));
+                    entityMap.TryAdd(pUid, new Entity(pUid));
                 }
                 continue;
             }
 
             var ancUid = bundle.QualifyEntity(anc.EntityType, anc.EntityId);
-            var ancParents = new HashSet<EntityUID>(anc.ParentRefs.Select(p => bundle.QualifyEntity(p.Type, p.Id)));
-            foreach (var ap in ancParents) entities.Add(new Entity(ap));
+            var ancParents = new HashSet<EntityUID>(anc.ParentRefs.Count);
+            foreach (var p in anc.ParentRefs)
+            {
+                var ap = bundle.QualifyEntity(p.Type, p.Id);
+                ancParents.Add(ap);
+                entityMap.TryAdd(ap, new Entity(ap));
+            }
             var ancAttrs = CedarValueMapper.ToAttributeDictionary(
                 anc.Attributes, bundle.Namespace, bundle.GetEntityShape(anc.EntityType));
-            ReplaceOrAddEntity(entities, new Entity(ancUid, ancAttrs, ancParents));
+            entityMap[ancUid] = new Entity(ancUid, ancAttrs, ancParents);
         }
 
         // ZERO-DRIFT EVALUATION-TIME FILTER for Permanent & Temporary Role Grants
@@ -101,118 +141,129 @@ public sealed class TimeAwareEntitySliceHydrator(
 
             if (grant.ExpiresAtUtc is { } exp && exp <= now)
             {
-                recentlyExpiredRoles.Add($"{grant.RoleId} (expired at {exp:yyyy-MM-ddTHH:mm:ssZ})");
+                if (includeDiagnostics)
+                    recentlyExpiredRoles!.Add($"{grant.RoleId} (expired at {exp:yyyy-MM-ddTHH:mm:ssZ})");
                 continue;
             }
 
             var roleUid = bundle.QualifyEntity("Role", grant.RoleId);
             principalParents.Add(roleUid);
-            entities.Add(new Entity(roleUid));
+            entityMap.TryAdd(roleUid, new Entity(roleUid));
 
-            if (grant.GrantType == "Temporary" && grant.ExpiresAtUtc is { } activeExp)
+            if (includeDiagnostics && grant.GrantType == "Temporary" && grant.ExpiresAtUtc is { } activeExp)
             {
                 var remSecs = Math.Max(0, (int)(activeExp - now).TotalSeconds);
-                activeTempRoles.Add($"{grant.RoleId} ({remSecs}s remaining)");
+                activeTempRoles!.Add($"{grant.RoleId} ({remSecs}s remaining)");
             }
         }
 
         // Transient request-time roles
-        foreach (var reqRole in principal.Roles ?? [])
+        if (principal.Roles is { Count: > 0 })
         {
-            if (string.IsNullOrWhiteSpace(reqRole)) continue;
-            var rUid = bundle.QualifyEntity("Role", reqRole.Trim());
-            principalParents.Add(rUid);
-            entities.Add(new Entity(rUid));
+            foreach (var reqRole in principal.Roles)
+            {
+                if (string.IsNullOrWhiteSpace(reqRole)) continue;
+                var rUid = bundle.QualifyEntity("Role", reqRole.Trim());
+                principalParents.Add(rUid);
+                entityMap.TryAdd(rUid, new Entity(rUid));
+            }
         }
 
         var mergedPrincipalAttrs = MergeAttributes(storedPrincipal?.Attributes, principal.Attributes);
         var cedarPrincipalAttrs = CedarValueMapper.ToAttributeDictionary(
             mergedPrincipalAttrs, bundle.Namespace, bundle.GetEntityShape(principal.Type));
-        ReplaceOrAddEntity(entities, new Entity(principalUid, cedarPrincipalAttrs, principalParents));
+        entityMap[principalUid] = new Entity(principalUid, cedarPrincipalAttrs, principalParents);
 
-        // 2. Hydrate Resource + Recursive Ancestor Containers (merging app-wide "_app" + tenant-specific)
-        var resourceKey = $"pip:{appId}:{tenantScope}:{resource.Type}:{resource.Id}";
-        var resourceCached = await cache.GetOrCreateAsync(
-            resourceKey,
-            async token =>
-            {
-                var graph = await store.GetEntityWithAncestorsAsync(appId, resource.Type, resource.Id, 15, token, tenantScope);
-                return new CachedEntityGraphSlice(graph, []);
-            },
-            DefaultCacheOptions,
-            cancellationToken: ct);
-
-        var storedResource = resourceCached.EntitiesWithAncestors
-            .FirstOrDefault(e => e.EntityType == resource.Type && e.EntityId == resource.Id);
-
+        // 2. Resource + Recursive Ancestor Containers
+        StoredEntity? storedResource = null;
         var resourceUid = bundle.QualifyEntity(resource.Type, resource.Id);
         var resourceParents = new HashSet<EntityUID>();
-        var allResourceAncestorsForSnapshot = new HashSet<string>(StringComparer.Ordinal);
-
-        if (storedResource is not null)
-        {
-            foreach (var pref in storedResource.ParentRefs)
-            {
-                var pUid = bundle.QualifyEntity(pref.Type, pref.Id);
-                resourceParents.Add(pUid);
-                allResourceAncestorsForSnapshot.Add(pUid.ToString());
-                entities.Add(new Entity(pUid));
-            }
-        }
+        HashSet<string>? allResourceAncestorsForSnapshot = includeDiagnostics ? new HashSet<string>(StringComparer.Ordinal) : null;
 
         foreach (var anc in resourceCached.EntitiesWithAncestors)
         {
             if (anc.EntityType == resource.Type && anc.EntityId == resource.Id)
+            {
+                storedResource = anc;
+                foreach (var pref in anc.ParentRefs)
+                {
+                    var pUid = bundle.QualifyEntity(pref.Type, pref.Id);
+                    resourceParents.Add(pUid);
+                    if (includeDiagnostics) allResourceAncestorsForSnapshot!.Add(pUid.ToString());
+                    entityMap.TryAdd(pUid, new Entity(pUid));
+                }
                 continue;
+            }
 
             var ancUid = bundle.QualifyEntity(anc.EntityType, anc.EntityId);
-            allResourceAncestorsForSnapshot.Add(ancUid.ToString());
-            var ancParents = new HashSet<EntityUID>(anc.ParentRefs.Select(p => bundle.QualifyEntity(p.Type, p.Id)));
-            foreach (var ap in ancParents)
+            if (includeDiagnostics) allResourceAncestorsForSnapshot!.Add(ancUid.ToString());
+            var ancParents = new HashSet<EntityUID>(anc.ParentRefs.Count);
+            foreach (var p in anc.ParentRefs)
             {
-                allResourceAncestorsForSnapshot.Add(ap.ToString());
-                entities.Add(new Entity(ap));
+                var ap = bundle.QualifyEntity(p.Type, p.Id);
+                ancParents.Add(ap);
+                if (includeDiagnostics) allResourceAncestorsForSnapshot!.Add(ap.ToString());
+                entityMap.TryAdd(ap, new Entity(ap));
             }
             var ancAttrs = CedarValueMapper.ToAttributeDictionary(
                 anc.Attributes, bundle.Namespace, bundle.GetEntityShape(anc.EntityType));
-            ReplaceOrAddEntity(entities, new Entity(ancUid, ancAttrs, ancParents));
+            entityMap[ancUid] = new Entity(ancUid, ancAttrs, ancParents);
         }
 
-        foreach (var reqParent in resource.Parents ?? [])
+        if (resource.Parents is { Count: > 0 })
         {
-            var rpUid = bundle.QualifyEntity(reqParent.Type, reqParent.Id);
-            resourceParents.Add(rpUid);
-            allResourceAncestorsForSnapshot.Add(rpUid.ToString());
-            if (entities.All(e => !e.EUID.Equals(rpUid)))
-                entities.Add(new Entity(rpUid));
+            foreach (var reqParent in resource.Parents)
+            {
+                var rpUid = bundle.QualifyEntity(reqParent.Type, reqParent.Id);
+                resourceParents.Add(rpUid);
+                if (includeDiagnostics) allResourceAncestorsForSnapshot!.Add(rpUid.ToString());
+                entityMap.TryAdd(rpUid, new Entity(rpUid));
+            }
         }
 
         var mergedResourceAttrs = MergeAttributes(storedResource?.Attributes, resource.Attributes);
         var cedarResourceAttrs = CedarValueMapper.ToAttributeDictionary(
             mergedResourceAttrs, bundle.Namespace, bundle.GetEntityShape(resource.Type));
-        ReplaceOrAddEntity(entities, new Entity(resourceUid, cedarResourceAttrs, resourceParents));
+        entityMap[resourceUid] = new Entity(resourceUid, cedarResourceAttrs, resourceParents);
 
         // Ensure any EntityUID attribute references (e.g. resource.owner = User::"u_1") also exist in Entities set
-        foreach (var attrVal in cedarResourceAttrs.Values.Concat(cedarPrincipalAttrs.Values))
+        foreach (var attrVal in cedarResourceAttrs.Values)
         {
-            if (attrVal is EntityUID refUid && entities.All(e => !e.EUID.Equals(refUid)))
-                entities.Add(new Entity(refUid));
+            if (attrVal is EntityUID refUid)
+                entityMap.TryAdd(refUid, new Entity(refUid));
+        }
+        foreach (var attrVal in cedarPrincipalAttrs.Values)
+        {
+            if (attrVal is EntityUID refUid)
+                entityMap.TryAdd(refUid, new Entity(refUid));
         }
 
         // 3. Additional transient entities passed in the request
-        foreach (var extra in additionalEntities ?? [])
+        if (additionalEntities is { Count: > 0 })
         {
-            var eUid = bundle.QualifyEntity(extra.Type, extra.Id);
-            var eParents = new HashSet<EntityUID>((extra.Parents ?? []).Select(p => bundle.QualifyEntity(p.Type, p.Id)));
-            foreach (var ep in eParents)
+            foreach (var extra in additionalEntities)
             {
-                if (entities.All(x => !x.EUID.Equals(ep)))
-                    entities.Add(new Entity(ep));
+                var eUid = bundle.QualifyEntity(extra.Type, extra.Id);
+                var eParents = new HashSet<EntityUID>(extra.Parents?.Count ?? 0);
+                if (extra.Parents is { Count: > 0 })
+                {
+                    foreach (var p in extra.Parents)
+                    {
+                        var ep = bundle.QualifyEntity(p.Type, p.Id);
+                        eParents.Add(ep);
+                        entityMap.TryAdd(ep, new Entity(ep));
+                    }
+                }
+                var eAttrs = CedarValueMapper.ToAttributeDictionary(
+                    extra.Attributes, bundle.Namespace, bundle.GetEntityShape(extra.Type));
+                entityMap[eUid] = new Entity(eUid, eAttrs, eParents);
             }
-            var eAttrs = CedarValueMapper.ToAttributeDictionary(
-                extra.Attributes, bundle.Namespace, bundle.GetEntityShape(extra.Type));
-            ReplaceOrAddEntity(entities, new Entity(eUid, eAttrs, eParents));
         }
+
+        var entities = new HashSet<Entity>(entityMap.Values);
+
+        if (!includeDiagnostics)
+            return new HydratedEvaluationSlice(entities, EmptySnapshot);
 
         var principalSource = ClassifySource(
             storedPrincipal is not null || principalCached.RoleGrants.Count > 0,
@@ -236,38 +287,35 @@ public sealed class TimeAwareEntitySliceHydrator(
             Resource: new HydratedEntityViewDto(
                 Uid: resourceUid.ToString(),
                 Source: resourceSource,
-                Parents: allResourceAncestorsForSnapshot.OrderBy(x => x).ToList(),
+                Parents: allResourceAncestorsForSnapshot!.OrderBy(x => x).ToList(),
                 Attributes: mergedResourceAttrs.ToDictionary(k => k.Key, v => CedarValueMapper.NormalizeForOutput(v.Value))),
             Context: normalizedContext,
-            ActiveTemporaryRoles: activeTempRoles,
-            RecentlyExpiredRoles: recentlyExpiredRoles);
+            ActiveTemporaryRoles: activeTempRoles!,
+            RecentlyExpiredRoles: recentlyExpiredRoles!);
 
         return new HydratedEvaluationSlice(entities, snapshot);
     }
 
-    private static void ReplaceOrAddEntity(HashSet<Entity> set, Entity entity)
-    {
-        set.RemoveWhere(existing => existing.EUID.Equals(entity.EUID));
-        set.Add(entity);
-    }
-
-    private static Dictionary<string, object?> MergeAttributes(
+    private static IReadOnlyDictionary<string, object?> MergeAttributes(
         IReadOnlyDictionary<string, object?>? stored,
         IReadOnlyDictionary<string, object?>? transient)
     {
-        var merged = new Dictionary<string, object?>(StringComparer.Ordinal);
-        if (stored is not null)
-        {
-            foreach (var (k, v) in stored)
-                merged[k] = v;
-        }
-        if (transient is not null)
-        {
-            foreach (var (k, v) in transient)
-                merged[k] = v;
-        }
+        if ((stored is null || stored.Count == 0) && (transient is null || transient.Count == 0))
+            return EmptyAttrs;
+        if (stored is null || stored.Count == 0)
+            return transient!;
+        if (transient is null || transient.Count == 0)
+            return stored;
+
+        var merged = new Dictionary<string, object?>(stored.Count + transient.Count, StringComparer.Ordinal);
+        foreach (var (k, v) in stored)
+            merged[k] = v;
+        foreach (var (k, v) in transient)
+            merged[k] = v;
         return merged;
     }
+
+    private static readonly IReadOnlyDictionary<string, object?> EmptyAttrs = new Dictionary<string, object?>(0);
 
     private static string ClassifySource(bool hasStored, bool hasTransient, string storeName) =>
         (hasStored, hasTransient) switch
