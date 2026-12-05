@@ -73,6 +73,10 @@ var authBuilder = builder.Services.AddAuthentication(options =>
         if (!string.IsNullOrWhiteSpace(ctx.Request.Headers["X-Api-Key"].FirstOrDefault()))
             return ApiKeyAuthHandler.SchemeName;
 
+        // Explicit Service Admin Key takes precedence over any browser UserSession cookie (e.g. shared localhost ports)
+        if (!string.IsNullOrWhiteSpace(ctx.Request.Headers["X-Platform-Admin-Key"].FirstOrDefault()))
+            return DevHeaderAuthHandler.SchemeName;
+
         // Human Admin / Developer UI Session cookie
         if (!string.IsNullOrWhiteSpace(ctx.Request.Cookies[UserSessionAuthHandler.CookieName]))
             return UserSessionAuthHandler.SchemeName;

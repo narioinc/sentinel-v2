@@ -21,7 +21,7 @@ export default function App() {
       if (adminKey) headers.set("X-Platform-Admin-Key", adminKey);
       if (!headers.has("Content-Type") && init?.body) headers.set("Content-Type", "application/json");
 
-      const res = await fetch(path, { ...init, headers });
+      const res = await fetch(path, { ...init, headers, credentials: "omit" });
       if (res.status === 401 || res.status === 403) {
         sessionStorage.removeItem(STORAGE_KEY);
         setAdminKey("");
@@ -44,7 +44,8 @@ export default function App() {
     setAuthError(null);
     try {
       const res = await fetch("/api/v1/admin/health/components", {
-        headers: { "X-Platform-Admin-Key": candidate }
+        headers: { "X-Platform-Admin-Key": candidate },
+        credentials: "omit"
       });
       if (!res.ok) {
         setAuthError("Invalid Sentinel Service Admin Key.");
