@@ -2,5 +2,5 @@ apiVersion: v2
 name: rbac-v3
 description: Sentinel RBAC v3 — Multi-Tenant Cedar Authorization Platform (.NET 10) with BYO Infrastructure
 type: application
-version: 2.3.1
-appVersion: "2.3.1"
+version: 2.4.0
+appVersion: "2.4.0"
