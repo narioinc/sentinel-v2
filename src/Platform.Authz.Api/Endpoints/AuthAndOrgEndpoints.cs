@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -5,6 +7,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Platform.Authz.Api.Auth;
 using Platform.Authz.Application.Services;
 using Platform.Authz.Contracts.Dtos;
@@ -104,20 +108,25 @@ public static class AuthAndOrgEndpoints
                 return Results.NotFound(new { error = $"OIDC provider '{providerId}' is not configured or disabled." });
 
             var provider = loaded.Value.Provider;
+            await EnsureSafeOidcIssuerUrlAsync(provider.IssuerUrl, ct);
+
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
             var discoveryDoc = await client.GetFromJsonAsync<JsonElement>($"{provider.IssuerUrl}/.well-known/openid-configuration", ct);
             var authEndpoint = discoveryDoc.GetProperty("authorization_endpoint").GetString()!;
 
             var state = IdentityCryptoAndTotpService.Base64UrlEncode(RandomNumberGenerator.GetBytes(24));
+            var nonce = IdentityCryptoAndTotpService.Base64UrlEncode(RandomNumberGenerator.GetBytes(24));
             var verifier = IdentityCryptoAndTotpService.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
             var challenge = IdentityCryptoAndTotpService.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
             var callbackUrl = $"{http.Request.Scheme}://{http.Request.Host}/api/v1/auth/oidc/{Uri.EscapeDataString(providerId)}/callback";
+            var safeReturnUrl = SanitizeLocalReturnUrl(returnUrl);
 
-            var statePayload = JsonSerializer.Serialize(new { state, verifier, callbackUrl, returnUrl = returnUrl ?? "/" });
+            var statePayload = JsonSerializer.Serialize(new { state, nonce, verifier, callbackUrl, returnUrl = safeReturnUrl });
             http.Response.Cookies.Append(OidcStateCookie, Convert.ToBase64String(Encoding.UTF8.GetBytes(statePayload)), new CookieOptions
             {
                 HttpOnly = true,
                 SameSite = SameSiteMode.Lax,
+                Secure = http.Request.IsHttps,
                 Path = "/",
                 MaxAge = TimeSpan.FromMinutes(10)
             });
@@ -127,6 +136,7 @@ public static class AuthAndOrgEndpoints
                 + $"&redirect_uri={Uri.EscapeDataString(callbackUrl)}"
                 + $"&scope={Uri.EscapeDataString(provider.Scopes)}"
                 + $"&state={Uri.EscapeDataString(state)}"
+                + $"&nonce={Uri.EscapeDataString(nonce)}"
                 + $"&code_challenge={Uri.EscapeDataString(challenge)}"
                 + "&code_challenge_method=S256";
 
@@ -161,9 +171,13 @@ public static class AuthAndOrgEndpoints
                 return Results.NotFound(new { error = "OIDC provider not found." });
 
             var (provider, clientSecret) = loaded.Value;
+            await EnsureSafeOidcIssuerUrlAsync(provider.IssuerUrl, ct);
+
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
             var discoveryDoc = await client.GetFromJsonAsync<JsonElement>($"{provider.IssuerUrl}/.well-known/openid-configuration", ct);
             var tokenEndpoint = discoveryDoc.GetProperty("token_endpoint").GetString()!;
+            var jwksUri = discoveryDoc.GetProperty("jwks_uri").GetString()!;
+            var discoveryIssuer = discoveryDoc.TryGetProperty("issuer", out var issProp) ? issProp.GetString() : provider.IssuerUrl;
 
             var form = new Dictionary<string, string>
             {
@@ -182,19 +196,49 @@ public static class AuthAndOrgEndpoints
 
             var tokenJson = await tokenResp.Content.ReadFromJsonAsync<JsonElement>(ct);
             var idToken = tokenJson.GetProperty("id_token").GetString()!;
-            var claimsJson = JsonSerializer.Deserialize<JsonElement>(
-                IdentityCryptoAndTotpService.Base64UrlDecode(idToken.Split('.')[1]));
 
-            var sub = claimsJson.GetProperty("sub").GetString()!;
-            var email = claimsJson.TryGetProperty("email", out var em) ? em.GetString()! : $"{sub}@{providerId}.local";
-            var name = claimsJson.TryGetProperty("name", out var nm) ? nm.GetString()! : email;
+            // Cryptographically verify ID token signature against IdP JWKS, issuer, audience, lifetime, and nonce
+            await EnsureSafeOidcIssuerUrlAsync(jwksUri, ct);
+            var jwksJson = await client.GetStringAsync(jwksUri, ct);
+            var jwks = new JsonWebKeySet(jwksJson);
+            var jwtHandler = new JsonWebTokenHandler();
+            var validationResult = await jwtHandler.ValidateTokenAsync(idToken, new TokenValidationParameters
+            {
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKeys = jwks.GetSigningKeys(),
+                ValidateIssuer = true,
+                ValidIssuers = new[] { provider.IssuerUrl, discoveryIssuer }.Where(x => !string.IsNullOrWhiteSpace(x))!,
+                ValidateAudience = true,
+                ValidAudience = provider.ClientId,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromMinutes(2)
+            });
+
+            if (!validationResult.IsValid)
+                return Results.Unauthorized();
+
+            var expectedNonce = saved.TryGetProperty("nonce", out var np) ? np.GetString() : null;
+            var tokenNonce = validationResult.ClaimsIdentity.FindFirst("nonce")?.Value;
+            if (!string.IsNullOrWhiteSpace(expectedNonce) && !string.Equals(expectedNonce, tokenNonce, StringComparison.Ordinal))
+                return Results.Unauthorized();
+
+            var sub = validationResult.ClaimsIdentity.FindFirst("sub")?.Value
+                      ?? validationResult.ClaimsIdentity.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                      ?? throw new UnauthorizedAccessException("OIDC ID token missing 'sub' claim.");
+            var email = validationResult.ClaimsIdentity.FindFirst("email")?.Value
+                        ?? validationResult.ClaimsIdentity.FindFirst(ClaimTypes.Email)?.Value
+                        ?? $"{sub}@{providerId}.local";
+            var name = validationResult.ClaimsIdentity.FindFirst("name")?.Value ?? email;
 
             List<string>? groups = null;
-            if (!string.IsNullOrWhiteSpace(provider.GroupClaimName) &&
-                claimsJson.TryGetProperty(provider.GroupClaimName, out var grpElem) &&
-                grpElem.ValueKind == JsonValueKind.Array)
+            if (!string.IsNullOrWhiteSpace(provider.GroupClaimName))
             {
-                groups = grpElem.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList();
+                var groupClaims = validationResult.ClaimsIdentity.FindAll(provider.GroupClaimName)
+                    .Select(c => c.Value)
+                    .Where(v => !string.IsNullOrWhiteSpace(v))
+                    .ToList();
+                if (groupClaims.Count > 0)
+                    groups = groupClaims;
             }
 
             var loginRes = await orgIdentity.CompleteFederatedLoginAsync(provider, sub, email, name, groups, ct);
@@ -202,7 +246,7 @@ public static class AuthAndOrgEndpoints
                 SetSessionCookie(http, loginRes.AccessToken);
 
             var returnUrl = saved.TryGetProperty("returnUrl", out var ru) ? ru.GetString() : "/";
-            return Results.Redirect(string.IsNullOrWhiteSpace(returnUrl) ? "/" : returnUrl);
+            return Results.Redirect(SanitizeLocalReturnUrl(returnUrl));
         })
         .AllowAnonymous()
         .WithName("CompleteFederatedOidcLogin");
@@ -346,6 +390,52 @@ public static class AuthAndOrgEndpoints
             .WithName("DeleteOidcProvider");
 
         return app;
+    }
+
+    private static string SanitizeLocalReturnUrl(string? returnUrl)
+    {
+        if (string.IsNullOrWhiteSpace(returnUrl)) return "/";
+        var trimmed = returnUrl.Trim();
+        // Prevent open redirects (block protocol-relative //evil.com, backslashes, or absolute URLs)
+        if (!trimmed.StartsWith('/') || trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith("/\\", StringComparison.Ordinal))
+            return "/";
+        return trimmed;
+    }
+
+    private static async Task EnsureSafeOidcIssuerUrlAsync(string url, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AuthzValidationException("OIDC endpoints must use HTTPS.");
+        }
+
+        if (uri.IsLoopback)
+            throw new AuthzValidationException("OIDC endpoints cannot target loopback addresses.");
+
+        var addresses = await Dns.GetHostAddressesAsync(uri.Host, ct);
+        foreach (var ip in addresses)
+        {
+            if (IsPrivateOrReservedIp(ip))
+                throw new AuthzValidationException("OIDC endpoints cannot resolve to private, loopback, or link-local IP ranges.");
+        }
+    }
+
+    private static bool IsPrivateOrReservedIp(IPAddress ip)
+    {
+        if (IPAddress.IsLoopback(ip)) return true;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] == 10
+                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                || (b[0] == 192 && b[1] == 168)
+                || (b[0] == 169 && b[1] == 254)
+                || b[0] == 127
+                || b[0] == 0;
+        }
+        return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || ip.Equals(IPAddress.IPv6Loopback);
     }
 
     private static void SetSessionCookie(HttpContext http, string token)

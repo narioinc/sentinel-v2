@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import QRCode from "qrcode";
-import { ShieldCheck, Copy, Check, X, Smartphone, Lock } from "lucide-react";
+import { ShieldCheck, Copy, Check, X, Smartphone, Lock, Download } from "lucide-react";
 import { AuthenticatedUserDto, ConfirmTwoFactorResponse, EnrollTwoFactorResponse } from "../cedar";
 
 interface Props {
@@ -16,6 +16,32 @@ export const UserSecurityModal: React.FC<Props> = ({ user, apiFetch, onClose, on
   const [verifyCode, setVerifyCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedCodes, setCopiedCodes] = useState(false);
+
+  const downloadRecoveryCodes = (codes: string[]) => {
+    const lines = [
+      "Sentinel RBAC v3 — Two-Factor Authentication Recovery Codes",
+      "===========================================================",
+      `Organization : ${user.orgName}`,
+      `User         : ${user.displayName} (${user.userId})`,
+      `Email        : ${user.email}`,
+      `Generated    : ${new Date().toISOString()}`,
+      "",
+      "Store these one-time recovery codes in a safe place.",
+      "",
+      ...codes.map((c, idx) => `  ${idx + 1}. ${c}`),
+      ""
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sentinel-recovery-codes-${user.userId}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const [disablePassword, setDisablePassword] = useState("");
   const [disableCode, setDisableCode] = useState("");
@@ -123,14 +149,35 @@ export const UserSecurityModal: React.FC<Props> = ({ user, apiFetch, onClose, on
           </div>
 
           {recoveryCodes && (
-            <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 space-y-2">
-              <div className="text-xs font-bold text-amber-900">2FA Enabled! Save these one-time recovery codes now:</div>
-              <div className="grid grid-cols-2 gap-1.5 font-mono text-xs bg-white p-2.5 rounded border border-amber-200">
-                {recoveryCodes.map((c) => <div key={c}>{c}</div>)}
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 space-y-2.5">
+              <div className="text-xs font-bold text-amber-900">2FA Enabled! Save or download these one-time recovery codes now:</div>
+              <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] bg-white p-2.5 rounded border border-amber-200">
+                {recoveryCodes.map((c) => <div key={c} className="select-all">{c}</div>)}
               </div>
-              <button onClick={() => setRecoveryCodes(null)} className="text-xs font-semibold text-amber-800 underline">
-                I have saved my recovery codes
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadRecoveryCodes(recoveryCodes)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download Keys (.txt)
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(recoveryCodes.join("\n"));
+                    setCopiedCodes(true);
+                    setTimeout(() => setCopiedCodes(false), 2000);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-amber-400 bg-white text-amber-900 text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  {copiedCodes ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedCodes ? "Copied" : "Copy All"}
+                </button>
+                <button type="button" onClick={() => setRecoveryCodes(null)} className="ml-auto text-xs font-semibold text-amber-800 underline">
+                  Done
+                </button>
+              </div>
             </div>
           )}
 

@@ -24,6 +24,7 @@ public sealed class IdentityCryptoAndTotpService
 
     private readonly byte[] _jwtSigningKey;
     private readonly byte[] _aesEncryptionKey;
+    private readonly byte[] _recoveryHmacKey;
 
     public IdentityCryptoAndTotpService(string? masterSigningSecret = null)
     {
@@ -33,6 +34,7 @@ public sealed class IdentityCryptoAndTotpService
 
         _jwtSigningKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, masterBytes, 32, info: Encoding.UTF8.GetBytes("sentinel-session-jwt-v1"));
         _aesEncryptionKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, masterBytes, 32, info: Encoding.UTF8.GetBytes("sentinel-secret-aesgcm-v1"));
+        _recoveryHmacKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, masterBytes, 32, info: Encoding.UTF8.GetBytes("sentinel-recovery-hmac-v1"));
     }
 
     // --- Password Hashing (PBKDF2-SHA512) ---
@@ -168,8 +170,8 @@ public sealed class IdentityCryptoAndTotpService
         var codes = new List<string>(count);
         for (var i = 0; i < count; i++)
         {
-            var hex = Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
-            codes.Add($"{hex[..4]}-{hex[4..]}");
+            var hex = Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
+            codes.Add($"{hex[..4]}-{hex[4..8]}-{hex[8..12]}-{hex[12..16]}");
         }
         return codes;
     }
@@ -177,7 +179,7 @@ public sealed class IdentityCryptoAndTotpService
     public string HashRecoveryCode(string code)
     {
         var normalized = code.Trim().Replace("-", "").ToUpperInvariant();
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
+        return Convert.ToHexStringLower(HMACSHA256.HashData(_recoveryHmacKey, Encoding.UTF8.GetBytes(normalized)));
     }
 
     // --- Compact Signed JWT Session & MFA Challenge Tokens ---

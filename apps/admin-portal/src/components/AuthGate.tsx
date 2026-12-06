@@ -1,6 +1,26 @@
 import React, { useState } from "react";
-import { ShieldCheck, Lock, KeyRound, LogIn, Globe, UserPlus, ArrowRight, ArrowLeft } from "lucide-react";
-import { AuthBootstrapStatusDto, AuthenticatedUserDto, LoginResponse } from "../cedar";
+import QRCode from "qrcode";
+import {
+  ShieldCheck,
+  Lock,
+  KeyRound,
+  LogIn,
+  Globe,
+  UserPlus,
+  ArrowRight,
+  ArrowLeft,
+  Smartphone,
+  Copy,
+  Check,
+  Download
+} from "lucide-react";
+import {
+  AuthBootstrapStatusDto,
+  AuthenticatedUserDto,
+  ConfirmTwoFactorResponse,
+  EnrollTwoFactorResponse,
+  LoginResponse
+} from "../cedar";
 
 interface Props {
   status: AuthBootstrapStatusDto;
@@ -9,11 +29,45 @@ interface Props {
   onAuthenticated: (user: AuthenticatedUserDto) => void;
 }
 
-export const AuthGate: React.FC<Props> = ({ status, apiBase, appTitle, onAuthenticated }) => {
-  // Mode: "login" | "register-account" | "register-org" | "mfa"
-  const [mode, setMode] = useState<"login" | "register-account" | "register-org" | "mfa">("login");
+type AuthMode =
+  | "login"
+  | "register-account"
+  | "register-org"
+  | "mfa"
+  | "mfa-offer"
+  | "mfa-setup"
+  | "mfa-recovery";
 
-  // Login + 2FA state
+function downloadRecoveryCodesFile(user: AuthenticatedUserDto, codes: string[]) {
+  const lines = [
+    "Sentinel RBAC v3 — Two-Factor Authentication Recovery Codes",
+    "===========================================================",
+    `Organization : ${user.orgName}`,
+    `User         : ${user.displayName} (${user.userId})`,
+    `Email        : ${user.email}`,
+    `Generated    : ${new Date().toISOString()}`,
+    "",
+    "Store these one-time recovery codes in a safe place (e.g., password manager).",
+    "Each code can be used once if you lose access to your authenticator app:",
+    "",
+    ...codes.map((c, idx) => `  ${idx + 1}. ${c}`),
+    ""
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `sentinel-recovery-codes-${user.userId}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export const AuthGate: React.FC<Props> = ({ status, apiBase, appTitle, onAuthenticated }) => {
+  const [mode, setMode] = useState<AuthMode>("login");
+
+  // Login + 2FA challenge state
   const [identifier, setIdentifier] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [mfaToken, setMfaToken] = useState<string | null>(null);
@@ -26,8 +80,80 @@ export const AuthGate: React.FC<Props> = ({ status, apiBase, appTitle, onAuthent
   const [regPassword, setRegPassword] = useState("");
   const [orgName, setOrgName] = useState("");
 
+  // Optional Onboarding MFA enrollment state
+  const [pendingUser, setPendingUser] = useState<AuthenticatedUserDto | null>(null);
+  const [enrollment, setEnrollment] = useState<EnrollTwoFactorResponse | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [setupVerifyCode, setSetupVerifyCode] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedCodes, setCopiedCodes] = useState(false);
+  const [downloadedCodes, setDownloadedCodes] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const dismissKey = (uid: string) => `sentinel_mfa_prompt_dismissed_${uid}`;
+
+  const enterOptionalMfaOrComplete = (user: AuthenticatedUserDto, forceOffer: boolean) => {
+    if (!user.totpEnabled && (forceOffer || !localStorage.getItem(dismissKey(user.userId)))) {
+      setPendingUser(user);
+      setMode("mfa-offer");
+      return;
+    }
+    onAuthenticated(user);
+  };
+
+  const handleSkipMfaOnboarding = () => {
+    if (pendingUser) {
+      localStorage.setItem(dismissKey(pendingUser.userId), "1");
+      onAuthenticated(pendingUser);
+    }
+  };
+
+  const handleStartMfaSetup = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${apiBase}/api/v1/auth/2fa/enroll`, {
+        method: "POST",
+        credentials: "include"
+      });
+      const data: EnrollTwoFactorResponse & { detail?: string; title?: string } = await res.json().catch(() => ({} as any));
+      if (!res.ok) throw new Error(data.detail || data.title || "Failed to initialize 2FA setup");
+      setEnrollment(data);
+      const qr = await QRCode.toDataURL(data.otpAuthUri, { width: 196, margin: 1 });
+      setQrDataUrl(qr);
+      setMode("mfa-setup");
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmMfaSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${apiBase}/api/v1/auth/2fa/confirm`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: setupVerifyCode })
+      });
+      const data: ConfirmTwoFactorResponse & { detail?: string; title?: string } = await res.json().catch(() => ({} as any));
+      if (!res.ok) throw new Error(data.detail || data.title || "Invalid 6-digit authenticator code");
+      setRecoveryCodes(data.recoveryCodes);
+      setSetupVerifyCode("");
+      setMode("mfa-recovery");
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,7 +172,7 @@ export const AuthGate: React.FC<Props> = ({ status, apiBase, appTitle, onAuthent
         setMfaToken(data.mfaChallengeToken);
         setMode("mfa");
       } else if (data.authenticated && data.user) {
-        onAuthenticated(data.user);
+        enterOptionalMfaOrComplete(data.user, false);
       }
     } catch (err: any) {
       setError(err.message);
@@ -110,13 +236,28 @@ export const AuthGate: React.FC<Props> = ({ status, apiBase, appTitle, onAuthent
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || data.title || "Registration failed");
-      if (data.user) onAuthenticated(data.user);
+      if (data.user) enterOptionalMfaOrComplete(data.user, true);
     } catch (err: any) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
   };
+
+  const subtitle =
+    mode === "login"
+      ? "Sign in to your Sentinel account"
+      : mode === "mfa"
+      ? "Two-Factor Verification"
+      : mode === "register-account"
+      ? "Create your Sentinel account (Step 1 of 2)"
+      : mode === "register-org"
+      ? "Name your organization (Step 2 of 2)"
+      : mode === "mfa-offer"
+      ? "Optional Security Step — Two-Factor Authentication"
+      : mode === "mfa-setup"
+      ? "Scan QR Code with Your Authenticator App"
+      : "Save Your One-Time Recovery Keys";
 
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
@@ -127,15 +268,7 @@ export const AuthGate: React.FC<Props> = ({ status, apiBase, appTitle, onAuthent
           </div>
           <div>
             <h1 className="font-bold text-base tracking-tight">{appTitle}</h1>
-            <p className="text-xs text-slate-400">
-              {mode === "login"
-                ? "Sign in to your Sentinel account"
-                : mode === "mfa"
-                ? "Two-Factor Verification"
-                : mode === "register-account"
-                ? "Create your Sentinel account (Step 1 of 2)"
-                : "Almost done — Name your organization (Step 2 of 2)"}
-            </p>
+            <p className="text-xs text-slate-400">{subtitle}</p>
           </div>
         </div>
 
@@ -315,6 +448,156 @@ export const AuthGate: React.FC<Props> = ({ status, apiBase, appTitle, onAuthent
             </form>
           )}
 
+          {/* OPTIONAL MFA ONBOARDING OFFER */}
+          {mode === "mfa-offer" && pendingUser && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                <Smartphone className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h2 className="text-xs font-bold text-slate-900">
+                    Enable Two-Factor Authentication? (Optional)
+                  </h2>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Welcome, <strong>{pendingUser.displayName}</strong>. Add an extra layer of protection by linking an
+                    authenticator app (Google Authenticator, Microsoft Authenticator, Authy, or 1Password) and saving
+                    one-time recovery keys. You can also set this up later in <strong>Account Security &amp; 2FA</strong>.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleStartMfaSetup}
+                  className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  {busy ? "Generating QR Code..." : "Yes, Enable 2FA Now"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSkipMfaOnboarding}
+                  className="w-full py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-600 text-xs font-semibold"
+                >
+                  Skip for now — Go to Portal
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* OPTIONAL MFA SETUP: QR CODE + MANUAL KEY + VERIFY */}
+          {mode === "mfa-setup" && enrollment && (
+            <form onSubmit={handleConfirmMfaSetup} className="space-y-3">
+              <p className="text-xs text-slate-600">
+                Scan this QR code with your authenticator app, or enter the manual Base32 key below:
+              </p>
+              {qrDataUrl && (
+                <div className="flex justify-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <img src={qrDataUrl} alt="2FA QR Code" className="w-44 h-44" />
+                </div>
+              )}
+              <div className="space-y-1">
+                <div className="text-[11px] font-semibold text-slate-500">Manual Setup Key (Base32)</div>
+                <div className="flex items-center gap-2 bg-slate-900 text-emerald-300 px-3 py-2 rounded-lg font-mono text-xs">
+                  <span className="flex-1 select-all break-all">{enrollment.formattedManualKey}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(enrollment.manualEntryKey);
+                      setCopiedKey(true);
+                      setTimeout(() => setCopiedKey(false), 2000);
+                    }}
+                    className="px-2 py-1 rounded bg-emerald-600 text-white font-sans text-[11px] inline-flex items-center gap-1 shrink-0"
+                  >
+                    {copiedKey ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    {copiedKey ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Enter 6-digit code from your app to confirm
+                </label>
+                <input
+                  required
+                  autoFocus
+                  value={setupVerifyCode}
+                  onChange={(e) => setSetupVerifyCode(e.target.value)}
+                  placeholder="123456"
+                  className="w-full px-3 py-2 text-center text-base font-mono tracking-widest border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleSkipMfaOnboarding}
+                  className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50"
+                >
+                  Skip for now
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="flex-1 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold"
+                >
+                  {busy ? "Verifying..." : "Confirm & Enable 2FA"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* OPTIONAL MFA RECOVERY CODES + DOWNLOAD */}
+          {mode === "mfa-recovery" && pendingUser && (
+            <div className="space-y-3">
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5">
+                <div className="text-xs font-bold text-amber-900">
+                  2FA Enabled! Download and save your one-time recovery keys:
+                </div>
+                <p className="text-[11px] text-amber-800">
+                  Each key can be used once to sign in if you lose your authenticator device. These will not be shown again.
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] bg-white p-2.5 rounded-lg border border-amber-200 text-slate-800">
+                  {recoveryCodes.map((c) => (
+                    <div key={c} className="select-all">{c}</div>
+                  ))}
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadRecoveryCodesFile(pendingUser, recoveryCodes);
+                      setDownloadedCodes(true);
+                    }}
+                    className="flex-1 py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {downloadedCodes ? "Downloaded (.txt)" : "Download Keys (.txt)"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(recoveryCodes.join("\n"));
+                      setCopiedCodes(true);
+                      setTimeout(() => setCopiedCodes(false), 2000);
+                    }}
+                    className="px-3 py-2 rounded-lg border border-amber-400 bg-white hover:bg-amber-50 text-amber-900 text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    {copiedCodes ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedCodes ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onAuthenticated({ ...pendingUser, totpEnabled: true })}
+                className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                Continue to {appTitle} <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {/* 2FA CHALLENGE VIEW */}
           {mode === "mfa" && (
             <form onSubmit={handleVerify2fa} className="space-y-4">
@@ -332,7 +615,7 @@ export const AuthGate: React.FC<Props> = ({ status, apiBase, appTitle, onAuthent
                 autoFocus
                 value={mfaCode}
                 onChange={(e) => setMfaCode(e.target.value)}
-                placeholder="123456 or ABCD-1234"
+                placeholder="123456 or recovery key"
                 className="w-full px-3 py-2.5 text-center text-base font-mono tracking-widest border border-slate-300 rounded-lg"
               />
               <div className="flex gap-2">

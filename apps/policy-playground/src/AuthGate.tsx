@@ -1,5 +1,19 @@
 import React, { useState } from "react";
-import { ShieldCheck, Lock, KeyRound, LogIn, Globe, UserPlus, ArrowRight, ArrowLeft } from "lucide-react";
+import QRCode from "qrcode";
+import {
+  ShieldCheck,
+  Lock,
+  KeyRound,
+  LogIn,
+  Globe,
+  UserPlus,
+  ArrowRight,
+  ArrowLeft,
+  Smartphone,
+  Copy,
+  Check,
+  Download
+} from "lucide-react";
 
 export interface PlaygroundAuthStatus {
   initialized: boolean;
@@ -13,6 +27,13 @@ export interface PlaygroundUser {
   displayName: string;
   email: string;
   role: "Admin" | "Developer";
+  totpEnabled?: boolean;
+}
+
+interface EnrollResponse {
+  otpAuthUri: string;
+  manualEntryKey: string;
+  formattedManualKey: string;
 }
 
 interface Props {
@@ -21,8 +42,42 @@ interface Props {
   onAuthenticated: (user: PlaygroundUser) => void;
 }
 
+type Mode =
+  | "login"
+  | "register-account"
+  | "register-org"
+  | "mfa"
+  | "mfa-offer"
+  | "mfa-setup"
+  | "mfa-recovery";
+
+function downloadRecoveryCodesFile(user: PlaygroundUser, codes: string[]) {
+  const lines = [
+    "Sentinel RBAC v3 — Two-Factor Authentication Recovery Codes",
+    "===========================================================",
+    `Organization : ${user.orgName}`,
+    `User         : ${user.displayName} (${user.userId})`,
+    `Email        : ${user.email}`,
+    `Generated    : ${new Date().toISOString()}`,
+    "",
+    "Store these one-time recovery codes in a safe place.",
+    "",
+    ...codes.map((c, idx) => `  ${idx + 1}. ${c}`),
+    ""
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `sentinel-recovery-codes-${user.userId}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export const PlaygroundAuthGate: React.FC<Props> = ({ status, apiBase, onAuthenticated }) => {
-  const [mode, setMode] = useState<"login" | "register-account" | "register-org" | "mfa">("login");
+  const [mode, setMode] = useState<Mode>("login");
 
   const [identifier, setIdentifier] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
@@ -35,10 +90,77 @@ export const PlaygroundAuthGate: React.FC<Props> = ({ status, apiBase, onAuthent
   const [regPassword, setRegPassword] = useState("");
   const [orgName, setOrgName] = useState("");
 
+  const [pendingUser, setPendingUser] = useState<PlaygroundUser | null>(null);
+  const [enrollment, setEnrollment] = useState<EnrollResponse | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [setupVerifyCode, setSetupVerifyCode] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedCodes, setCopiedCodes] = useState(false);
+  const [downloadedCodes, setDownloadedCodes] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const postAuth = async (path: string, body: Record<string, unknown>) => {
+  const dismissKey = (uid: string) => `sentinel_mfa_prompt_dismissed_${uid}`;
+
+  const enterOptionalMfaOrComplete = (user: PlaygroundUser, forceOffer: boolean) => {
+    if (!user.totpEnabled && (forceOffer || !localStorage.getItem(dismissKey(user.userId)))) {
+      setPendingUser(user);
+      setMode("mfa-offer");
+      return;
+    }
+    onAuthenticated(user);
+  };
+
+  const handleSkipMfa = () => {
+    if (pendingUser) {
+      localStorage.setItem(dismissKey(pendingUser.userId), "1");
+      onAuthenticated(pendingUser);
+    }
+  };
+
+  const startMfaSetup = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${apiBase}/api/v1/auth/2fa/enroll`, { method: "POST", credentials: "include" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || data.title || "Failed to start 2FA setup");
+      setEnrollment(data);
+      setQrDataUrl(await QRCode.toDataURL(data.otpAuthUri, { width: 196, margin: 1 }));
+      setMode("mfa-setup");
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmMfaSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${apiBase}/api/v1/auth/2fa/confirm`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: setupVerifyCode })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || data.title || "Invalid 6-digit code");
+      setRecoveryCodes(data.recoveryCodes ?? []);
+      setSetupVerifyCode("");
+      setMode("mfa-recovery");
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const postAuth = async (path: string, body: Record<string, unknown>, isRegister = false) => {
     setError(null);
     setBusy(true);
     try {
@@ -54,7 +176,7 @@ export const PlaygroundAuthGate: React.FC<Props> = ({ status, apiBase, onAuthent
         setMfaToken(data.mfaChallengeToken);
         setMode("mfa");
       } else if (data.authenticated && data.user) {
-        onAuthenticated(data.user);
+        enterOptionalMfaOrComplete(data.user, isRegister);
       }
     } catch (e: any) {
       setError(e.message);
@@ -63,6 +185,21 @@ export const PlaygroundAuthGate: React.FC<Props> = ({ status, apiBase, onAuthent
     }
   };
 
+  const subtitle =
+    mode === "login"
+      ? "Sign in to your Sentinel account"
+      : mode === "mfa"
+      ? "Two-Factor Verification"
+      : mode === "register-account"
+      ? "Create your Sentinel account (Step 1 of 2)"
+      : mode === "register-org"
+      ? "Name your organization (Step 2 of 2)"
+      : mode === "mfa-offer"
+      ? "Optional Security Step — Two-Factor Authentication"
+      : mode === "mfa-setup"
+      ? "Scan QR Code with Your Authenticator App"
+      : "Save Your One-Time Recovery Keys";
+
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
@@ -70,15 +207,7 @@ export const PlaygroundAuthGate: React.FC<Props> = ({ status, apiBase, onAuthent
           <ShieldCheck className="w-6 h-6 text-emerald-400" />
           <div>
             <h1 className="font-bold text-base">Sentinel Policy Playground</h1>
-            <p className="text-xs text-slate-400">
-              {mode === "login"
-                ? "Sign in to your Sentinel account"
-                : mode === "mfa"
-                ? "Two-Factor Verification"
-                : mode === "register-account"
-                ? "Create your Sentinel account (Step 1 of 2)"
-                : "Name your organization (Step 2 of 2)"}
-            </p>
+            <p className="text-xs text-slate-400">{subtitle}</p>
           </div>
         </div>
         <div className="p-6 space-y-4">
@@ -135,7 +264,7 @@ export const PlaygroundAuthGate: React.FC<Props> = ({ status, apiBase, onAuthent
           )}
 
           {mode === "register-org" && (
-            <form onSubmit={(e) => { e.preventDefault(); postAuth("/api/v1/auth/register", { orgName: orgName.trim(), userId: userId.trim(), email: email.trim(), displayName: displayName.trim(), password: regPassword }); }} className="space-y-3">
+            <form onSubmit={(e) => { e.preventDefault(); postAuth("/api/v1/auth/register", { orgName: orgName.trim(), userId: userId.trim(), email: email.trim(), displayName: displayName.trim(), password: regPassword }, true); }} className="space-y-3">
               <p className="text-xs text-slate-600">Give your organization a name to finish registration.</p>
               <input required autoFocus value={orgName} onChange={(e) => setOrgName(e.target.value)} placeholder="Organization Name" className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
               <div className="flex gap-2">
@@ -143,6 +272,94 @@ export const PlaygroundAuthGate: React.FC<Props> = ({ status, apiBase, onAuthent
                 <button type="submit" disabled={busy} className="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">{busy ? "Setting Up..." : "Complete Registration"}</button>
               </div>
             </form>
+          )}
+
+          {mode === "mfa-offer" && pendingUser && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                <Smartphone className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h2 className="text-xs font-bold text-slate-900">Enable Two-Factor Authentication? (Optional)</h2>
+                  <p className="text-xs text-slate-600">
+                    Scan a QR code with your authenticator app and download one-time recovery keys. You can also set this up later in the Admin Portal.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-col gap-2">
+                <button type="button" disabled={busy} onClick={startMfaSetup} className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4" /> {busy ? "Generating QR Code..." : "Yes, Enable 2FA Now"}
+                </button>
+                <button type="button" onClick={handleSkipMfa} className="w-full py-2 rounded-lg border border-slate-300 text-slate-600 text-xs font-semibold">
+                  Skip for now — Open Playground
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mode === "mfa-setup" && enrollment && (
+            <form onSubmit={confirmMfaSetup} className="space-y-3">
+              <p className="text-xs text-slate-600">Scan this QR code or enter the manual Base32 key below:</p>
+              {qrDataUrl && (
+                <div className="flex justify-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <img src={qrDataUrl} alt="2FA QR Code" className="w-44 h-44" />
+                </div>
+              )}
+              <div className="flex items-center gap-2 bg-slate-900 text-emerald-300 px-3 py-2 rounded-lg font-mono text-xs">
+                <span className="flex-1 select-all break-all">{enrollment.formattedManualKey}</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(enrollment.manualEntryKey);
+                    setCopiedKey(true);
+                    setTimeout(() => setCopiedKey(false), 2000);
+                  }}
+                  className="px-2 py-1 rounded bg-emerald-600 text-white font-sans text-[11px] inline-flex items-center gap-1 shrink-0"
+                >
+                  {copiedKey ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedKey ? "Copied" : "Copy"}
+                </button>
+              </div>
+              <input required autoFocus value={setupVerifyCode} onChange={(e) => setSetupVerifyCode(e.target.value)} placeholder="Enter 6-digit code to confirm" className="w-full px-3 py-2 text-center text-base font-mono tracking-widest border border-slate-300 rounded-lg" />
+              <div className="flex gap-2">
+                <button type="button" onClick={handleSkipMfa} className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-600">Skip</button>
+                <button type="submit" disabled={busy} className="flex-1 py-2.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">{busy ? "Verifying..." : "Confirm & Enable 2FA"}</button>
+              </div>
+            </form>
+          )}
+
+          {mode === "mfa-recovery" && pendingUser && (
+            <div className="space-y-3">
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5">
+                <div className="text-xs font-bold text-amber-900">2FA Enabled! Download your one-time recovery keys:</div>
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] bg-white p-2.5 rounded-lg border border-amber-200 text-slate-800">
+                  {recoveryCodes.map((c) => <div key={c} className="select-all">{c}</div>)}
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { downloadRecoveryCodesFile(pendingUser, recoveryCodes); setDownloadedCodes(true); }}
+                    className="flex-1 py-2 px-3 rounded-lg bg-amber-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> {downloadedCodes ? "Downloaded (.txt)" : "Download Keys (.txt)"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(recoveryCodes.join("\n"));
+                      setCopiedCodes(true);
+                      setTimeout(() => setCopiedCodes(false), 2000);
+                    }}
+                    className="px-3 py-2 rounded-lg border border-amber-400 bg-white text-amber-900 text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    {copiedCodes ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedCodes ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              </div>
+              <button type="button" onClick={() => onAuthenticated({ ...pendingUser, totpEnabled: true })} className="w-full py-2.5 rounded-lg bg-indigo-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                Continue to Policy Playground <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           )}
 
           {mode === "mfa" && (

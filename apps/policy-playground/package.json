@@ -10,8 +10,10 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
+    "@types/qrcode": "^1.5.6",
     "@xyflow/react": "^12.4.2",
     "lucide-react": "^0.475.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -23,5 +25,8 @@
     "tailwindcss": "^4.0.6",
     "typescript": "~5.7.3",
     "vite": "^6.1.0"
+  },
+  "overrides": {
+    "dompurify": "^3.5.0"
   }
 }

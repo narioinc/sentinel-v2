@@ -55,10 +55,28 @@ builder.Services.AddGrpcReflection();
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+    ?? (builder.Configuration["Cors:AllowedOrigins"]?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
 builder.Services.AddCors(opts =>
 {
     opts.AddDefaultPolicy(policy =>
-        policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+    {
+        if (allowedOrigins is { Length: > 0 })
+        {
+            policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+        }
+        else if (builder.Environment.IsDevelopment())
+        {
+            policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod();
+        }
+        else
+        {
+            // Fail-closed cross-origin policy in production when Cors:AllowedOrigins is not configured
+            // (same-origin requests via Nginx reverse proxy do not require CORS headers)
+            policy.WithOrigins(Array.Empty<string>());
+        }
+    });
 });
 
 // Dual Authentication: OIDC JwtBearer + Configurable Dev/API-Key Header Scheme
