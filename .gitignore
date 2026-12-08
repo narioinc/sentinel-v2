@@ -72,3 +72,6 @@ sdks/**/dist/
 sdks/**/target/
 sdks/**/__pycache__/
 sdks/**/*.pyc
+
+# Rust sidecar proxy build artifacts
+proxy/**/target/

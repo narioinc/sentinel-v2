@@ -1,0 +1,554 @@
+use base64::Engine;
+use bytes::Bytes;
+use http::{Request, Response, StatusCode};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::conn::auto::Builder as AutoServerBuilder;
+use sentinel_proxy::config::parse_config_str;
+use sentinel_proxy::pdp::build_pdp_client;
+use sentinel_proxy::pdp::proto::authz_data_plane_server::{AuthzDataPlane, AuthzDataPlaneServer};
+use sentinel_proxy::pdp::proto::{
+    DataPlaneCanBatchItemResult, DataPlaneCanBatchRequest, DataPlaneCanBatchResponse,
+    DataPlaneCanRequest, DataPlaneCanResponse, DataPlaneExplainRequest, DataPlaneExplainResponse,
+    DataPlanePermissionsRequest, DataPlanePermissionsResponse,
+};
+use sentinel_proxy::proxy::{run_proxy_server, ProxyState};
+use sentinel_proxy::telemetry::ProxyMetrics;
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tonic::transport::Server as TonicServer;
+use tonic::{Request as TonicRequest, Response as TonicResponse, Status};
+
+struct MockPdp {
+    calls: Arc<AtomicUsize>,
+}
+
+#[tonic::async_trait]
+impl AuthzDataPlane for MockPdp {
+    async fn check_can(
+        &self,
+        request: TonicRequest<DataPlaneCanRequest>,
+    ) -> Result<TonicResponse<DataPlaneCanResponse>, Status> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let api_key = request
+            .metadata()
+            .get("x-api-key")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if api_key != "test-secret-key" {
+            return Err(Status::unauthenticated("invalid api key"));
+        }
+
+        let req = request.into_inner();
+        let principal = req.principal.unwrap_or_default();
+        let resource = req.resource.unwrap_or_default();
+
+        // Allow alice on everything, allow bob only on 'view' and non-secret resources
+        let allowed = match principal.id.as_str() {
+            "alice" => true,
+            "bob" => req.action == "view" && resource.id != "secret-doc",
+            _ => false,
+        };
+
+        Ok(TonicResponse::new(DataPlaneCanResponse {
+            allowed,
+            decision: if allowed { "Allow" } else { "Deny" }.to_string(),
+            policy_version: 7,
+            determining_policies: vec!["policy0".to_string()],
+            errors: vec![],
+            evaluation_duration_ms: 0.42,
+            policy_id: "default".to_string(),
+        }))
+    }
+
+    async fn check_can_batch(
+        &self,
+        request: TonicRequest<DataPlaneCanBatchRequest>,
+    ) -> Result<TonicResponse<DataPlaneCanBatchResponse>, Status> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let req = request.into_inner();
+        let principal = req.principal.unwrap_or_default();
+        let results = req
+            .items
+            .into_iter()
+            .map(|item| {
+                let res_id = item.resource.map(|r| r.id).unwrap_or_default();
+                let allowed = principal.id == "alice" && res_id != "locked-99";
+                DataPlaneCanBatchItemResult {
+                    correlation_id: item.correlation_id,
+                    allowed,
+                    decision: if allowed { "Allow" } else { "Deny" }.to_string(),
+                    determining_policies: vec!["batch-policy".to_string()],
+                    errors: vec![],
+                }
+            })
+            .collect();
+
+        Ok(TonicResponse::new(DataPlaneCanBatchResponse {
+            policy_version: 7,
+            results,
+            evaluation_duration_ms: 0.65,
+            policy_id: "default".to_string(),
+        }))
+    }
+
+    async fn get_permissions(
+        &self,
+        _request: TonicRequest<DataPlanePermissionsRequest>,
+    ) -> Result<TonicResponse<DataPlanePermissionsResponse>, Status> {
+        Err(Status::unimplemented("not used"))
+    }
+
+    async fn explain_decision(
+        &self,
+        _request: TonicRequest<DataPlaneExplainRequest>,
+    ) -> Result<TonicResponse<DataPlaneExplainResponse>, Status> {
+        Err(Status::unimplemented("not used"))
+    }
+}
+
+async fn spawn_mock_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits_clone = hits.clone();
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            let hits = hits_clone.clone();
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let service = service_fn(move |req: Request<Incoming>| {
+                    let hits = hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        let (parts, body) = req.into_parts();
+                        let body_bytes = body.collect().await.unwrap().to_bytes();
+                        let mut hdrs = serde_json::Map::new();
+                        for (k, v) in &parts.headers {
+                            if let Ok(s) = v.to_str() {
+                                hdrs.insert(k.as_str().to_string(), Value::String(s.to_string()));
+                            }
+                        }
+                        let echo = json!({
+                            "method": parts.method.as_str(),
+                            "uri": parts.uri.to_string(),
+                            "headers": hdrs,
+                            "body": String::from_utf8_lossy(&body_bytes),
+                        });
+                        let resp = Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "application/json")
+                            .body(Full::new(Bytes::from(serde_json::to_vec(&echo).unwrap())))
+                            .unwrap();
+                        Ok::<_, Infallible>(resp)
+                    }
+                });
+                let _ = AutoServerBuilder::new(TokioExecutor::new())
+                    .serve_connection(io, service)
+                    .await;
+            });
+        }
+    });
+
+    (addr, hits)
+}
+
+async fn spawn_mock_pdp() -> (SocketAddr, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let svc = MockPdp {
+        calls: calls.clone(),
+    };
+    let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
+
+    tokio::spawn(async move {
+        let _ = TonicServer::builder()
+            .add_service(AuthzDataPlaneServer::new(svc))
+            .serve_with_incoming(incoming)
+            .await;
+    });
+
+    (addr, calls)
+}
+
+fn make_unsigned_jwt(payload: Value) -> String {
+    let header = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(r#"{"alg":"none","typ":"JWT"}"#);
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(&payload).unwrap());
+    format!("{header}.{claims}.sig")
+}
+
+#[tokio::test]
+async fn end_to_end_sidecar_proxy_grpc_interception() {
+    let (upstream_addr, upstream_hits) = spawn_mock_upstream().await;
+    let (pdp_addr, pdp_calls) = spawn_mock_pdp().await;
+
+    let yaml = format!(
+        r#"
+version: "1"
+upstream:
+  url: "http://{upstream_addr}"
+  strip_client_headers:
+    - "X-Sentinel-*"
+  inject_headers:
+    decision: "X-Sentinel-Decision"
+    policy_version: "X-Sentinel-Policy-Version"
+    principal_id: "X-Sentinel-Principal-Id"
+sentinel:
+  transport: grpc
+  endpoint: "http://{pdp_addr}"
+  app_id: "app_brand_dam"
+  api_key: "test-secret-key"
+  timeout_ms: 2000
+  cache:
+    enabled: true
+    ttl_seconds: 30
+    max_entries: 100
+jwt_verifiers:
+  gateway_jwt:
+    verify_signature: false
+    source:
+      header: "Authorization"
+      strip_prefix: "Bearer "
+defaults:
+  tenant_id:
+    sources:
+      - header: X-Tenant-Id
+      - query: tenant
+    required: false
+  principal:
+    type: {{ literal: "User" }}
+    id:
+      sources:
+        - jwt_claim: sub
+          verifier: gateway_jwt
+        - header: X-User-Id
+      transforms:
+        - trim
+        - strip_prefix: "usr_"
+      on_missing_status: 401
+    roles:
+      sources:
+        - jwt_claim: realm_access.roles
+          verifier: gateway_jwt
+        - header: X-Roles
+      transforms:
+        - split: ","
+        - trim
+      required: false
+  context:
+    ip: {{ request_meta: client_ip }}
+routes:
+  - name: health
+    methods: [GET]
+    path: "/healthz"
+    authz: bypass
+
+  - name: asset_item
+    methods: [GET, DELETE]
+    path: "/api/v1/assets/{{asset_id}}"
+    action:
+      method_map:
+        GET: "view"
+        DELETE: "delete"
+    resource:
+      type: {{ literal: "Asset" }}
+      id: {{ path_param: asset_id }}
+
+  - name: asset_create
+    methods: [POST]
+    path: "/api/v1/assets"
+    action: {{ literal: "create" }}
+    resource:
+      type: {{ literal: "Folder" }}
+      id: {{ body_json: "$.folderId" }}
+      attributes:
+        classification: {{ body_json: "$.metadata.classification" }}
+
+  - name: asset_bulk_delete
+    methods: [POST]
+    path: "/api/v1/assets/bulk-delete"
+    batch:
+      items_from: {{ body_json: "$.assetIds[*]" }}
+      require: all
+      action: {{ literal: "delete" }}
+      resource_type: {{ literal: "Asset" }}
+
+  - name: shadow_reports
+    methods: [GET]
+    path: "/api/v1/reports/{{report_id}}"
+    authz: shadow
+    action: {{ literal: "delete" }}
+    resource:
+      type: {{ literal: "Report" }}
+      id: {{ path_param: report_id }}
+
+  - name: fallback
+    paths: ["/*"]
+    authz: deny
+"#
+    );
+
+    let cfg = parse_config_str(&yaml).expect("valid config");
+    let metrics = Arc::new(ProxyMetrics::default());
+    let pdp = build_pdp_client(&cfg.sentinel, metrics.clone())
+        .await
+        .unwrap();
+    let state = Arc::new(ProxyState::new(cfg, pdp, metrics.clone()).unwrap());
+
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = run_proxy_server(state, proxy_listener).await;
+    });
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{proxy_addr}");
+
+    // 1. Bypass route (/healthz): reaches upstream without calling PDP
+    let r = client.get(format!("{base}/healthz")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(pdp_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+
+    // 2. Missing principal -> 401 before PDP or upstream
+    let r = client
+        .get(format!("{base}/api/v1/assets/doc-1"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    assert_eq!(pdp_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+
+    // 3. DENY (bob trying DELETE) -> 403, upstream NOT touched!
+    let r = client
+        .delete(format!("{base}/api/v1/assets/doc-1"))
+        .header("X-User-Id", "usr_bob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(pdp_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 1); // unchanged!
+
+    // 4. ALLOW (bob trying GET + spoofed X-Sentinel-Decision stripped + verified header injected)
+    let r = client
+        .get(format!("{base}/api/v1/assets/doc-1?tenant=acme"))
+        .header("X-User-Id", "  usr_bob  ")
+        .header("X-Sentinel-Spoofed", "evil")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let echo: Value = r.json().await.unwrap();
+    assert_eq!(echo["headers"]["x-sentinel-decision"], "allow");
+    assert_eq!(echo["headers"]["x-sentinel-policy-version"], "7");
+    assert_eq!(echo["headers"]["x-sentinel-principal-id"], "bob");
+    assert!(echo["headers"].get("x-sentinel-spoofed").is_none());
+    assert_eq!(pdp_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 2);
+
+    // 5. Cache hit: identical request does NOT call PDP again!
+    let r = client
+        .get(format!("{base}/api/v1/assets/doc-1?tenant=acme"))
+        .header("X-User-Id", "usr_bob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(pdp_calls.load(Ordering::SeqCst), 2); // still 2!
+    assert_eq!(metrics.cache_hits.load(Ordering::Relaxed), 1);
+
+    // 6. JSON body extraction + JWT claim extraction + exact body replay to upstream
+    let jwt = make_unsigned_jwt(json!({
+        "sub": "alice",
+        "realm_access": { "roles": ["editor", "reviewer"] }
+    }));
+    let payload = r#"{"folderId":"fld-42","metadata":{"classification":"confidential"}}"#;
+    let r = client
+        .post(format!("{base}/api/v1/assets"))
+        .header("Authorization", format!("Bearer {jwt}"))
+        .header("Content-Type", "application/json")
+        .body(payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let echo: Value = r.json().await.unwrap();
+    assert_eq!(echo["body"], payload); // untouched body delivered to upstream!
+    assert_eq!(echo["headers"]["x-sentinel-principal-id"], "alice");
+
+    // 7. Batch route (CheckCanBatch): all allowed -> 200; one locked -> 403
+    let r = client
+        .post(format!("{base}/api/v1/assets/bulk-delete"))
+        .header("Authorization", format!("Bearer {jwt}"))
+        .body(r#"{"assetIds":["a1","a2"]}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    let hits_before_batch_deny = upstream_hits.load(Ordering::SeqCst);
+    let r = client
+        .post(format!("{base}/api/v1/assets/bulk-delete"))
+        .header("Authorization", format!("Bearer {jwt}"))
+        .body(r#"{"assetIds":["a1","locked-99"]}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), hits_before_batch_deny);
+
+    // 8. Shadow mode: bob denied by PDP, but proxy forwards with X-Sentinel-Decision: shadow-deny
+    let r = client
+        .get(format!("{base}/api/v1/reports/r-1"))
+        .header("X-User-Id", "bob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let echo: Value = r.json().await.unwrap();
+    assert_eq!(echo["headers"]["x-sentinel-decision"], "shadow-deny");
+    assert_eq!(metrics.requests_shadow_denied.load(Ordering::Relaxed), 1);
+
+    // 9. Fallback deny route
+    let r = client
+        .get(format!("{base}/unknown/path"))
+        .header("X-User-Id", "alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+}
+
+#[tokio::test]
+async fn http_pdp_fallback_and_form_cookie_template_and_body_limit() {
+    let (upstream_addr, upstream_hits) = spawn_mock_upstream().await;
+
+    // Spin up a tiny mock HTTP Sentinel PDP endpoint
+    let pdp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pdp_addr = pdp_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = pdp_listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(|req: Request<Incoming>| async move {
+                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                    let parsed: Value = serde_json::from_slice(&body).unwrap();
+                    let allowed = parsed["principal"]["id"] == "charlie"
+                        && parsed["resource"]["id"] == "acme:form-doc-7";
+                    let resp_json = json!({
+                        "allowed": allowed,
+                        "decision": if allowed { "Allow" } else { "Deny" },
+                        "policyVersion": 3,
+                        "determiningPolicies": ["http-pol"],
+                        "errors": [],
+                        "evaluationDurationMs": 0.5,
+                        "policyId": "default"
+                    });
+                    Ok::<_, Infallible>(
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "application/json")
+                            .body(Full::new(Bytes::from(serde_json::to_vec(&resp_json).unwrap())))
+                            .unwrap(),
+                    )
+                });
+                let _ = AutoServerBuilder::new(TokioExecutor::new())
+                    .serve_connection(io, svc)
+                    .await;
+            });
+        }
+    });
+
+    let yaml = format!(
+        r#"
+version: "1"
+server:
+  max_body_bytes: 64
+upstream:
+  url: "http://{upstream_addr}"
+sentinel:
+  transport: http
+  endpoint: "http://{pdp_addr}"
+  app_id: "app_form_test"
+  api_key: "http-key"
+defaults:
+  principal:
+    type: {{ literal: "User" }}
+    id:
+      sources:
+        - cookie: session_user
+      transforms:
+        - regex_extract: {{ pattern: "^uid:([a-z]+)$", group: 1 }}
+routes:
+  - name: form_submit
+    methods: [POST]
+    path: "/submit"
+    action: {{ literal: "submit" }}
+    resource:
+      type: {{ literal: "Document" }}
+      id:
+        template: "${{tenant}}:${{doc}}"
+        vars:
+          tenant: {{ query: tenant }}
+          doc: {{ body_form: doc_id }}
+"#
+    );
+
+    let cfg = parse_config_str(&yaml).expect("valid http config");
+    let metrics = Arc::new(ProxyMetrics::default());
+    let pdp = build_pdp_client(&cfg.sentinel, metrics.clone())
+        .await
+        .unwrap();
+    let state = Arc::new(ProxyState::new(cfg, pdp, metrics).unwrap());
+
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = run_proxy_server(state, proxy_listener).await;
+    });
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{proxy_addr}");
+
+    // 1. Cookie + regex_extract + query + body_form + template -> ALLOW via HTTP PDP
+    let r = client
+        .post(format!("{base}/submit?tenant=acme"))
+        .header("Cookie", "other=1; session_user=uid:charlie")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body("doc_id=form-doc-7")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+
+    // 2. Oversized body (> 64 bytes) -> 413 Payload Too Large before PDP or upstream
+    let big_body = "doc_id=".to_string() + &"x".repeat(100);
+    let r = client
+        .post(format!("{base}/submit?tenant=acme"))
+        .header("Cookie", "session_user=uid:charlie")
+        .body(big_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 413);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+}

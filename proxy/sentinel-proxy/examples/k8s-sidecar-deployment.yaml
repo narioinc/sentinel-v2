@@ -1,0 +1,133 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: my-api-sentinel-proxy-config
+data:
+  proxy.yaml: |
+    version: "1"
+    server:
+      listen_addr: "0.0.0.0:8000"
+      admin_listen_addr: "127.0.0.1:9090"
+    upstream:
+      url: "http://127.0.0.1:8080"
+      strip_client_headers: ["X-Sentinel-*"]
+      inject_headers:
+        decision: "X-Sentinel-Decision"
+        policy_version: "X-Sentinel-Policy-Version"
+        principal_id: "X-Sentinel-Principal-Id"
+    sentinel:
+      transport: grpc
+      endpoint: "${SENTINEL_PDP_ENDPOINT}"
+      app_id: "${SENTINEL_APP_ID}"
+      api_key: "${SENTINEL_API_KEY}"
+      timeout_ms: 500
+      on_pdp_error: deny
+      enforcement_mode: enforce
+    defaults:
+      principal:
+        type: { literal: "User" }
+        id:
+          sources:
+            - header: X-User-Id
+          on_missing_status: 401
+    routes:
+      - name: health
+        methods: [GET]
+        paths: ["/healthz", "/readyz"]
+        authz: bypass
+      - name: assets
+        methods: [GET, PUT, DELETE]
+        path: "/api/v1/assets/{asset_id}"
+        action:
+          method_map:
+            GET: "view"
+            PUT: "edit"
+            DELETE: "delete"
+        resource:
+          type: { literal: "Asset" }
+          id: { path_param: asset_id }
+      - name: fallback
+        paths: ["/*"]
+        authz: deny
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: my-api
+  template:
+    metadata:
+      labels:
+        app: my-api
+    spec:
+      containers:
+        # 1. Your application — binds to 127.0.0.1:8080 so it can ONLY be reached via sentinel-proxy
+        - name: my-api
+          image: my-org/my-api:latest
+          env:
+            - name: BIND_ADDR
+              value: "127.0.0.1:8080"
+
+        # 2. Optional Sentinel Sidecar Proxy — intercepts all incoming traffic on :8000
+        - name: sentinel-proxy
+          image: narioinc89/sentinel-proxy:2.5.0
+          args: ["serve", "-c", "/etc/sentinel/proxy.yaml"]
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: admin
+              containerPort: 9090
+          env:
+            - name: SENTINEL_PDP_ENDPOINT
+              value: "http://sentinel-rbac-v3-pdp-grpc-headless.rbac-v3.svc.cluster.local:8081"
+            - name: SENTINEL_APP_ID
+              value: "app_brand_dam"
+            - name: SENTINEL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: my-api-sentinel-key
+                  key: api-key
+          volumeMounts:
+            - name: proxy-config
+              mountPath: /etc/sentinel
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 9090
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 9090
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "25m"
+              memory: "24Mi"
+            limits:
+              cpu: "250m"
+              memory: "96Mi"
+      volumes:
+        - name: proxy-config
+          configMap:
+            name: my-api-sentinel-proxy-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-api
+spec:
+  selector:
+    app: my-api
+  ports:
+    # Service points ONLY to sentinel-proxy (:8000), never directly to my-api (:8080)
+    - name: http
+      port: 80
+      targetPort: 8000

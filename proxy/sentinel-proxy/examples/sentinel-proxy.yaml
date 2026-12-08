@@ -1,0 +1,130 @@
+# yaml-language-server: $schema=./sentinel-proxy.schema.json
+version: "1"
+
+server:
+  listen_addr: "0.0.0.0:8000"
+  admin_listen_addr: "127.0.0.1:9090"   # /healthz, /readyz, /metrics
+  max_body_bytes: 1048576               # 1 MiB cap for routes inspecting request body
+  request_timeout_ms: 30000
+
+upstream:
+  url: "${UPSTREAM_URL:-http://127.0.0.1:8080}"
+  connect_timeout_ms: 2000
+  strip_client_headers:
+    - "X-Sentinel-*"
+  inject_headers:
+    decision: "X-Sentinel-Decision"
+    policy_version: "X-Sentinel-Policy-Version"
+    principal_id: "X-Sentinel-Principal-Id"
+    tenant_id: "X-Sentinel-Tenant-Id"
+
+sentinel:
+  transport: grpc                       # "grpc" (recommended, port 8081) or "http" (port 8082)
+  endpoint: "${SENTINEL_PDP_ENDPOINT:-http://sentinel-rbac-v3-pdp-grpc-headless:8081}"
+  app_id: "${SENTINEL_APP_ID:-app_brand_dam}"
+  api_key: "${SENTINEL_API_KEY}"
+  timeout_ms: 500
+  on_pdp_error: deny                    # "deny" (fail-closed) | "allow"
+  enforcement_mode: enforce             # "enforce" | "shadow"
+  cache:
+    enabled: false                      # Opt-in short TTL decision cache
+    ttl_seconds: 5
+    max_entries: 10000
+
+# Optional JWT verifiers (JWKS cryptographic verification enabled by default)
+jwt_verifiers:
+  corp_oidc:
+    issuer: "${OIDC_ISSUER:-https://idp.example.com/realms/prod}"
+    audience: "${OIDC_AUDIENCE:-my-api}"
+    jwks_uri: "${OIDC_JWKS_URI:-https://idp.example.com/realms/prod/protocol/openid-connect/certs}"
+    verify_signature: true
+    jwks_refresh_seconds: 300
+    source:
+      header: "Authorization"
+      strip_prefix: "Bearer "
+
+defaults:
+  tenant_id:
+    sources:
+      - jwt_claim: tenant_id
+        verifier: corp_oidc
+      - header: X-Tenant-Id
+      - query: tenant
+    required: false
+
+  principal:
+    type: { literal: "User" }
+    id:
+      sources:
+        - jwt_claim: sub
+          verifier: corp_oidc
+        - header: X-User-Id
+      transforms:
+        - trim
+      on_missing_status: 401
+    roles:
+      sources:
+        - jwt_claim: roles
+          verifier: corp_oidc
+        - header: X-User-Roles
+      transforms:
+        - split: ","
+        - trim
+      required: false
+
+  context:
+    ip: { request_meta: client_ip }
+    http_method: { request_meta: method }
+
+routes:
+  # 1. Public / health endpoints — bypass Sentinel completely (zero body buffering)
+  - name: health_and_public
+    methods: [GET]
+    paths: ["/healthz", "/readyz", "/public/*"]
+    authz: bypass
+
+  # 2. Path parameter resource + HTTP method -> action mapping
+  - name: asset_item
+    methods: [GET, PUT, PATCH, DELETE]
+    path: "/api/v1/assets/{asset_id}"
+    action:
+      method_map:
+        GET: "view"
+        PUT: "edit"
+        PATCH: "edit"
+        DELETE: "delete"
+    resource:
+      type: { literal: "Asset" }
+      id: { path_param: asset_id }
+      attributes:
+        region: { query: region }
+
+  # 3. Extract target resource & attributes from JSON body (exact body replayed on ALLOW)
+  - name: asset_create
+    methods: [POST]
+    path: "/api/v1/assets"
+    action: { literal: "create" }
+    resource:
+      type: { literal: "Folder" }
+      id: { body_json: "$.folderId" }
+      attributes:
+        classification: { body_json: "$.metadata.classification" }
+
+  # 4. Bulk delete using Sentinel CheckCanBatch (all IDs must be allowed)
+  - name: asset_bulk_delete
+    methods: [POST]
+    path: "/api/v1/assets/bulk-delete"
+    batch:
+      items_from: { body_json: "$.assetIds[*]" }
+      require: all
+      action: { literal: "delete" }
+      resource_type: { literal: "Asset" }
+
+  # 5. Fail-closed catch-all for any unmatched route
+  - name: fallback_deny
+    paths: ["/*"]
+    authz: deny
+
+telemetry:
+  prometheus:
+    enabled: true

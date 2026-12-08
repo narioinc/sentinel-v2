@@ -1,0 +1,547 @@
+use crate::config::model::*;
+use crate::config::route_requires_body;
+use crate::extractor::jwt::JwtVerifierRegistry;
+use crate::extractor::{AuthzPlan, ExtractionEngine, IncomingRequestContext};
+use crate::pdp::{PdpClient, PdpDecision};
+use crate::routing::RouteMatcher;
+use crate::telemetry::{ensure_traceparent, ProxyMetrics};
+use anyhow::Result;
+use bytes::Bytes;
+use http::header::{HeaderName, HeaderValue};
+use http::{HeaderMap, Request, Response, StatusCode, Uri};
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::conn::auto::Builder as AutoServerBuilder;
+use serde_json::json;
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+use tracing::{debug, error, info, warn};
+
+pub type ProxyBody = BoxBody<Bytes, hyper::Error>;
+
+pub struct ProxyState {
+    pub config: ProxyConfig,
+    pub router: RouteMatcher,
+    pub route_needs_body: Vec<bool>,
+    pub extractor: ExtractionEngine,
+    pub pdp: Arc<dyn PdpClient>,
+    pub metrics: Arc<ProxyMetrics>,
+    pub upstream_base: String,
+    pub upstream_client: Client<HttpConnector, ProxyBody>,
+}
+
+impl ProxyState {
+    pub fn new(
+        config: ProxyConfig,
+        pdp: Arc<dyn PdpClient>,
+        metrics: Arc<ProxyMetrics>,
+    ) -> Result<Self> {
+        let router = RouteMatcher::compile(&config.routes)?;
+        let route_needs_body = config
+            .routes
+            .iter()
+            .map(|r| route_requires_body(&config, r))
+            .collect();
+        let jwt_registry = Arc::new(JwtVerifierRegistry::new(&config.jwt_verifiers)?);
+        let extractor = ExtractionEngine::new(jwt_registry);
+
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(Duration::from_millis(
+            config.upstream.connect_timeout_ms,
+        )));
+        connector.set_nodelay(true);
+        let upstream_client = Client::builder(TokioExecutor::new()).build(connector);
+
+        let upstream_base = config.upstream.url.trim_end_matches('/').to_string();
+
+        Ok(Self {
+            config,
+            router,
+            route_needs_body,
+            extractor,
+            pdp,
+            metrics,
+            upstream_base,
+            upstream_client,
+        })
+    }
+}
+
+pub async fn run_proxy_server(state: Arc<ProxyState>, listener: TcpListener) -> Result<()> {
+    info!(
+        listen = %listener.local_addr()?,
+        upstream = %state.upstream_base,
+        pdp_endpoint = %state.config.sentinel.endpoint,
+        pdp_transport = ?state.config.sentinel.transport,
+        "sentinel-proxy listening"
+    );
+
+    loop {
+        let (stream, remote_addr) = listener.accept().await?;
+        let state = state.clone();
+        tokio::spawn(async move {
+            let io = TokioIo::new(stream);
+            let service = service_fn(move |req: Request<Incoming>| {
+                let state = state.clone();
+                async move { Ok::<_, Infallible>(handle_request(state, req, remote_addr).await) }
+            });
+
+            if let Err(err) = AutoServerBuilder::new(TokioExecutor::new())
+                .serve_connection(io, service)
+                .await
+            {
+                debug!(error = %err, "Connection closed with error");
+            }
+        });
+    }
+}
+
+pub async fn run_admin_server(
+    metrics: Arc<ProxyMetrics>,
+    prometheus_enabled: bool,
+    listener: TcpListener,
+) -> Result<()> {
+    info!(
+        admin_listen = %listener.local_addr()?,
+        "sentinel-proxy admin server listening (/healthz, /readyz, /metrics)"
+    );
+
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let metrics = metrics.clone();
+        tokio::spawn(async move {
+            let io = TokioIo::new(stream);
+            let service = service_fn(move |req: Request<Incoming>| {
+                let metrics = metrics.clone();
+                async move {
+                    let resp = match req.uri().path() {
+                        "/healthz" | "/readyz" => Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "application/json")
+                            .body(full_body(Bytes::from_static(b"{\"status\":\"ok\"}")))
+                            .unwrap(),
+                        "/metrics" if prometheus_enabled => Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "text/plain; version=0.0.4; charset=utf-8")
+                            .body(full_body(Bytes::from(metrics.render_prometheus())))
+                            .unwrap(),
+                        _ => Response::builder()
+                            .status(StatusCode::NOT_FOUND)
+                            .body(full_body(Bytes::from_static(b"not found")))
+                            .unwrap(),
+                    };
+                    Ok::<_, Infallible>(resp)
+                }
+            });
+
+            let _ = AutoServerBuilder::new(TokioExecutor::new())
+                .serve_connection(io, service)
+                .await;
+        });
+    }
+}
+
+pub async fn handle_request(
+    state: Arc<ProxyState>,
+    req: Request<Incoming>,
+    remote_addr: SocketAddr,
+) -> Response<ProxyBody> {
+    state.metrics.inc_total();
+
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let query = req.uri().query().map(|q| q.to_string());
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str().to_string())
+        .unwrap_or_else(|| path.clone());
+
+    let incoming_tp = req
+        .headers()
+        .get("traceparent")
+        .and_then(|v| v.to_str().ok());
+    let traceparent = ensure_traceparent(incoming_tp);
+
+    // 1. Match route
+    let Some(matched) = state.router.match_request(method.as_str(), &path) else {
+        state.metrics.inc_denied();
+        warn!(method = %method, path = %path, "No matching route configured (fail-closed 403)");
+        return problem_response(
+            StatusCode::FORBIDDEN,
+            "Forbidden",
+            "No matching authorization route configured",
+        );
+    };
+
+    let route = &state.config.routes[matched.route_index];
+    let needs_body = state.route_needs_body[matched.route_index];
+
+    // Fast path for Bypass / Deny
+    match route.authz {
+        RouteAuthzMode::Bypass => {
+            state.metrics.inc_bypassed();
+            let (mut parts, body) = req.into_parts();
+            sanitize_headers(&mut parts.headers, &state.config.upstream.strip_client_headers);
+            inject_traceparent(&mut parts.headers, &traceparent);
+            return forward_to_upstream(
+                &state,
+                parts.method,
+                &path_and_query,
+                parts.headers,
+                body.boxed(),
+            )
+            .await;
+        }
+        RouteAuthzMode::Deny => {
+            state.metrics.inc_denied();
+            return problem_response(
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                &format!("Route '{}' denies access", route.name),
+            );
+        }
+        RouteAuthzMode::Enforce | RouteAuthzMode::Shadow => {}
+    }
+
+    // 2. Collect headers & optional bounded body
+    let (mut parts, body) = req.into_parts();
+    let mut header_map = HashMap::with_capacity(parts.headers.len());
+    for (k, v) in &parts.headers {
+        if let Ok(val) = v.to_str() {
+            header_map
+                .entry(k.as_str().to_ascii_lowercase())
+                .and_modify(|existing: &mut String| {
+                    existing.push_str(", ");
+                    existing.push_str(val);
+                })
+                .or_insert_with(|| val.to_string());
+        }
+    }
+    let host = header_map.get("host").cloned();
+    let client_ip = header_map
+        .get("x-forwarded-for")
+        .and_then(|v| v.split(',').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| remote_addr.ip().to_string());
+
+    let (body_bytes, upstream_body): (Option<Vec<u8>>, ProxyBody) = if needs_body {
+        let limited = Limited::new(body, state.config.server.max_body_bytes);
+        match limited.collect().await {
+            Ok(collected) => {
+                let bytes = collected.to_bytes();
+                let vec = bytes.to_vec();
+                (Some(vec), full_body(bytes))
+            }
+            Err(e) => {
+                state.metrics.inc_extraction_error();
+                warn!(route = %route.name, error = %e, "Request body exceeded max_body_bytes or failed to read");
+                return problem_response(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Payload Too Large",
+                    &format!(
+                        "Request body exceeds limit of {} bytes",
+                        state.config.server.max_body_bytes
+                    ),
+                );
+            }
+        }
+    } else {
+        // Zero-copy streaming pass-through!
+        (None, body.boxed())
+    };
+
+    // 3. Extract principal, action, resource, tenant, context
+    let mut req_ctx = IncomingRequestContext::new(
+        method.as_str().to_string(),
+        path.clone(),
+        query.as_deref(),
+        host,
+        client_ip,
+        matched.path_params,
+        header_map,
+        body_bytes,
+    );
+
+    let plan = match state
+        .extractor
+        .build_plan(&state.config, route, &mut req_ctx)
+        .await
+    {
+        Ok(p) => p,
+        Err(err) => {
+            state.metrics.inc_extraction_error();
+            let status =
+                StatusCode::from_u16(err.status_code()).unwrap_or(StatusCode::FORBIDDEN);
+            warn!(route = %route.name, status = %status, error = %err, "Authorization extraction failed");
+            return problem_response(status, "Authorization Extraction Failed", &err.to_string());
+        }
+    };
+
+    // 4. Call Sentinel PDP
+    let pdp_start = Instant::now();
+    let (decision_res, principal_id_opt, tenant_id_opt) = match &plan {
+        AuthzPlan::Bypass => {
+            state.metrics.inc_bypassed();
+            sanitize_headers(&mut parts.headers, &state.config.upstream.strip_client_headers);
+            inject_traceparent(&mut parts.headers, &traceparent);
+            return forward_to_upstream(
+                &state,
+                parts.method,
+                &path_and_query,
+                parts.headers,
+                upstream_body,
+            )
+            .await;
+        }
+        AuthzPlan::Deny { reason } => {
+            state.metrics.inc_denied();
+            return problem_response(StatusCode::FORBIDDEN, "Forbidden", reason);
+        }
+        AuthzPlan::Single(input) => (
+            state.pdp.check_can(input, Some(&traceparent)).await,
+            Some(input.principal.id.clone()),
+            input.tenant_id.clone(),
+        ),
+        AuthzPlan::Batch(input) => (
+            state.pdp.check_can_batch(input, Some(&traceparent)).await,
+            Some(input.principal.id.clone()),
+            input.tenant_id.clone(),
+        ),
+    };
+    state
+        .metrics
+        .observe_pdp_duration_us(pdp_start.elapsed().as_micros() as u64);
+
+    let decision = match decision_res {
+        Ok(d) => d,
+        Err(err) => {
+            state.metrics.inc_pdp_error();
+            error!(route = %route.name, error = %err, "Sentinel PDP call failed");
+            match state.config.sentinel.on_pdp_error {
+                OnPdpError::Deny => {
+                    return problem_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Authorization Service Unavailable",
+                        "Unable to verify authorization with Sentinel PDP",
+                    );
+                }
+                OnPdpError::Allow => PdpDecision {
+                    allowed: true,
+                    policy_version: 0,
+                    policy_id: "fail-open".to_string(),
+                    determining_policies: Vec::new(),
+                    evaluation_duration_ms: 0.0,
+                    cached: false,
+                },
+            }
+        }
+    };
+
+    // 5. Enforce decision (respecting enforce vs shadow mode)
+    let is_shadow = route.authz == RouteAuthzMode::Shadow
+        || state.config.sentinel.enforcement_mode == EnforcementMode::Shadow;
+
+    let decision_label = if decision.allowed {
+        state.metrics.inc_allowed();
+        "allow"
+    } else if is_shadow {
+        state.metrics.inc_shadow_denied();
+        warn!(
+            route = %route.name,
+            method = %method,
+            path = %path,
+            policy_version = decision.policy_version,
+            "SHADOW MODE: Sentinel denied request, forwarding to upstream anyway"
+        );
+        "shadow-deny"
+    } else {
+        state.metrics.inc_denied();
+        debug!(
+            route = %route.name,
+            method = %method,
+            path = %path,
+            policy_version = decision.policy_version,
+            "Sentinel denied request"
+        );
+        return problem_response(
+            StatusCode::FORBIDDEN,
+            "Forbidden",
+            "Access denied by Sentinel authorization policy",
+        );
+    };
+
+    // 6. Sanitize & inject headers, then forward to upstream app
+    sanitize_headers(&mut parts.headers, &state.config.upstream.strip_client_headers);
+    inject_traceparent(&mut parts.headers, &traceparent);
+    inject_sentinel_headers(
+        &mut parts.headers,
+        &state.config.upstream.inject_headers,
+        decision_label,
+        decision.policy_version,
+        principal_id_opt.as_deref(),
+        tenant_id_opt.as_deref(),
+    );
+
+    forward_to_upstream(
+        &state,
+        parts.method,
+        &path_and_query,
+        parts.headers,
+        upstream_body,
+    )
+    .await
+}
+
+async fn forward_to_upstream(
+    state: &ProxyState,
+    method: http::Method,
+    path_and_query: &str,
+    mut headers: HeaderMap,
+    body: ProxyBody,
+) -> Response<ProxyBody> {
+    let target_url = format!("{}{}", state.upstream_base, path_and_query);
+    let uri: Uri = match target_url.parse() {
+        Ok(u) => u,
+        Err(e) => {
+            state.metrics.inc_upstream_error();
+            error!(target = %target_url, error = %e, "Invalid upstream URI");
+            return problem_response(
+                StatusCode::BAD_GATEWAY,
+                "Bad Gateway",
+                "Failed to construct upstream URL",
+            );
+        }
+    };
+
+    // Remove hop-by-hop headers before forwarding
+    headers.remove("connection");
+    headers.remove("keep-alive");
+    headers.remove("proxy-authenticate");
+    headers.remove("proxy-authorization");
+    headers.remove("te");
+    headers.remove("trailer");
+    headers.remove("transfer-encoding");
+    headers.remove("upgrade");
+    headers.remove("host");
+
+    let mut req_builder = Request::builder().method(method).uri(uri);
+    if let Some(hdrs) = req_builder.headers_mut() {
+        *hdrs = headers;
+    }
+
+    let upstream_req = match req_builder.body(body) {
+        Ok(r) => r,
+        Err(e) => {
+            state.metrics.inc_upstream_error();
+            error!(error = %e, "Failed to build upstream request");
+            return problem_response(
+                StatusCode::BAD_GATEWAY,
+                "Bad Gateway",
+                "Failed to build upstream request",
+            );
+        }
+    };
+
+    match state.upstream_client.request(upstream_req).await {
+        Ok(resp) => resp.map(|b| b.boxed()),
+        Err(e) => {
+            state.metrics.inc_upstream_error();
+            error!(target = %target_url, error = %e, "Upstream request failed");
+            problem_response(
+                StatusCode::BAD_GATEWAY,
+                "Bad Gateway",
+                "Upstream application is unreachable",
+            )
+        }
+    }
+}
+
+fn sanitize_headers(headers: &mut HeaderMap, patterns: &[String]) {
+    let keys_to_remove: Vec<HeaderName> = headers
+        .keys()
+        .filter(|name| {
+            let lower = name.as_str();
+            patterns.iter().any(|pat| {
+                let p = pat.to_ascii_lowercase();
+                if let Some(prefix) = p.strip_suffix('*') {
+                    lower.starts_with(prefix)
+                } else {
+                    lower == p
+                }
+            })
+        })
+        .cloned()
+        .collect();
+
+    for key in keys_to_remove {
+        headers.remove(key);
+    }
+}
+
+fn inject_traceparent(headers: &mut HeaderMap, traceparent: &str) {
+    if let Ok(val) = HeaderValue::from_str(traceparent) {
+        headers.insert(HeaderName::from_static("traceparent"), val);
+    }
+}
+
+fn inject_sentinel_headers(
+    headers: &mut HeaderMap,
+    cfg: &InjectHeadersConfig,
+    decision: &str,
+    policy_version: i64,
+    principal_id: Option<&str>,
+    tenant_id: Option<&str>,
+) {
+    if let Some(name) = &cfg.decision {
+        insert_header(headers, name, decision);
+    }
+    if let Some(name) = &cfg.policy_version {
+        insert_header(headers, name, &policy_version.to_string());
+    }
+    if let (Some(name), Some(pid)) = (&cfg.principal_id, principal_id) {
+        insert_header(headers, name, pid);
+    }
+    if let (Some(name), Some(tid)) = (&cfg.tenant_id, tenant_id) {
+        insert_header(headers, name, tid);
+    }
+}
+
+fn insert_header(headers: &mut HeaderMap, name: &str, value: &str) {
+    if let (Ok(hname), Ok(hval)) = (
+        HeaderName::from_bytes(name.as_bytes()),
+        HeaderValue::from_str(value),
+    ) {
+        headers.insert(hname, hval);
+    }
+}
+
+fn full_body(bytes: Bytes) -> ProxyBody {
+    Full::new(bytes)
+        .map_err(|never| match never {})
+        .boxed()
+}
+
+fn problem_response(status: StatusCode, title: &str, detail: &str) -> Response<ProxyBody> {
+    let payload = json!({
+        "title": title,
+        "status": status.as_u16(),
+        "detail": detail,
+    });
+    let body = Bytes::from(serde_json::to_vec(&payload).unwrap_or_default());
+    Response::builder()
+        .status(status)
+        .header("content-type", "application/problem+json")
+        .body(full_body(body))
+        .unwrap()
+}
