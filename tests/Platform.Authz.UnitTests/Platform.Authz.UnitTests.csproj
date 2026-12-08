@@ -16,4 +16,7 @@
     <PackageReference Include="coverlet.collector" Version="6.0.4" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="9.3.0" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\sdks\dotnet\Sentinel.Authz.HotChocolate\Sentinel.Authz.HotChocolate.csproj" />
+  </ItemGroup>
 </Project>

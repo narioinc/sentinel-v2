@@ -168,6 +168,16 @@ pub fn validate_config(cfg: &ProxyConfig) -> Result<()> {
                 &batch.resource_type,
             )?;
         }
+        if let Some(gql) = &route.graphql {
+            validate_extractor(
+                cfg,
+                &format!("{prefix}.graphql.resource_type"),
+                &gql.resource_type,
+            )?;
+            if gql.action_template.trim().is_empty() {
+                bail!("{prefix}.graphql.action_template must not be empty");
+            }
+        }
         for (k, v) in &route.context {
             validate_extractor(cfg, &format!("{prefix}.context.{k}"), v)?;
         }
@@ -206,9 +216,9 @@ pub fn validate_config(cfg: &ProxyConfig) -> Result<()> {
             bail!("{prefix}: protected route must resolve both principal.type and principal.id (via route or defaults)");
         }
 
-        if route.batch.is_none() {
+        if route.batch.is_none() && route.graphql.is_none() {
             if route.action.is_none() {
-                bail!("{prefix}: protected route must specify 'action' (or 'batch')");
+                bail!("{prefix}: protected route must specify 'action' (or 'batch' / 'graphql')");
             }
             let has_res_type = route
                 .resource
@@ -339,6 +349,10 @@ pub fn route_requires_body(cfg: &ProxyConfig, route: &RouteConfig) -> bool {
         {
             return true;
         }
+    }
+
+    if route.graphql.is_some() {
+        return true;
     }
 
     if let Some(batch) = &route.batch {

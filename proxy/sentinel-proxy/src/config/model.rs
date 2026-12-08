@@ -382,6 +382,51 @@ pub struct BatchSpec {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+pub struct GraphqlRouteSpec {
+    /// Action template per GraphQL root field. Supports `${operation_type}`, `${root_field}`, `${operation_name}`.
+    /// Default: `"${operation_type}:${root_field}"` (e.g. `"mutation:approveInvoice"`).
+    #[serde(default = "default_graphql_action_template")]
+    pub action_template: String,
+    /// Cedar resource type for each GraphQL root selection (default: literal `"GraphQLOperation"`).
+    #[serde(default = "default_graphql_resource_type")]
+    pub resource_type: ExtractorSpec,
+    /// Optional GraphQL variable name to extract as the Cedar resource ID (e.g. `"id"`).
+    #[serde(default)]
+    pub resource_id_variable: Option<String>,
+    /// Fallback resource ID template when `resource_id_variable` is omitted or absent.
+    /// Supports `${root_field}`, `${operation_type}`, `${operation_name}`. Default: `"${root_field}"`.
+    #[serde(default = "default_graphql_resource_id_fallback")]
+    pub resource_id_fallback: String,
+    /// Block `__schema` and `__type` introspection queries (default: `true`).
+    #[serde(default = "default_true")]
+    pub block_introspection: bool,
+    /// Maximum allowed GraphQL selection depth (`0` = unlimited, default: `15`).
+    #[serde(default = "default_graphql_max_depth")]
+    pub max_depth: usize,
+    /// Whether all root fields in a single GraphQL request must be allowed (default: `all`).
+    #[serde(default)]
+    pub require: BatchRequire,
+}
+
+fn default_graphql_action_template() -> String {
+    "${operation_type}:${root_field}".to_string()
+}
+
+fn default_graphql_resource_type() -> ExtractorSpec {
+    ExtractorSpec::Single(ExtractorSource::Literal {
+        literal: "GraphQLOperation".to_string(),
+    })
+}
+
+fn default_graphql_resource_id_fallback() -> String {
+    "${root_field}".to_string()
+}
+
+fn default_graphql_max_depth() -> usize {
+    15
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct RouteConfig {
     pub name: String,
     #[serde(default)]
@@ -397,6 +442,8 @@ pub struct RouteConfig {
     pub action: Option<ExtractorSpec>,
     pub resource: Option<ResourceSpec>,
     pub batch: Option<BatchSpec>,
+    #[serde(default)]
+    pub graphql: Option<GraphqlRouteSpec>,
     #[serde(default)]
     pub context: HashMap<String, ExtractorSpec>,
 }

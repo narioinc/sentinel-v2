@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackageId>Sentinel.Authz.HotChocolate</PackageId>
+    <Version>2.0.0</Version>
+    <Authors>Sentinel Platform</Authors>
+    <Description>HotChocolate GraphQL integration for Sentinel Access Control (v2): [SentinelAuthorize] field attribute, DataLoader-batched CheckCanBatch middleware, and field masking.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sentinel.Authz.Sdk\Sentinel.Authz.Sdk.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="HotChocolate.Execution" Version="15.1.12" />
+  </ItemGroup>
+</Project>

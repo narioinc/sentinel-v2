@@ -1,0 +1,30 @@
+{
+  "name": "@sentinel-authz/graphql",
+  "version": "2.0.0",
+  "description": "GraphQL integration for Sentinel Access Control (v2): Apollo Server / Yoga / Envelop plugin, @authz schema directive, and per-request CheckCanBatch DataLoader.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/graphql.test.mjs"
+  },
+  "peerDependencies": {
+    "@sentinel-authz/sdk": "^2.0.0",
+    "graphql": ">=16.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@sentinel-authz/sdk": { "optional": true },
+    "graphql": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.2"
+  }
+}

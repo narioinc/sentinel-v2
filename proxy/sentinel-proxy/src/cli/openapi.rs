@@ -179,6 +179,7 @@ pub async fn run_init_from_openapi(opts: InitOptions) -> Result<String> {
                 attributes: HashMap::new(),
             }),
             batch: None,
+            graphql: None,
             context: HashMap::new(),
         });
     }
@@ -198,6 +199,7 @@ pub async fn run_init_from_openapi(opts: InitOptions) -> Result<String> {
             action: None,
             resource: None,
             batch: None,
+            graphql: None,
             context: HashMap::new(),
         },
     );
@@ -214,6 +216,7 @@ pub async fn run_init_from_openapi(opts: InitOptions) -> Result<String> {
         action: None,
         resource: None,
         batch: None,
+        graphql: None,
         context: HashMap::new(),
     });
 

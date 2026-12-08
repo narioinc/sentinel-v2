@@ -259,6 +259,9 @@ impl ExtractionEngine {
                 self.precompile_spec(&b.action);
                 self.precompile_spec(&b.resource_type);
             }
+            if let Some(gql) = &route.graphql {
+                self.precompile_spec(&gql.resource_type);
+            }
             for s in route.context.values() {
                 self.precompile_spec(s);
             }
@@ -443,7 +446,99 @@ impl ExtractionEngine {
             }
         }
 
-        // 5. Batch route vs Single route
+        // 5. GraphQL route (AST-parsed root fields -> CheckCanBatch with alias/fragment/introspection protection)
+        if let Some(gql) = &route.graphql {
+            let body_json = req
+                .json_body()?
+                .ok_or_else(|| ExtractionError::InvalidBody("Empty GraphQL request body".to_string()))?;
+            let parsed = crate::graphql::parse_graphql_json(body_json, gql.max_depth)
+                .map_err(|e| ExtractionError::InvalidBody(e.to_string()))?;
+
+            if gql.block_introspection && parsed.has_introspection {
+                return Ok(AuthzPlan::Deny {
+                    reason: "GraphQL introspection (__schema / __type) is disabled by route policy".to_string(),
+                });
+            }
+
+            let res_type = self
+                .extract_string(req, "graphql.resource_type", &gql.resource_type, true, 403)
+                .await?
+                .unwrap_or_else(|| "GraphQLOperation".to_string());
+
+            context.insert(
+                "graphql_operation_type".to_string(),
+                Value::String(parsed.operation_type.clone()),
+            );
+            if let Some(ref op_name) = parsed.operation_name {
+                context.insert(
+                    "graphql_operation_name".to_string(),
+                    Value::String(op_name.clone()),
+                );
+            }
+
+            let var_id = gql
+                .resource_id_variable
+                .as_deref()
+                .and_then(|var_name| parsed.variables.get(var_name))
+                .and_then(|v| match v {
+                    Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                });
+
+            let op_name_str = parsed.operation_name.as_deref().unwrap_or("");
+            let items: Vec<CheckCanBatchItem> = parsed
+                .root_fields
+                .iter()
+                .enumerate()
+                .map(|(i, field)| {
+                    let action = gql
+                        .action_template
+                        .replace("${operation_type}", &parsed.operation_type)
+                        .replace("${root_field}", field)
+                        .replace("${operation_name}", op_name_str);
+                    let res_id = var_id.clone().unwrap_or_else(|| {
+                        gql.resource_id_fallback
+                            .replace("${root_field}", field)
+                            .replace("${operation_type}", &parsed.operation_type)
+                            .replace("${operation_name}", op_name_str)
+                    });
+                    CheckCanBatchItem {
+                        correlation_id: format!("gql-{i}-{field}"),
+                        action,
+                        resource: ResourceCheckInput {
+                            entity_type: res_type.clone(),
+                            id: res_id,
+                            parents: Vec::new(),
+                            attributes: Map::new(),
+                        },
+                    }
+                })
+                .collect();
+
+            if items.len() == 1 {
+                let single = items.into_iter().next().unwrap();
+                return Ok(AuthzPlan::Single(CheckCanInput {
+                    app_id,
+                    tenant_id,
+                    principal,
+                    action: single.action,
+                    resource: single.resource,
+                    context,
+                }));
+            }
+
+            return Ok(AuthzPlan::Batch(CheckCanBatchInput {
+                app_id,
+                tenant_id,
+                principal,
+                items,
+                require: gql.require,
+                context,
+            }));
+        }
+
+        // 6. Batch route vs Single route
         if let Some(batch) = &route.batch {
             let item_ids = self
                 .extract_string_list(req, "batch.items_from", &batch.items_from, true, 403)
