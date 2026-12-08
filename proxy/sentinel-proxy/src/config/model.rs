@@ -8,6 +8,7 @@ pub struct ProxyConfig {
     pub version: String,
     #[serde(default)]
     pub server: ServerConfig,
+    #[serde(default)]
     pub upstream: UpstreamConfig,
     pub sentinel: SentinelConfig,
     #[serde(default)]
@@ -62,13 +63,60 @@ fn default_request_timeout_ms() -> u64 {
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct UpstreamConfig {
-    pub url: String,
+    /// Full upstream URL (e.g. "http://my-api:8080" for Docker Compose).
+    /// Optional in Kubernetes sidecar Pods; if omitted, defaults to `http://127.0.0.1:<port>`.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Shorthand local loopback port for Kubernetes sidecar Pods (default: 8080).
+    #[serde(default)]
+    pub port: Option<u16>,
     #[serde(default = "default_connect_timeout_ms")]
     pub connect_timeout_ms: u64,
     #[serde(default = "default_strip_headers")]
     pub strip_client_headers: Vec<String>,
     #[serde(default)]
     pub inject_headers: InjectHeadersConfig,
+}
+
+impl Default for UpstreamConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            port: None,
+            connect_timeout_ms: default_connect_timeout_ms(),
+            strip_client_headers: default_strip_headers(),
+            inject_headers: InjectHeadersConfig::default(),
+        }
+    }
+}
+
+impl UpstreamConfig {
+    /// Resolve the effective upstream base URL:
+    /// 1. explicit `upstream.url`
+    /// 2. explicit `upstream.port` -> `http://127.0.0.1:<port>`
+    /// 3. `UPSTREAM_URL` env var
+    /// 4. `UPSTREAM_PORT` env var -> `http://127.0.0.1:<port>`
+    /// 5. default `http://127.0.0.1:8080`
+    pub fn resolved_url(&self) -> String {
+        if let Some(u) = self.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return u.to_string();
+        }
+        if let Some(p) = self.port {
+            return format!("http://127.0.0.1:{p}");
+        }
+        if let Ok(u) = std::env::var("UPSTREAM_URL") {
+            let trimmed = u.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        if let Ok(p) = std::env::var("UPSTREAM_PORT") {
+            if let Ok(port_num) = p.trim().parse::<u16>() {
+                return format!("http://127.0.0.1:{port_num}");
+            }
+        }
+        "http://127.0.0.1:8080".to_string()
+    }
 }
 
 fn default_connect_timeout_ms() -> u64 {

@@ -552,3 +552,27 @@ routes:
     assert_eq!(r.status(), 413);
     assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn optional_upstream_defaults_and_port_shorthand() {
+    let base_yaml = r#"
+version: "1"
+sentinel:
+  endpoint: "http://127.0.0.1:8081"
+  app_id: "app_test"
+routes:
+  - name: health
+    path: "/healthz"
+    authz: bypass
+"#;
+    let cfg = parse_config_str(base_yaml).expect("config without upstream block is valid");
+    assert_eq!(cfg.upstream.resolved_url(), "http://127.0.0.1:8080");
+
+    let port_yaml = format!("{base_yaml}\nupstream:\n  port: 3000\n");
+    let cfg = parse_config_str(&port_yaml).expect("config with upstream.port is valid");
+    assert_eq!(cfg.upstream.resolved_url(), "http://127.0.0.1:3000");
+
+    let url_yaml = format!("{base_yaml}\nupstream:\n  url: \"http://my-api:9000\"\n");
+    let cfg = parse_config_str(&url_yaml).expect("config with upstream.url is valid");
+    assert_eq!(cfg.upstream.resolved_url(), "http://my-api:9000");
+}

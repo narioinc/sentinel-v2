@@ -8,8 +8,10 @@ data:
     server:
       listen_addr: "0.0.0.0:8000"
       admin_listen_addr: "127.0.0.1:9090"
+    # No upstream.url needed in a Kubernetes Pod!
+    # Defaults to http://127.0.0.1:8080 (or set `port: 3000` / UPSTREAM_PORT env var).
     upstream:
-      url: "http://127.0.0.1:8080"
+      port: 8080
       strip_client_headers: ["X-Sentinel-*"]
       inject_headers:
         decision: "X-Sentinel-Decision"
@@ -40,9 +42,9 @@ data:
         path: "/api/v1/assets/{asset_id}"
         action:
           method_map:
-            GET: "view"
-            PUT: "edit"
-            DELETE: "delete"
+            GET: "View"
+            PUT: "EditMetadata"
+            DELETE: "Delete"
         resource:
           type: { literal: "Asset" }
           id: { path_param: asset_id }
@@ -64,17 +66,13 @@ spec:
       labels:
         app: my-api
     spec:
-      containers:
-        # 1. Your application — binds to 127.0.0.1:8080 so it can ONLY be reached via sentinel-proxy
-        - name: my-api
-          image: my-org/my-api:latest
-          env:
-            - name: BIND_ADDR
-              value: "127.0.0.1:8080"
-
-        # 2. Optional Sentinel Sidecar Proxy — intercepts all incoming traffic on :8000
+      # Kubernetes Native Sidecar (K8s 1.29+):
+      # Starts sentinel-proxy BEFORE my-api, waits for its /readyz startup/readiness probe,
+      # and keeps it alive until my-api finishes draining on shutdown.
+      initContainers:
         - name: sentinel-proxy
           image: narioinc89/sentinel-proxy:2.5.0
+          restartPolicy: Always
           args: ["serve", "-c", "/etc/sentinel/proxy.yaml"]
           ports:
             - name: http
@@ -95,17 +93,21 @@ spec:
             - name: proxy-config
               mountPath: /etc/sentinel
               readOnly: true
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: 9090
+            periodSeconds: 2
+            failureThreshold: 15
           readinessProbe:
             httpGet:
               path: /readyz
               port: 9090
-            initialDelaySeconds: 2
             periodSeconds: 5
           livenessProbe:
             httpGet:
               path: /healthz
               port: 9090
-            initialDelaySeconds: 5
             periodSeconds: 10
           resources:
             requests:
@@ -114,6 +116,15 @@ spec:
             limits:
               cpu: "250m"
               memory: "96Mi"
+
+      containers:
+        # Your application — binds to 127.0.0.1:8080 so it can ONLY be reached via sentinel-proxy
+        - name: my-api
+          image: my-org/my-api:latest
+          env:
+            - name: BIND_ADDR
+              value: "127.0.0.1:8080"
+
       volumes:
         - name: proxy-config
           configMap:
@@ -127,7 +138,7 @@ spec:
   selector:
     app: my-api
   ports:
-    # Service points ONLY to sentinel-proxy (:8000), never directly to my-api (:8080)
+    # Service targets ONLY sentinel-proxy (:8000), never directly my-api (:8080)
     - name: http
       port: 80
       targetPort: 8000

@@ -44,8 +44,9 @@ pub fn validate_config(cfg: &ProxyConfig) -> Result<()> {
         bail!("Unsupported config version '{}'; expected '1'", cfg.version);
     }
 
-    Url::parse(&cfg.upstream.url)
-        .with_context(|| format!("Invalid upstream.url '{}'", cfg.upstream.url))?;
+    let resolved_upstream = cfg.upstream.resolved_url();
+    Url::parse(&resolved_upstream)
+        .with_context(|| format!("Invalid upstream URL '{resolved_upstream}'"))?;
 
     Url::parse(&cfg.sentinel.endpoint)
         .with_context(|| format!("Invalid sentinel.endpoint '{}'", cfg.sentinel.endpoint))?;

@@ -61,7 +61,7 @@ impl ProxyState {
         connector.set_nodelay(true);
         let upstream_client = Client::builder(TokioExecutor::new()).build(connector);
 
-        let upstream_base = config.upstream.url.trim_end_matches('/').to_string();
+        let upstream_base = config.upstream.resolved_url().trim_end_matches('/').to_string();
 
         Ok(Self {
             config,

@@ -89,7 +89,7 @@ async fn main() -> Result<()> {
                 config.display(),
                 cfg.routes.len(),
                 cfg.sentinel.transport,
-                cfg.upstream.url
+                cfg.upstream.resolved_url()
             );
             Ok(())
         }
