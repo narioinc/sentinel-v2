@@ -1,4 +1,4 @@
-name: sentinel-rbac-v3-cluster
+name: sentinel-v2-cluster
 
 services:
   gateway:
@@ -23,8 +23,8 @@ services:
       SeedDemoData: "false"
       Storage__Provider: "Postgres"
       ASPNETCORE_URLS: "http://+:8080"
-      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
-      ConnectionStrings__PostgresReadOnly: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
+      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=sentinel;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
+      ConnectionStrings__PostgresReadOnly: "Host=pgbouncer;Port=5432;Database=sentinel;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
       ConnectionStrings__Redis: "redis-primary:6379,redis-replica:6379"
       OpenTelemetry__Enabled: "${OTEL_ENABLED:-false}"
       OpenTelemetry__OtlpEndpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4317}"
@@ -52,7 +52,7 @@ services:
       SeedDemoData: "true"
       Storage__Provider: "Postgres"
       ASPNETCORE_URLS: "http://+:8080"
-      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
+      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=sentinel;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
       ConnectionStrings__Redis: "redis-primary:6379"
       OpenTelemetry__Enabled: "${OTEL_ENABLED:-false}"
       OpenTelemetry__OtlpEndpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4317}"
@@ -78,7 +78,7 @@ services:
       dockerfile: src/Platform.Authz.Worker/Dockerfile
     environment:
       Storage__Provider: "Postgres"
-      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=rbac_v3;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
+      ConnectionStrings__PostgresReadWrite: "Host=pgbouncer;Port=5432;Database=sentinel;Username=authz_app;Password=${PG_PASS:?Set PG_PASS in .env}"
       ConnectionStrings__Redis: "redis-primary:6379"
       OpenTelemetry__Enabled: "${OTEL_ENABLED:-false}"
       OpenTelemetry__OtlpEndpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4317}"
@@ -153,13 +153,13 @@ services:
   postgres-primary:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: rbac_v3
+      POSTGRES_DB: sentinel
       POSTGRES_USER: authz_app
       POSTGRES_PASSWORD: "${PG_PASS:?Set PG_PASS in .env}"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U authz_app -d rbac_v3"]
+      test: ["CMD-SHELL", "pg_isready -U authz_app -d sentinel"]
       interval: 5s
       retries: 5
     restart: unless-stopped
@@ -167,7 +167,7 @@ services:
   pgbouncer:
     image: edoburu/pgbouncer:latest
     environment:
-      DATABASE_URL: "postgres://authz_app:${PG_PASS:?Set PG_PASS in .env}@postgres-primary:5432/rbac_v3"
+      DATABASE_URL: "postgres://authz_app:${PG_PASS:?Set PG_PASS in .env}@postgres-primary:5432/sentinel"
       POOL_MODE: transaction
       MAX_CLIENT_CONN: 1000
       DEFAULT_POOL_SIZE: 50

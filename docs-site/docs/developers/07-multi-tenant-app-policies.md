@@ -83,7 +83,7 @@ curl -X POST http://localhost:8080/api/v1/apps/app_brand_dam/tenants \
   -d '{ "tenantId": "tenant_bigbank", "displayName": "BigBank Regulated", "assignedPolicyId": "enterprise-readonly" }'
 ```
 
-Reassign a tenant's policy (or suspend/reactivate it) at any time — Redis Pub/Sub (`rbac_v3:tenant-policy-assigned`) propagates the change across all PDP pods in milliseconds:
+Reassign a tenant's policy (or suspend/reactivate it) at any time — Redis Pub/Sub (`sentinel:tenant-policy-assigned`) propagates the change across all PDP pods in milliseconds:
 
 ```bash
 curl -X PUT http://localhost:8080/api/v1/apps/app_brand_dam/tenants/tenant_globex/policy \

@@ -35,7 +35,7 @@ The **Policy Versions & Rollback** workspace (`Applications` â†’ select an app â
 3. Click the last known-good version (e.g., `v1`) in **Immutable Versions**.
 4. Keep **Diff vs Active** checked to verify the exact `.cedar` and `.cedarschema` differences against the broken active version.
 5. Click **Set v1 as Active**, enter a mandatory audit reason (e.g., `"INC-5102: Reverting v2 regression blocking regional editors"`), and confirm.
-6. **Cluster Propagation**: PostgreSQL updates `active_version` atomically, appends a `Rollback` record to `policy_activation_history`, and Redis Pub/Sub (`rbac_v3:active-version-changed`) hot-swaps every `authz-pdp-api` pod in `< 50 ms` without recompiling cached bundles.
+6. **Cluster Propagation**: PostgreSQL updates `active_version` atomically, appends a `Rollback` record to `policy_activation_history`, and Redis Pub/Sub (`sentinel:active-version-changed`) hot-swaps every `authz-pdp-api` pod in `< 50 ms` without recompiling cached bundles.
 
 ### 2. Publishing a Hotfix After a Rollback
 * Click **`+ Publish Next (vN+1)`** while viewing the rolled-back policy.

@@ -37,22 +37,22 @@ All Sentinel components share a zero-cost `ActivitySource` (`Sentinel.Authz`) th
 ### 1. Deploy Jaeger (All-in-One Example)
 
 ```bash
-kubectl -n rbac-v3 create deployment jaeger --image=jaegertracing/all-in-one:1.63.0
-kubectl -n rbac-v3 expose deployment jaeger --port=4317 --name=jaeger-otlp
-kubectl -n rbac-v3 expose deployment jaeger --port=16686 --name=jaeger-query
+kubectl -n sentinel create deployment jaeger --image=jaegertracing/all-in-one:1.63.0
+kubectl -n sentinel expose deployment jaeger --port=4317 --name=jaeger-otlp
+kubectl -n sentinel expose deployment jaeger --port=16686 --name=jaeger-query
 ```
 
 ### 2. Enable OpenTelemetry in Sentinel Helm Values
 
 ```bash
-helm upgrade sentinel ./deploy/helm/rbac-v3 -n rbac-v3 --reuse-values \
+helm upgrade sentinel ./deploy/helm/sentinel -n sentinel --reuse-values \
   --set openTelemetry.enabled=true \
   --set openTelemetry.otlpEndpoint="http://jaeger-otlp:4317" \
   --set openTelemetry.jaegerQueryUrl="http://jaeger-query:16686" \
   --set openTelemetry.serviceName="sentinel-authz-api"
 ```
 
-Or configure permanently in `deploy/helm/rbac-v3/values.yaml`:
+Or configure permanently in `deploy/helm/sentinel/values.yaml`:
 
 ```yaml
 openTelemetry:

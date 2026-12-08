@@ -78,7 +78,7 @@ serviceAdminIngress:
 auth:
   enableDevHeaders: false
   authority: ""
-  audience: "sentinel-rbac-v3"
+  audience: "sentinel-v2"
   existingAdminKeySecret: ""
   adminKeySecretKey: "platform-admin-key"
 
@@ -94,7 +94,7 @@ externalPostgresql:
   readWriteHost: "pg-rw.platform-db.svc.cluster.local"
   readOnlyHost: "pg-ro.platform-db.svc.cluster.local"
   port: 5432
-  database: "rbac_v3"
+  database: "sentinel"
   username: "authz_app"
   password: ""
   existingSecret: "platform-existing-postgres-creds"
@@ -107,7 +107,7 @@ redis:
 externalRedis:
   enabled: true
   endpoints: "redis.platform-cache.svc.cluster.local:6379"
-  channelPrefix: "rbac_v3:"
+  channelPrefix: "sentinel:"
   existingSecret: "platform-existing-redis-creds"
   connectionStringKey: "redis-connection"
 
@@ -118,7 +118,7 @@ externalKafka:
   enabled: true
   bootstrapServers: "kafka-bootstrap.platform-messaging.svc.cluster.local:9092"
   topicAssetEvents: "platform.entities.lifecycle.v1"
-  consumerGroupId: "rbac-v3-asset-projector"
+  consumerGroupId: "sentinel-asset-projector"
   securityProtocol: "SASL_SSL"
   saslMechanism: "SCRAM-SHA-512"
   existingSecret: "platform-existing-kafka-sasl"

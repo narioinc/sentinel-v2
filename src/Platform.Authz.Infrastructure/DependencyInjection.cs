@@ -51,7 +51,7 @@ public static class DependencyInjection
 
         // 2. HybridCache (L1 In-Memory + Optional L2 Redis) & Pub/Sub Notifier
         var redisConn = configuration.GetConnectionString("Redis");
-        var redisChannelPrefix = configuration["Redis:ChannelPrefix"] ?? "rbac_v3:";
+        var redisChannelPrefix = configuration["Redis:ChannelPrefix"] ?? "sentinel:";
         IConnectionMultiplexer? mux = null;
 
         if (!string.IsNullOrWhiteSpace(redisConn))

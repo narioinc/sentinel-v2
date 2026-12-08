@@ -151,11 +151,11 @@ For ultra-low latency (`< 0.1 ms` in release builds) or resilience against PDP n
 ```yaml
 sentinel:
   mode: embedded                        # "remote" (default) | "embedded"
-  endpoint: "http://sentinel-rbac-v3-control-svc:8080"
+  endpoint: "http://sentinel-control-svc:8080"
   app_id: "app_brand_dam"
   api_key: "${SENTINEL_API_KEY}"
   embedded:
-    control_plane_url: "http://sentinel-rbac-v3-control-svc:8080"
+    control_plane_url: "http://sentinel-control-svc:8080"
     policy_id: "default"
     sync_interval_seconds: 15
 ```

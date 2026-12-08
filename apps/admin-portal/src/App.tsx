@@ -251,7 +251,7 @@ export const App: React.FC = () => {
       <header className="h-14 bg-slate-900 text-white px-6 flex items-center justify-between border-b border-slate-800">
         <div className="flex items-center gap-3">
           <ShieldCheck className="w-6 h-6 text-emerald-400" />
-          <span className="font-bold tracking-tight text-base">Sentinel RBAC v3</span>
+          <span className="font-bold tracking-tight text-base">Sentinel Access Control</span>
           <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-indigo-950/80 text-indigo-300 border border-indigo-700/60">
             <Lock className="w-3 h-3" /> {currentUser?.orgName}
           </span>

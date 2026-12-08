@@ -1,11 +1,11 @@
-{{- $full := include "rbac-v3.fullname" . -}}
+{{- $full := include "sentinel.fullname" . -}}
 # Services: PDP ClusterIP, Headless gRPC, Control Plane, and Optional UIs/Docs
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ $full }}-pdp-svc
   labels:
-    {{- include "rbac-v3.labels" . | nindent 4 }}
+    {{- include "sentinel.labels" . | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
@@ -20,7 +20,7 @@ kind: Service
 metadata:
   name: {{ $full }}-pdp-grpc-headless
   labels:
-    {{- include "rbac-v3.labels" . | nindent 4 }}
+    {{- include "sentinel.labels" . | nindent 4 }}
 spec:
   clusterIP: None
   selector:
@@ -35,7 +35,7 @@ kind: Service
 metadata:
   name: {{ $full }}-control-svc
   labels:
-    {{- include "rbac-v3.labels" . | nindent 4 }}
+    {{- include "sentinel.labels" . | nindent 4 }}
 spec:
   type: ClusterIP
   selector:

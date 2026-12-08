@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sentinel
+description: Sentinel Access Control (v2) — Multi-Tenant Cedar Authorization Platform (.NET 10) with BYO Infrastructure
+type: application
+version: 2.5.0
+appVersion: "2.5.0"

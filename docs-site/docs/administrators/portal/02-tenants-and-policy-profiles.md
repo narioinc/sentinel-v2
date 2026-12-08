@@ -29,5 +29,5 @@ The **Tenants & Policy Profiles** tab (`Applications` → select an app → **Te
 
 * **Memory Efficiency (`O(Policies)` RAM)**: Because `TenantPolicyCache` caches compiled Cedar bundles by `(AppId, PolicyId, Version)`, assigning 1,000 tenants to `"default"` compiles and caches the bundle only **once**.
 * **Fail-Closed Sub-Tenancy**: Any runtime `/authorize/*` request passing an unregistered or `Suspended` `tenantId` is immediately **Denied** (`allowed: false`) and recorded in the audit trail. Requests that *omit* `tenantId` evaluate against the app's `"default"` policy.
-* **Instant Cluster Sync**: Every tenant creation, policy reassignment, or suspension publishes to Redis Pub/Sub channel `rbac_v3:tenant-policy-assigned` so all `authz-pdp-api` pods update their in-memory tenant routing table in milliseconds.
+* **Instant Cluster Sync**: Every tenant creation, policy reassignment, or suspension publishes to Redis Pub/Sub channel `sentinel:tenant-policy-assigned` so all `authz-pdp-api` pods update their in-memory tenant routing table in milliseconds.
 * **App-Level (`_app`) Shared Entities & Roles**: Roles and entities stored without a `tenantId` remain visible across all active tenants of the application.

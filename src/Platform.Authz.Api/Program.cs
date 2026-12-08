@@ -206,9 +206,9 @@ if (enableDocs)
     app.MapOpenApi();
     app.UseSwaggerUI(opts =>
     {
-        opts.SwaggerEndpoint("/openapi/v1.json", $"Sentinel RBAC v3 API ({serverRole})");
+        opts.SwaggerEndpoint("/openapi/v1.json", $"Sentinel Access Control (v2) API ({serverRole})");
         opts.RoutePrefix = "swagger";
-        opts.DocumentTitle = "Sentinel RBAC v3 — Swagger UI";
+        opts.DocumentTitle = "Sentinel Access Control (v2) — Swagger UI";
     });
     app.MapGrpcDocsEndpoints(serverRole);
 }

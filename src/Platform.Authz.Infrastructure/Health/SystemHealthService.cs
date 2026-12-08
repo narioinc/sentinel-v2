@@ -102,7 +102,7 @@ public sealed class SystemHealthService(
                         : "Reconnecting (L1 memory + 15s DB watermark fallback active)",
                     Metadata: new Dictionary<string, string>
                     {
-                        ["ChannelPrefix"] = configuration["Redis:ChannelPrefix"] ?? "rbac_v3:",
+                        ["ChannelPrefix"] = configuration["Redis:ChannelPrefix"] ?? "sentinel:",
                         ["Endpoints"] = string.Join(", ", redis.GetEndPoints().Select(e => e.ToString()))
                     }));
             }
@@ -143,7 +143,7 @@ public sealed class SystemHealthService(
             Metadata: new Dictionary<string, string>
             {
                 ["BootstrapServers"] = kafkaServers ?? "None",
-                ["ConsumerGroup"] = configuration["Kafka:ConsumerGroupId"] ?? "rbac-v3-asset-projector"
+                ["ConsumerGroup"] = configuration["Kafka:ConsumerGroupId"] ?? "sentinel-asset-projector"
             }));
 
         // 5. AI Policy Synthesis (Microsoft.Extensions.AI)

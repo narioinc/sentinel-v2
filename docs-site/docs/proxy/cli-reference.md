@@ -384,7 +384,7 @@ upstream:
 sentinel:
   mode: remote
   transport: grpc
-  endpoint: http://sentinel-rbac-v3-pdp-grpc-headless:8081
+  endpoint: http://sentinel-pdp-grpc-headless:8081
   app_id: app_orders
   api_key: ${SENTINEL_API_KEY}
 jwt_verifiers:

@@ -1,4 +1,4 @@
-{{- $full := include "rbac-v3.fullname" . -}}
+{{- $full := include "sentinel.fullname" . -}}
 {{- if .Values.postgresql.enabled }}
 apiVersion: apps/v1
 kind: StatefulSet
@@ -20,7 +20,7 @@ spec:
           image: postgres:16-alpine
           env:
             - name: POSTGRES_DB
-              value: "rbac_v3"
+              value: "sentinel"
             - name: POSTGRES_USER
               value: {{ .Values.postgresql.username | default "postgres" | quote }}
             - name: POSTGRES_PASSWORD

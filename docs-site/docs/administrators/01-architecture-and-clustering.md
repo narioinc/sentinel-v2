@@ -22,6 +22,6 @@ flowchart TB
 
 ## Zero-Sticky-Session Clustering Guarantees
 1. **Readiness-Gated Bundle Warmup**: New `authz-pdp-api` pods pre-compile active tenant policy bundles from PostgreSQL during `StartupWarmupHostedService` *before* `/healthz/ready` returns `200 OK`—preventing cold-start compilation spikes during HPA scale-out.
-2. **Cluster-Wide Hot-Swap (`< 50 ms`)**: Policy publishes and rollbacks broadcast on Redis Pub/Sub (`rbac_v3:active-version-changed`). Every PDP pod updates its active `CompiledTenantPolicyBundle` pointer in memory, backed by a 15-second PostgreSQL watermark fallback loop if Redis transiently disconnects.
+2. **Cluster-Wide Hot-Swap (`< 50 ms`)**: Policy publishes and rollbacks broadcast on Redis Pub/Sub (`sentinel:active-version-changed`). Every PDP pod updates its active `CompiledTenantPolicyBundle` pointer in memory, backed by a 15-second PostgreSQL watermark fallback loop if Redis transiently disconnects.
 3. **Lock-Free Multi-Replica Workers**: Multiple `authz-worker` pods share Kafka topic partitions via consumer groups and claim expired temporary-role batches via PostgreSQL `FOR UPDATE SKIP LOCKED`—requiring zero leader-election locks.
 4. **Headless gRPC Service Balancing**: `authz-pdp-grpc-headless` (`clusterIP: None`) allows internal gRPC clients (`dns:///authz-pdp-grpc-headless:8081`) to round-robin individual RPCs across all PDP pods rather than pinning HTTP/2 streams to one pod.

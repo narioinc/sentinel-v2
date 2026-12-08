@@ -16,7 +16,7 @@ Sentinel v2 separates **what policy stream an app maintains** (`AppPolicy`) from
 2. **Policy Profile (`AppPolicy`)**: Keyed by `(appId, policyId)`. Every app starts with `"default"` and can create additional named profiles (e.g., `"enterprise-readonly"`). Tracks `activeVersion` and `latestVersion`.
 3. **Immutable Version (`PolicyBundleVersion`)**: Keyed by `(appId, policyId, version)`. Never modified or deleted. Contains `schemaSource`, `normalizedSchemaJson`, `policiesSource`, `checksumSha256`, `registeredEntityTypes`, `registeredActions`, `changeNotes`, and `createdBy`.
 4. **Activation History (`PolicyActivationRecord`)**: Immutable audit log of every `Publish`, `Rollback`, and `RollForward` event.
-5. **Runtime Caching (`TenantPolicyCache`)**: Compiles `(appId, policyId, version)` into a `CompiledTenantPolicyBundle` once in RAM and broadcasts active-version switches over Redis Pub/Sub (`rbac_v3:active-version-changed`).
+5. **Runtime Caching (`TenantPolicyCache`)**: Compiles `(appId, policyId, version)` into a `CompiledTenantPolicyBundle` once in RAM and broadcasts active-version switches over Redis Pub/Sub (`sentinel:active-version-changed`).
 
 ## Publishing a Policy Bundle & Rolling Back
 

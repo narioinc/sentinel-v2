@@ -5,7 +5,7 @@ title: Kubernetes & BYO-Infrastructure Helm Chart
 
 # Deploying to Kubernetes (Bring-Your-Own-Infrastructure Helm Chart)
 
-Pre-built, hardened distroless container images are published on **Docker Hub** under **`narioinc89`** (configured as the default `image.repositoryPrefix` in `deploy/helm/rbac-v3/values.yaml`):
+Pre-built, hardened distroless container images are published on **Docker Hub** under **`narioinc89`** (configured as the default `image.repositoryPrefix` in `deploy/helm/sentinel/values.yaml`):
 
 | Component | Published Docker Hub Image | Size |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Pre-built, hardened distroless container images are published on **Docker Hub** 
 
 In cloud production environments, **PostgreSQL**, **Redis**, and **Apache Kafka** typically exist already as managed cloud services (AWS RDS/ElastiCache/MSK, Azure Database/Managed Redis, GCP CloudSQL/Memorystore) or shared cluster operators.
 
-The `deploy/helm/rbac-v3` chart defaults `postgresql.enabled: false`, `redis.enabled: false`, and `kafka.enabled: false` so only the `.NET 10` and React pods are deployed by default, binding seamlessly to your existing infrastructure and Kubernetes `Secret`s.
+The `deploy/helm/sentinel` chart defaults `postgresql.enabled: false`, `redis.enabled: false`, and `kafka.enabled: false` so only the `.NET 10` and React pods are deployed by default, binding seamlessly to your existing infrastructure and Kubernetes `Secret`s.
 
 ## Quickstart Deployment (Self-Contained Dev / Minikube Cluster)
 
@@ -66,7 +66,7 @@ playgroundUi:
 Install the chart and verify all pods are ready:
 
 ```bash
-helm upgrade --install sentinel ./deploy/helm/rbac-v3 \
+helm upgrade --install sentinel ./deploy/helm/sentinel \
   --namespace sentinel --create-namespace \
   -f values-quickstart.yaml \
   --wait --timeout 180s
@@ -77,8 +77,8 @@ kubectl -n sentinel get pods,svc
 Expose both UIs locally via `kubectl port-forward`:
 
 ```bash
-kubectl -n sentinel port-forward svc/sentinel-rbac-v3-admin-ui-svc 8080:8080
-kubectl -n sentinel port-forward svc/sentinel-rbac-v3-playground-ui-svc 8081:8080
+kubectl -n sentinel port-forward svc/sentinel-admin-ui-svc 8080:8080
+kubectl -n sentinel port-forward svc/sentinel-playground-ui-svc 8081:8080
 ```
 
 * **Internal Admin Portal**: `http://localhost:8080` (Control Plane Swagger UI: `http://localhost:8080/swagger`)
@@ -96,7 +96,7 @@ image:
 auth:
   enableDevHeaders: false
   authority: "https://idp.corp.internal"
-  audience: "sentinel-rbac-v3"
+  audience: "sentinel-v2"
 
 postgresql:
   enabled: false
@@ -109,7 +109,7 @@ redis:
   enabled: false
 externalRedis:
   enabled: true
-  channelPrefix: "rbac_v3:"
+  channelPrefix: "sentinel:"
   existingSecret: "corp-elasticache-secret"
   connectionStringKey: "redis-conn"
 
@@ -133,7 +133,7 @@ aiAuthoring:
 Install or upgrade the release:
 
 ```bash
-helm upgrade --install sentinel-rbac ./deploy/helm/rbac-v3 \
+helm upgrade --install sentinel ./deploy/helm/sentinel \
   --namespace platform-authz \
   --create-namespace \
   -f prod-values.yaml

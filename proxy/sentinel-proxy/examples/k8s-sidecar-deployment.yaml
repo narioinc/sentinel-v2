@@ -81,7 +81,7 @@ spec:
               containerPort: 9090
           env:
             - name: SENTINEL_PDP_ENDPOINT
-              value: "http://sentinel-rbac-v3-pdp-grpc-headless.rbac-v3.svc.cluster.local:8081"
+              value: "http://sentinel-pdp-grpc-headless.sentinel.svc.cluster.local:8081"
             - name: SENTINEL_APP_ID
               value: "app_brand_dam"
             - name: SENTINEL_API_KEY

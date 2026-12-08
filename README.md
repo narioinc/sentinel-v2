@@ -2,7 +2,14 @@
   <img src="./assets/branding/sentinel-poster.jpg" alt="Sentinel — Multi-Tenant Cedar Authorization Platform" width="100%" />
 </p>
 
-# Sentinel — Open-Source Fine-Grained Authorization Platform
+# Sentinel Access Control (v2) — Open-Source Fine-Grained Authorization Platform
+
+[![CI Build & Tests](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml/badge.svg)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![Docs Deploy](https://github.com/narioinc/sentinel-v2/actions/workflows/deploy-docs.yml/badge.svg)](https://narioinc.github.io/sentinel-v2/)
+[![authz-api](https://img.shields.io/docker/v/narioinc89/authz-api?sort=semver&label=authz-api&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/authz-api)
+[![sentinel-proxy](https://img.shields.io/docker/v/narioinc89/sentinel-proxy?sort=semver&label=sentinel-proxy&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/sentinel-proxy)
+[![admin-portal](https://img.shields.io/docker/v/narioinc89/admin-portal?sort=semver&label=admin-portal&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/admin-portal)
+[![docs-site](https://img.shields.io/docker/v/narioinc89/docs-site?sort=semver&label=docs-site&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/docs-site)
 
 > **Live Documentation**: https://narioinc.github.io/sentinel-v2/
 
@@ -16,7 +23,7 @@ Powered by **AWS Cedar** and **.NET 10**, Sentinel delivers sub-millisecond RBAC
 * **Multi-Organization Identity, 2FA, Sentinel Access Policies & Federated OIDC SSO**:
   * Clean self-service **Sign In / 2-Step Register** flow with silent organization creation and strict `org_id` isolation across **all HTTP and gRPC APIs** (apps, users, access policies, OIDC providers, and audit logs).
   * Unified **`Admin`** and **`Developer`** roles with Admin-managed **Sentinel Access Policies** (fail-closed Resource × Action authorization on Sentinel entities), optional **TOTP 2FA** (QR code + manual key + 8 recovery codes), and **Federated OIDC SSO** (Okta, Microsoft Entra ID / Azure B2C, AWS Cognito).
-* **5 Language SDKs with 1:1 HTTP ↔ gRPC Parity (35 Operations)**:
+* **5 Language SDKs with 1:1 HTTP ↔ gRPC Parity (44 Operations)**:
   * Official SDKs & runnable `/sample` apps for **.NET (`Sentinel.Authz.Sdk`)**, **Java 21**, **Node.js/TypeScript**, **Python 3.11+**, and **Rust**, backed by scoped **App API Keys**, **BYOK**, and pluggable `ISecretStorageProvider` / `ISentinelCallAuthenticator` / `ISentinelCallAuthorizer` hooks.
 * **Optional Rust Sidecar Proxy (`proxy/sentinel-proxy`)**:
   * Language-agnostic, zero-code-change inline **Policy Enforcement Point (PEP)** that intercepts incoming HTTP requests before they reach your application and only forwards traffic when Sentinel allows it.
@@ -39,7 +46,7 @@ Powered by **AWS Cedar** and **.NET 10**, Sentinel delivers sub-millisecond RBAC
   * **Docusaurus Documentation Site** (`docs-site/`) — Dedicated **Developer Integration**, **SDKs**, **Sidecar Proxy**, and **Cloud Administrator** guides.
 * **Ultra-Lean Chiseled Containers & Clustered Deployment**:
   * Distroless `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` trimmed single-file containers + `--healthcheck` self-probe.
-  * **BYO-Infrastructure Helm Chart** (`deploy/helm/rbac-v3`) with separate `adminIngress`, `playgroundIngress`, and internal `serviceAdminIngress` + **Clustered Docker Compose** (`deploy/docker-compose/docker-compose.cluster.yml` with Envoy L7 LB, optional Jaeger `otel` profile, and 3-node Apache Kafka KRaft).
+  * **BYO-Infrastructure Helm Chart** (`deploy/helm/sentinel`) with separate `adminIngress`, `playgroundIngress`, and internal `serviceAdminIngress` + **Clustered Docker Compose** (`deploy/docker-compose/docker-compose.cluster.yml` with Envoy L7 LB, optional Jaeger `otel` profile, and 3-node Apache Kafka KRaft).
 
 ## Deploy to Kubernetes with Helm (Published Docker Hub Images)
 
@@ -106,7 +113,7 @@ Deploy with Helm:
 git clone https://github.com/narioinc/sentinel-v2.git
 cd sentinel-v2
 
-helm upgrade --install sentinel ./deploy/helm/rbac-v3 \
+helm upgrade --install sentinel ./deploy/helm/sentinel \
   --namespace sentinel --create-namespace \
   -f values-dev.yaml \
   --wait
@@ -115,9 +122,9 @@ helm upgrade --install sentinel ./deploy/helm/rbac-v3 \
 Port-forward (or access via NodePort `30080` / `30081`):
 
 ```bash
-kubectl -n sentinel port-forward svc/sentinel-rbac-v3-admin-ui-svc 8090:8080
-kubectl -n sentinel port-forward svc/sentinel-rbac-v3-playground-ui-svc 8091:8080
-kubectl -n sentinel port-forward svc/sentinel-rbac-v3-service-admin-ui-svc 8092:8080
+kubectl -n sentinel port-forward svc/sentinel-admin-ui-svc 8090:8080
+kubectl -n sentinel port-forward svc/sentinel-playground-ui-svc 8091:8080
+kubectl -n sentinel port-forward svc/sentinel-service-admin-ui-svc 8092:8080
 ```
 
 * **Organization Admin Portal**: `http://localhost:8090` (Swagger UI at `/swagger`; when `seedDemoData: true`, demo org account is `sentinelmock@example.com` / `password`, or click **Register** to create a clean isolated org)
@@ -136,7 +143,7 @@ image:
 auth:
   enableDevHeaders: false
   authority: "https://idp.corp.example.com"
-  audience: "sentinel-rbac-v3"
+  audience: "sentinel-v2"
 
 externalPostgresql:
   existingSecret: "corp-rds-sentinel-secret"
@@ -165,7 +172,7 @@ playgroundIngress:
 ```
 
 ```bash
-helm upgrade --install sentinel ./deploy/helm/rbac-v3 \
+helm upgrade --install sentinel ./deploy/helm/sentinel \
   --namespace platform-authz --create-namespace \
   -f values-prod.yaml
 ```
@@ -192,7 +199,7 @@ cd proxy/sentinel-proxy && cargo test && cargo run -- validate -c examples/senti
 cd docs-site && npm install && npm run build
 
 # 7. Lint & Render Helm Chart (BYO Infrastructure Mode)
-helm lint deploy/helm/rbac-v3
+helm lint deploy/helm/sentinel
 ```
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the complete system design specification.

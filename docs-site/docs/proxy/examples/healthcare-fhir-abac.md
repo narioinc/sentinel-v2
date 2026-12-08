@@ -38,7 +38,7 @@ upstream:
 
 sentinel:
   transport: grpc
-  endpoint: "${SENTINEL_PDP_ENDPOINT:-http://sentinel-rbac-v3-pdp-grpc-headless.rbac-v3.svc.cluster.local:8081}"
+  endpoint: "${SENTINEL_PDP_ENDPOINT:-http://sentinel-pdp-grpc-headless.sentinel.svc.cluster.local:8081}"
   app_id: "app_ehr_clinical"
   api_key: "${SENTINEL_API_KEY}"
   timeout_ms: 400

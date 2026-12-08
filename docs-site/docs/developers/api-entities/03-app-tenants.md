@@ -23,7 +23,7 @@ An **`AppTenant`** represents a customer, organization, or workspace *inside* a 
 
 * **Register / Update Tenant**: `POST /api/v1/apps/{appId}/tenants`
 * **List Tenants**: `GET /api/v1/apps/{appId}/tenants`
-* **Reassign Policy or Suspend/Activate**: `PUT /api/v1/apps/{appId}/tenants/{tenantId}/policy` (broadcasts `rbac_v3:tenant-policy-assigned` via Redis Pub/Sub to all PDP pods)
+* **Reassign Policy or Suspend/Activate**: `PUT /api/v1/apps/{appId}/tenants/{tenantId}/policy` (broadcasts `sentinel:tenant-policy-assigned` via Redis Pub/Sub to all PDP pods)
 
 <Tabs groupId="sdk-lang">
   <TabItem value="dotnet" label=".NET (C#)" default>

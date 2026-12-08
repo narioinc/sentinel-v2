@@ -40,7 +40,7 @@ type AuthMode =
 
 function downloadRecoveryCodesFile(user: AuthenticatedUserDto, codes: string[]) {
   const lines = [
-    "Sentinel RBAC v3 — Two-Factor Authentication Recovery Codes",
+    "Sentinel Access Control (v2) — Two-Factor Authentication Recovery Codes",
     "===========================================================",
     `Organization : ${user.orgName}`,
     `User         : ${user.displayName} (${user.userId})`,

@@ -233,7 +233,7 @@ pub async fn run_init_from_openapi(opts: InitOptions) -> Result<String> {
         sentinel: SentinelConfig {
             mode: SentinelMode::Remote,
             transport: PdpTransport::Grpc,
-            endpoint: "http://sentinel-rbac-v3-pdp-grpc-headless:8081".to_string(),
+            endpoint: "http://sentinel-pdp-grpc-headless:8081".to_string(),
             app_id: Some(opts.app_id),
             api_key: Some("${SENTINEL_API_KEY}".to_string()),
             timeout_ms: 500,

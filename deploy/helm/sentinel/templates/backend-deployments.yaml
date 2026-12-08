@@ -1,4 +1,4 @@
-{{- $full := include "rbac-v3.fullname" . -}}
+{{- $full := include "sentinel.fullname" . -}}
 {{- $needsGenSecret := or .Values.postgresql.enabled (not .Values.externalPostgresql.existingSecret) .Values.redis.enabled (and .Values.externalRedis.enabled (not .Values.externalRedis.existingSecret)) (and .Values.auth.enableDevHeaders (not .Values.auth.existingAdminKeySecret)) -}}
 {{- if $needsGenSecret -}}
 {{- $existingSecret := (lookup "v1" "Secret" .Release.Namespace (printf "%s-generated-conn" $full)) -}}
@@ -24,13 +24,13 @@ kind: Secret
 metadata:
   name: {{ $full }}-generated-conn
   labels:
-    {{- include "rbac-v3.labels" . | nindent 4 }}
+    {{- include "sentinel.labels" . | nindent 4 }}
 type: Opaque
 stringData:
   {{- if .Values.postgresql.enabled }}
   postgres-password: {{ $pgPass | quote }}
-  connection-string-rw: "Host={{ .Release.Name }}-postgresql;Port=5432;Database=rbac_v3;Username={{ $pgUser }};Password={{ $pgPass }}"
-  connection-string-ro: "Host={{ .Release.Name }}-postgresql;Port=5432;Database=rbac_v3;Username={{ $pgUser }};Password={{ $pgPass }}"
+  connection-string-rw: "Host={{ .Release.Name }}-postgresql;Port=5432;Database=sentinel;Username={{ $pgUser }};Password={{ $pgPass }}"
+  connection-string-ro: "Host={{ .Release.Name }}-postgresql;Port=5432;Database=sentinel;Username={{ $pgUser }};Password={{ $pgPass }}"
   {{- else if not .Values.externalPostgresql.existingSecret }}
   connection-string-rw: "Host={{ .Values.externalPostgresql.readWriteHost }};Port={{ .Values.externalPostgresql.port }};Database={{ .Values.externalPostgresql.database }};Username={{ .Values.externalPostgresql.username }};Password={{ .Values.externalPostgresql.password }}"
   connection-string-ro: "Host={{ .Values.externalPostgresql.readOnlyHost }};Port={{ .Values.externalPostgresql.port }};Database={{ .Values.externalPostgresql.database }};Username={{ .Values.externalPostgresql.username }};Password={{ .Values.externalPostgresql.password }}"
@@ -51,7 +51,7 @@ kind: Deployment
 metadata:
   name: {{ $full }}-pdp-api
   labels:
-    {{- include "rbac-v3.labels" . | nindent 4 }}
+    {{- include "sentinel.labels" . | nindent 4 }}
     app.kubernetes.io/component: pdp-api
 spec:
   replicas: {{ .Values.pdpApi.replicaCount }}
@@ -112,21 +112,21 @@ spec:
             - name: ConnectionStrings__PostgresReadWrite
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "rbac-v3.postgresSecretName" . }}
-                  key: {{ include "rbac-v3.postgresRwSecretKey" . }}
+                  name: {{ include "sentinel.postgresSecretName" . }}
+                  key: {{ include "sentinel.postgresRwSecretKey" . }}
             - name: ConnectionStrings__PostgresReadOnly
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "rbac-v3.postgresSecretName" . }}
-                  key: {{ include "rbac-v3.postgresRoSecretKey" . }}
+                  name: {{ include "sentinel.postgresSecretName" . }}
+                  key: {{ include "sentinel.postgresRoSecretKey" . }}
             {{- if or .Values.redis.enabled .Values.externalRedis.enabled }}
             - name: Redis__ChannelPrefix
               value: {{ .Values.externalRedis.channelPrefix | quote }}
             - name: ConnectionStrings__Redis
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "rbac-v3.redisSecretName" . }}
-                  key: {{ include "rbac-v3.redisSecretKey" . }}
+                  name: {{ include "sentinel.redisSecretName" . }}
+                  key: {{ include "sentinel.redisSecretKey" . }}
             {{- end }}
           ports:
             - name: http
@@ -153,7 +153,7 @@ kind: Deployment
 metadata:
   name: {{ $full }}-control-api
   labels:
-    {{- include "rbac-v3.labels" . | nindent 4 }}
+    {{- include "sentinel.labels" . | nindent 4 }}
     app.kubernetes.io/component: control-api
 spec:
   replicas: {{ .Values.controlApi.replicaCount }}
@@ -203,16 +203,16 @@ spec:
             - name: ConnectionStrings__PostgresReadWrite
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "rbac-v3.postgresSecretName" . }}
-                  key: {{ include "rbac-v3.postgresRwSecretKey" . }}
+                  name: {{ include "sentinel.postgresSecretName" . }}
+                  key: {{ include "sentinel.postgresRwSecretKey" . }}
             {{- if or .Values.redis.enabled .Values.externalRedis.enabled }}
             - name: Redis__ChannelPrefix
               value: {{ .Values.externalRedis.channelPrefix | quote }}
             - name: ConnectionStrings__Redis
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "rbac-v3.redisSecretName" . }}
-                  key: {{ include "rbac-v3.redisSecretKey" . }}
+                  name: {{ include "sentinel.redisSecretName" . }}
+                  key: {{ include "sentinel.redisSecretKey" . }}
             {{- end }}
             {{- if .Values.aiAuthoring.enabled }}
             - name: AI__Endpoint
@@ -243,7 +243,7 @@ kind: Deployment
 metadata:
   name: {{ $full }}-worker
   labels:
-    {{- include "rbac-v3.labels" . | nindent 4 }}
+    {{- include "sentinel.labels" . | nindent 4 }}
     app.kubernetes.io/component: worker
 spec:
   replicas: {{ .Values.worker.replicaCount }}
@@ -276,20 +276,20 @@ spec:
             - name: ConnectionStrings__PostgresReadWrite
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "rbac-v3.postgresSecretName" . }}
-                  key: {{ include "rbac-v3.postgresRwSecretKey" . }}
+                  name: {{ include "sentinel.postgresSecretName" . }}
+                  key: {{ include "sentinel.postgresRwSecretKey" . }}
             {{- if or .Values.redis.enabled .Values.externalRedis.enabled }}
             - name: ConnectionStrings__Redis
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "rbac-v3.redisSecretName" . }}
-                  key: {{ include "rbac-v3.redisSecretKey" . }}
+                  name: {{ include "sentinel.redisSecretName" . }}
+                  key: {{ include "sentinel.redisSecretKey" . }}
             {{- end }}
             {{- if or .Values.kafka.enabled .Values.externalKafka.enabled }}
             - name: Kafka__Enabled
               value: "true"
             - name: Kafka__BootstrapServers
-              value: {{ include "rbac-v3.kafkaBootstrapServers" . | quote }}
+              value: {{ include "sentinel.kafkaBootstrapServers" . | quote }}
             - name: Kafka__TopicAssetEvents
               value: {{ .Values.externalKafka.topicAssetEvents | quote }}
             - name: Kafka__ConsumerGroupId

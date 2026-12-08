@@ -2,7 +2,7 @@
 name = "sentinel-proxy"
 version = "2.5.0"
 edition = "2021"
-description = "Optional YAML-driven Rust sidecar Policy Enforcement Point (PEP) proxy for Sentinel RBAC v3"
+description = "Optional YAML-driven Rust sidecar Policy Enforcement Point (PEP) proxy for Sentinel Access Control (v2)"
 license = "Apache-2.0"
 
 [dependencies]

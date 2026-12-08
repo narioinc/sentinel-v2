@@ -22,7 +22,7 @@ use tokio::net::TcpListener;
 #[command(
     name = "sentinel-proxy",
     version,
-    about = "Optional YAML-driven Rust sidecar PEP proxy for Sentinel RBAC v3"
+    about = "Optional YAML-driven Rust sidecar PEP proxy for Sentinel Access Control (v2)"
 )]
 struct Cli {
     #[command(subcommand)]

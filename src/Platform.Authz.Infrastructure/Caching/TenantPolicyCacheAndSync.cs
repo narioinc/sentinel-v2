@@ -228,7 +228,7 @@ public sealed class TenantPolicyCache(
 public sealed class PolicySyncNotifier(
     TenantPolicyCache localCache,
     IConnectionMultiplexer? redis = null,
-    string channelPrefix = "rbac_v3:") : IPolicySyncNotifier
+    string channelPrefix = "sentinel:") : IPolicySyncNotifier
 {
     public string VersionChannel => $"{channelPrefix}active-version-changed";
     public string TenantAssignChannel => $"{channelPrefix}tenant-policy-assigned";

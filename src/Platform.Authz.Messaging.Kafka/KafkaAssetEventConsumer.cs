@@ -39,7 +39,7 @@ public sealed class KafkaAssetEventConsumer(
         }
 
         var topic = configuration["Kafka:TopicAssetEvents"] ?? "platform.entities.lifecycle.v1";
-        var groupId = configuration["Kafka:ConsumerGroupId"] ?? "rbac-v3-asset-projector";
+        var groupId = configuration["Kafka:ConsumerGroupId"] ?? "sentinel-asset-projector";
 
         var config = new ConsumerConfig
         {
