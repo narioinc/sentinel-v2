@@ -72,6 +72,17 @@ service AuthzControlPlane {
   rpc RegisterExternalAppApiKey (AppJsonRequest) returns (JsonRpcResponse);
   rpc UpdateAppApiKeyPolicy (ApiKeyScopedJsonRequest) returns (JsonRpcResponse);
   rpc RevokeAppApiKey (ApiKeyScopedRequest) returns (BoolRpcResponse);
+
+  // Governance: What-If Historical Replay, Optional 4-Eyes Approvals, Audit Hash Chain & SIEM Export
+  rpc ReplayPolicyVersion (PolicyVersionJsonRequest) returns (JsonRpcResponse);
+  rpc GetGovernanceSettings (AppScopedRequest) returns (JsonRpcResponse);
+  rpc UpdateGovernanceSettings (AppJsonRequest) returns (JsonRpcResponse);
+  rpc SubmitPolicyApproval (PolicyVersionJsonRequest) returns (JsonRpcResponse);
+  rpc ListPolicyApprovals (AppScopedRequest) returns (JsonRpcResponse);
+  rpc ApprovePolicyApproval (ApprovalDecisionRequest) returns (JsonRpcResponse);
+  rpc RejectPolicyApproval (ApprovalDecisionRequest) returns (JsonRpcResponse);
+  rpc VerifyAuditChain (AuditVerifyRequest) returns (JsonRpcResponse);
+  rpc ExportAuditTrail (AuditExportRequest) returns (AuditExportResponse);
 }
 
 // ============================================================================
@@ -82,6 +93,7 @@ service AuthzAdmin {
   rpc RegisterApp (JsonRpcRequest) returns (JsonRpcResponse);
   rpc QueryGlobalAuditTrail (AuditQueryRequest) returns (JsonRpcResponse);
   rpc GetSystemHealth (EmptyRpcRequest) returns (JsonRpcResponse);
+  rpc GetOtelDiagnostics (OtelDiagnosticsRequest) returns (JsonRpcResponse);
 }
 
 // ============================================================================
@@ -342,4 +354,34 @@ message ApiKeyScopedJsonRequest {
   string app_id = 1;
   string key_id = 2;
   string payload_json = 3;
+}
+
+message ApprovalDecisionRequest {
+  string app_id = 1;
+  string approval_id = 2;
+  string payload_json = 3;
+}
+
+message AuditVerifyRequest {
+  string app_id = 1;
+  int32 limit = 2;
+}
+
+message AuditExportRequest {
+  string app_id = 1;
+  string format = 2; // "ndjson" (default) or "csv"
+  int32 limit = 3;
+}
+
+message AuditExportResponse {
+  string content_type = 1;
+  string payload = 2;
+}
+
+message OtelDiagnosticsRequest {
+  string service = 1;
+  string search = 2;
+  string status = 3;
+  double min_duration_ms = 4;
+  int32 limit = 5;
 }

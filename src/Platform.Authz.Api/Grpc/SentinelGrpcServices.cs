@@ -212,7 +212,8 @@ public sealed class AuthzControlPlaneGrpcService(
     PolicyLifecycleService lifecycle,
     PrincipalManagementService principals,
     AppKeyManagementService keyService,
-    INaturalLanguageCedarGenerator generator) : AuthzControlPlane.AuthzControlPlaneBase
+    INaturalLanguageCedarGenerator generator,
+    PolicyGovernanceService governance) : AuthzControlPlane.AuthzControlPlaneBase
 {
     // --- Policies & Bundles ---
     public override async Task<JsonRpcResponse> ListPolicies(AppScopedRequest request, ServerCallContext context)
@@ -411,6 +412,102 @@ public sealed class AuthzControlPlaneGrpcService(
         var revoked = await keyService.RevokeKeyAsync(request.AppId, request.KeyId, context.CancellationToken);
         return new BoolRpcResponse { Success = revoked };
     }
+
+    // --- Governance: What-If Replay, Optional 4-Eyes Approvals, Audit Hash Chain & SIEM Export ---
+    public override async Task<JsonRpcResponse> ReplayPolicyVersion(PolicyVersionJsonRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "policies", "read", request.PolicyId);
+        var dto = string.IsNullOrWhiteSpace(request.PayloadJson)
+            ? new PolicyReplayRequest()
+            : GrpcJson.DeserializeRequired<PolicyReplayRequest>(request.PayloadJson);
+        return GrpcJson.ToResponse(await governance.ReplayHistoricalAuditAsync(request.AppId, request.PolicyId, request.Version, dto, context.CancellationToken));
+    }
+
+    public override async Task<JsonRpcResponse> GetGovernanceSettings(AppScopedRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "policies", "read");
+        return GrpcJson.ToResponse(await governance.GetGovernanceSettingsAsync(request.AppId, context.CancellationToken));
+    }
+
+    public override async Task<JsonRpcResponse> UpdateGovernanceSettings(AppJsonRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "policies", "activate", requirePlatformAdminForNonKeyCallers: true);
+        var dto = GrpcJson.DeserializeRequired<UpdateAppGovernanceSettingsRequest>(request.PayloadJson);
+        var actor = GrpcAuthorizationHelper.GetActorName(context, "platform-admin");
+        return GrpcJson.ToResponse(await governance.UpdateGovernanceSettingsAsync(request.AppId, dto, actor, context.CancellationToken));
+    }
+
+    public override async Task<JsonRpcResponse> SubmitPolicyApproval(PolicyVersionJsonRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "policies", "write", request.PolicyId);
+        var dto = string.IsNullOrWhiteSpace(request.PayloadJson)
+            ? new CreatePolicyApprovalRequest()
+            : GrpcJson.DeserializeRequired<CreatePolicyApprovalRequest>(request.PayloadJson);
+        var actor = GrpcAuthorizationHelper.GetActorName(context, "app-developer");
+        return GrpcJson.ToResponse(await governance.SubmitApprovalRequestAsync(request.AppId, request.PolicyId, request.Version, dto, actor, context.CancellationToken));
+    }
+
+    public override async Task<JsonRpcResponse> ListPolicyApprovals(AppScopedRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "policies", "read");
+        return GrpcJson.ToResponse(await governance.ListApprovalRequestsAsync(request.AppId, context.CancellationToken));
+    }
+
+    public override async Task<JsonRpcResponse> ApprovePolicyApproval(ApprovalDecisionRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "policies", "activate", requirePlatformAdminForNonKeyCallers: true);
+        var dto = string.IsNullOrWhiteSpace(request.PayloadJson)
+            ? new ReviewPolicyApprovalRequest()
+            : GrpcJson.DeserializeRequired<ReviewPolicyApprovalRequest>(request.PayloadJson);
+        var reviewer = GrpcAuthorizationHelper.GetActorName(context, "platform-admin");
+        try
+        {
+            return GrpcJson.ToResponse(await governance.ApproveRequestAsync(request.AppId, request.ApprovalId, reviewer, dto, context.CancellationToken));
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, ex.Message));
+        }
+    }
+
+    public override async Task<JsonRpcResponse> RejectPolicyApproval(ApprovalDecisionRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "policies", "activate", requirePlatformAdminForNonKeyCallers: true);
+        var dto = string.IsNullOrWhiteSpace(request.PayloadJson)
+            ? new ReviewPolicyApprovalRequest()
+            : GrpcJson.DeserializeRequired<ReviewPolicyApprovalRequest>(request.PayloadJson);
+        var reviewer = GrpcAuthorizationHelper.GetActorName(context, "platform-admin");
+        return GrpcJson.ToResponse(await governance.RejectRequestAsync(request.AppId, request.ApprovalId, reviewer, dto, context.CancellationToken));
+    }
+
+    public override async Task<JsonRpcResponse> VerifyAuditChain(AuditVerifyRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "audit", "read");
+        var limit = request.Limit > 0 ? request.Limit : 500;
+        var (_, verification) = await governance.BuildAndVerifyAuditChainAsync(request.AppId, limit, persistCheckpoint: true, context.CancellationToken);
+        return GrpcJson.ToResponse(verification);
+    }
+
+    public override async Task<AuditExportResponse> ExportAuditTrail(AuditExportRequest request, ServerCallContext context)
+    {
+        await GrpcAuthorizationHelper.EnsureAppPermissionAsync(context, store, request.AppId, "audit", "read");
+        var limit = request.Limit > 0 ? request.Limit : 500;
+        var (chained, _) = await governance.BuildAndVerifyAuditChainAsync(request.AppId, limit, persistCheckpoint: false, context.CancellationToken);
+        var fmt = (string.IsNullOrWhiteSpace(request.Format) ? "ndjson" : request.Format).Trim().ToLowerInvariant();
+        if (fmt == "csv")
+        {
+            return new AuditExportResponse
+            {
+                ContentType = "text/csv; charset=utf-8",
+                Payload = PolicyGovernanceService.FormatAuditAsCsv(chained)
+            };
+        }
+        return new AuditExportResponse
+        {
+            ContentType = "application/x-ndjson; charset=utf-8",
+            Payload = PolicyGovernanceService.FormatAuditAsNdjson(chained)
+        };
+    }
 }
 
 // ============================================================================
@@ -419,7 +516,8 @@ public sealed class AuthzControlPlaneGrpcService(
 public sealed class AuthzAdminGrpcService(
     PolicyLifecycleService lifecycle,
     IAuthzStore store,
-    SystemHealthService healthService) : AuthzAdmin.AuthzAdminBase
+    SystemHealthService healthService,
+    OtelDiagnosticsService otelDiagnostics) : AuthzAdmin.AuthzAdminBase
 {
     public override async Task<JsonRpcResponse> ListApps(EmptyRpcRequest request, ServerCallContext context)
     {
@@ -495,5 +593,22 @@ public sealed class AuthzAdminGrpcService(
             throw new RpcException(new Status(StatusCode.PermissionDenied, "System health telemetry is restricted to Sentinel service administrators."));
 
         return GrpcJson.ToResponse(await healthService.CollectHealthAsync(context.CancellationToken));
+    }
+
+    public override async Task<JsonRpcResponse> GetOtelDiagnostics(OtelDiagnosticsRequest request, ServerCallContext context)
+    {
+        GrpcAuthorizationHelper.EnsurePlatformAdmin(context);
+        if (context.GetHttpContext().Items[UserSessionAuthHandler.UserItemKey] is AuthenticatedUserDto)
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "OpenTelemetry diagnostics are restricted to Sentinel service administrators."));
+
+        var limit = request.Limit > 0 ? request.Limit : 100;
+        double? minDuration = request.MinDurationMs > 0 ? request.MinDurationMs : null;
+        return GrpcJson.ToResponse(await otelDiagnostics.CollectDiagnosticsAsync(
+            GrpcJson.NullIfEmpty(request.Search),
+            GrpcJson.NullIfEmpty(request.Status),
+            minDuration,
+            limit,
+            context.CancellationToken,
+            GrpcJson.NullIfEmpty(request.Service)));
     }
 }

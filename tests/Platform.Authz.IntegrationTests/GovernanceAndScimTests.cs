@@ -1,8 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Grpc.Core;
+using Grpc.Net.Client;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Platform.Authz.Contracts.Dtos;
+using Platform.Authz.Contracts.Grpc;
 using Xunit;
 
 namespace Platform.Authz.IntegrationTests;
@@ -209,5 +212,176 @@ public sealed class GovernanceAndScimTests : IClassFixture<WebApplicationFactory
 
         var delResp = await admin.DeleteAsync("/api/v1/apps/app_brand_dam/scim/v2/Users/scim-carol");
         Assert.Equal(HttpStatusCode.NoContent, delResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task GrpcGovernanceAndAdminParity_WorksEndToEnd()
+    {
+        var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        using var adminHttp = _factory.CreateClient();
+        adminHttp.DefaultRequestHeaders.Add("X-Platform-Admin-Key", _ephemeralAdminKey);
+
+        // Create a developer API key for distinct-actor 4-Eyes submission
+        var devKeyResp = await adminHttp.PostAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/api-keys",
+            new CreateAppKeyRequest(
+                Name: "grpc-gov-dev",
+                LifetimeMinutes: 60,
+                Policy: new AppKeyPolicyDto([
+                    new AppKeyPolicyStatementDto("Allow", ["policies", "audit"], ["read", "write"])
+                ])));
+        Assert.Equal(HttpStatusCode.Created, devKeyResp.StatusCode);
+        var devKey = (await devKeyResp.Content.ReadFromJsonAsync<CreateAppKeyResponse>())!;
+
+        using var channel = GrpcChannel.ForAddress(
+            _factory.Server.BaseAddress,
+            new GrpcChannelOptions { HttpHandler = _factory.Server.CreateHandler() });
+
+        var adminMeta = new Metadata { { "x-platform-admin-key", _ephemeralAdminKey } };
+        var devMeta = new Metadata { { "x-api-key", devKey.PlainTextKey } };
+
+        var cp = new AuthzControlPlane.AuthzControlPlaneClient(channel);
+        var dp = new AuthzDataPlane.AuthzDataPlaneClient(channel);
+        var adminGrpc = new AuthzAdmin.AuthzAdminClient(channel);
+
+        // 1. Seed a live decision via gRPC so audit trail & What-If replay have data
+        var can = await dp.CheckCanAsync(new DataPlaneCanRequest
+        {
+            AppId = "app_brand_dam",
+            Principal = new PrincipalInput { Type = "User", Id = "alice" },
+            Action = "View",
+            Resource = new ResourceInput { Type = "Asset", Id = "hero-banner-q4" }
+        }, adminMeta);
+        Assert.True(can.Allowed);
+
+        // 2. GetGovernanceSettings + UpdateGovernanceSettings (enable 4-Eyes)
+        var initialSettings = JsonSerializer.Deserialize<AppGovernanceSettingsDto>(
+            (await cp.GetGovernanceSettingsAsync(new AppScopedRequest { AppId = "app_brand_dam" }, devMeta)).PayloadJson,
+            jsonOpts)!;
+        Assert.False(initialSettings.RequireFourEyesApproval);
+
+        // Non-admin developer key without policies:activate must be denied
+        var deniedEx = await Assert.ThrowsAsync<RpcException>(async () =>
+            await cp.UpdateGovernanceSettingsAsync(new AppJsonRequest
+            {
+                AppId = "app_brand_dam",
+                PayloadJson = JsonSerializer.Serialize(new UpdateAppGovernanceSettingsRequest(true), jsonOpts)
+            }, devMeta));
+        Assert.Equal(StatusCode.PermissionDenied, deniedEx.StatusCode);
+
+        var enabledSettings = JsonSerializer.Deserialize<AppGovernanceSettingsDto>(
+            (await cp.UpdateGovernanceSettingsAsync(new AppJsonRequest
+            {
+                AppId = "app_brand_dam",
+                PayloadJson = JsonSerializer.Serialize(new UpdateAppGovernanceSettingsRequest(true), jsonOpts)
+            }, adminMeta)).PayloadJson,
+            jsonOpts)!;
+        Assert.True(enabledSettings.RequireFourEyesApproval);
+
+        // 3. Publish draft v2 via gRPC and run What-If ReplayPolicyVersion
+        var v1 = JsonSerializer.Deserialize<PolicyVersionDetailDto>(
+            (await cp.GetPolicyVersionAsync(new PolicyVersionRequest { AppId = "app_brand_dam", PolicyId = "default", Version = 1 }, devMeta)).PayloadJson,
+            jsonOpts)!;
+
+        var published = JsonSerializer.Deserialize<PublishedPolicyBundleResponse>(
+            (await cp.PublishPolicyBundleAsync(new PolicyScopedJsonRequest
+            {
+                AppId = "app_brand_dam",
+                PolicyId = "default",
+                PayloadJson = JsonSerializer.Serialize(new PublishPolicyBundleRequest(
+                    v1.Schema,
+                    v1.Policies + "\n// gRPC parity draft\n",
+                    "gRPC parity draft"), jsonOpts)
+            }, devMeta)).PayloadJson,
+            jsonOpts)!;
+
+        var replay = JsonSerializer.Deserialize<PolicyReplayResultDto>(
+            (await cp.ReplayPolicyVersionAsync(new PolicyVersionJsonRequest
+            {
+                AppId = "app_brand_dam",
+                PolicyId = "default",
+                Version = published.AssignedVersion,
+                PayloadJson = JsonSerializer.Serialize(new PolicyReplayRequest(SampleSize: 50), jsonOpts)
+            }, devMeta)).PayloadJson,
+            jsonOpts)!;
+        Assert.Equal(published.AssignedVersion, replay.CandidateVersion);
+        Assert.True(replay.TotalEvaluated >= 1);
+
+        // 4. SubmitPolicyApproval (dev key) -> ListPolicyApprovals -> ApprovePolicyApproval (admin)
+        var approval1 = JsonSerializer.Deserialize<PolicyApprovalRequestDto>(
+            (await cp.SubmitPolicyApprovalAsync(new PolicyVersionJsonRequest
+            {
+                AppId = "app_brand_dam",
+                PolicyId = "default",
+                Version = published.AssignedVersion,
+                PayloadJson = JsonSerializer.Serialize(new CreatePolicyApprovalRequest("gRPC approval test"), jsonOpts)
+            }, devMeta)).PayloadJson,
+            jsonOpts)!;
+        Assert.Equal("Pending", approval1.Status);
+
+        var approvalsList = JsonSerializer.Deserialize<List<PolicyApprovalRequestDto>>(
+            (await cp.ListPolicyApprovalsAsync(new AppScopedRequest { AppId = "app_brand_dam" }, devMeta)).PayloadJson,
+            jsonOpts)!;
+        Assert.Contains(approvalsList, a => a.ApprovalId == approval1.ApprovalId);
+
+        var approved = JsonSerializer.Deserialize<PolicyApprovalRequestDto>(
+            (await cp.ApprovePolicyApprovalAsync(new ApprovalDecisionRequest
+            {
+                AppId = "app_brand_dam",
+                ApprovalId = approval1.ApprovalId,
+                PayloadJson = JsonSerializer.Serialize(new ReviewPolicyApprovalRequest("LGTM via gRPC"), jsonOpts)
+            }, adminMeta)).PayloadJson,
+            jsonOpts)!;
+        Assert.Equal("Approved", approved.Status);
+
+        // 5. Submit second request and RejectPolicyApproval
+        var approval2 = JsonSerializer.Deserialize<PolicyApprovalRequestDto>(
+            (await cp.SubmitPolicyApprovalAsync(new PolicyVersionJsonRequest
+            {
+                AppId = "app_brand_dam",
+                PolicyId = "default",
+                Version = published.AssignedVersion,
+                PayloadJson = JsonSerializer.Serialize(new CreatePolicyApprovalRequest("Second request to reject"), jsonOpts)
+            }, devMeta)).PayloadJson,
+            jsonOpts)!;
+
+        var rejected = JsonSerializer.Deserialize<PolicyApprovalRequestDto>(
+            (await cp.RejectPolicyApprovalAsync(new ApprovalDecisionRequest
+            {
+                AppId = "app_brand_dam",
+                ApprovalId = approval2.ApprovalId,
+                PayloadJson = JsonSerializer.Serialize(new ReviewPolicyApprovalRequest("Rejected via gRPC"), jsonOpts)
+            }, adminMeta)).PayloadJson,
+            jsonOpts)!;
+        Assert.Equal("Rejected", rejected.Status);
+
+        // 6. VerifyAuditChain & ExportAuditTrail (NDJSON + CSV)
+        var verify = JsonSerializer.Deserialize<AuditChainVerificationDto>(
+            (await cp.VerifyAuditChainAsync(new AuditVerifyRequest { AppId = "app_brand_dam", Limit = 100 }, devMeta)).PayloadJson,
+            jsonOpts)!;
+        Assert.True(verify.Verified);
+        Assert.True(verify.CheckpointMatched);
+        Assert.Equal(64, verify.ChainRootHash.Length);
+
+        var ndjsonExport = await cp.ExportAuditTrailAsync(
+            new AuditExportRequest { AppId = "app_brand_dam", Format = "ndjson", Limit = 50 }, devMeta);
+        Assert.StartsWith("application/x-ndjson", ndjsonExport.ContentType);
+        Assert.Contains("recordHash", ndjsonExport.Payload);
+
+        var csvExport = await cp.ExportAuditTrailAsync(
+            new AuditExportRequest { AppId = "app_brand_dam", Format = "csv", Limit = 50 }, devMeta);
+        Assert.StartsWith("text/csv", csvExport.ContentType);
+        Assert.StartsWith("eventId,timestampUtc,appId,", csvExport.Payload);
+
+        // 7. AuthzAdmin.GetOtelDiagnostics
+        var otel = await adminGrpc.GetOtelDiagnosticsAsync(new OtelDiagnosticsRequest { Limit = 10 }, adminMeta);
+        Assert.False(string.IsNullOrWhiteSpace(otel.PayloadJson));
+
+        // Reset 4-Eyes toggle back to default off
+        await cp.UpdateGovernanceSettingsAsync(new AppJsonRequest
+        {
+            AppId = "app_brand_dam",
+            PayloadJson = JsonSerializer.Serialize(new UpdateAppGovernanceSettingsRequest(false), jsonOpts)
+        }, adminMeta);
     }
 }

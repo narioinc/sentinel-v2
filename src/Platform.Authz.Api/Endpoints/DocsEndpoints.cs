@@ -34,7 +34,7 @@ public static class DocsEndpoints
             protoDownloadUrl = "/grpc-docs/authz.proto",
             restSwaggerUrl = "/swagger",
             restOpenApiUrl = "/openapi/v1.json",
-            totalParityOperations = 34,
+            totalParityOperations = 44,
             authMetadataHeaders = new[] { "x-api-key", "authorization", "x-platform-admin-key", "x-app-id", "x-oauth-client-id" }
         }))
         .AllowAnonymous()
