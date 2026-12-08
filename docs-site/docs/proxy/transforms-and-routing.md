@@ -142,6 +142,26 @@ sentinel:
     max_entries: 10000
 ```
 
+### Opt-In OpenTelemetry Distributed Tracing (OTLP + Jaeger)
+Tracing is **zero-cost when disabled** (`telemetry.otel.enabled: false` by default). When enabled, `sentinel-proxy` exports OTLP gRPC spans to Jaeger and propagates W3C `traceparent` headers into both Sentinel PDP and your upstream application so a single distributed trace spans the entire request lifecycle:
+
+```yaml
+telemetry:
+  otel:
+    enabled: true
+    service_name: "sentinel-proxy"
+    otlp_endpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger-otlp:4317}"
+  prometheus:
+    enabled: true
+```
+
+Critical spans emitted by `sentinel-proxy`:
+- `sentinel.proxy.request` — Root HTTP span (`http.request.method`, `url.path`, `sentinel.route`, `sentinel.decision`, `http.response.status_code`). Joins any incoming W3C `traceparent`.
+- `sentinel.proxy.extract` — YAML route extraction & body parsing (`sentinel.requires_body`, `sentinel.app_id`, `sentinel.principal.id`, `sentinel.action`, `sentinel.resource.type`, `sentinel.resource.id`).
+- `sentinel.proxy.jwt_verify` — Child span emitted when verifying JWT/JWKS tokens (`sentinel.jwt.verifier`, `sentinel.jwt.verify_signature`).
+- `sentinel.proxy.pdp_check` — Sentinel PDP gRPC/HTTP round-trip (`sentinel.transport`, `sentinel.decision.allowed`, `sentinel.decision.cached`, `sentinel.policy_version`, `sentinel.pdp.duration_ms`). Correlates directly with `sentinel-pdp-api`'s `sentinel.pdp.check_can` and `sentinel.pip.hydrate_slice` spans.
+- `sentinel.proxy.upstream_forward` — Downstream reverse-proxy call (`upstream.url`, `http.response.status_code`). Omitted on `DENY`, visually confirming the downstream app was never called.
+
 :::warning Cedar Schema Validation & `context`
 Sentinel validates authorization requests against your application's active Cedar schema. **Only extract `context:` keys that are declared in your Cedar schema's `action ... appliesTo { context: { ... } }` block.** Sending undeclared context attributes causes Cedar schema validation to deny the request.
 :::

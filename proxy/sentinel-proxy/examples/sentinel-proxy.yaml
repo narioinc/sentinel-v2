@@ -130,5 +130,9 @@ routes:
     authz: deny
 
 telemetry:
+  otel:
+    enabled: false                      # Opt-in OTLP gRPC export to Jaeger (:4317)
+    service_name: "sentinel-proxy"
+    otlp_endpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger-otlp:4317}"
   prometheus:
     enabled: true

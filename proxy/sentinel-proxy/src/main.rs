@@ -8,12 +8,11 @@ use sentinel_proxy::extractor::{ExtractionEngine, IncomingRequestContext};
 use sentinel_proxy::pdp::build_pdp_client;
 use sentinel_proxy::proxy::{run_admin_server, run_proxy_server, ProxyState};
 use sentinel_proxy::routing::RouteMatcher;
-use sentinel_proxy::telemetry::ProxyMetrics;
+use sentinel_proxy::telemetry::{init_telemetry, ProxyMetrics};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
 #[command(
@@ -67,21 +66,17 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
     let cli = Cli::parse();
 
     match cli.command {
         Commands::Schema => {
+            let _guard = init_telemetry(None)?;
             let schema = schema_for!(ProxyConfig);
             println!("{}", serde_json::to_string_pretty(&schema)?);
             Ok(())
         }
         Commands::Validate { config } => {
+            let _guard = init_telemetry(None)?;
             let cfg = load_config(&config)?;
             RouteMatcher::compile(&cfg.routes)?;
             println!(
@@ -101,6 +96,7 @@ async fn main() -> Result<()> {
             body,
             client_ip,
         } => {
+            let _guard = init_telemetry(None)?;
             let cfg = load_config(&config)?;
             let router = RouteMatcher::compile(&cfg.routes)?;
             let jwt_registry = Arc::new(JwtVerifierRegistry::new(&cfg.jwt_verifiers)?);
@@ -145,6 +141,7 @@ async fn main() -> Result<()> {
         }
         Commands::Serve { config } => {
             let cfg = load_config(&config)?;
+            let _telemetry_guard = init_telemetry(Some(&cfg.telemetry.otel))?;
             let metrics = Arc::new(ProxyMetrics::default());
             let pdp = build_pdp_client(&cfg.sentinel, metrics.clone()).await?;
             let listen_addr = cfg.server.listen_addr.clone();

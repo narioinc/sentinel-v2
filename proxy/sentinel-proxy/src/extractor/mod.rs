@@ -730,7 +730,18 @@ impl ExtractionEngine {
             return Ok(None);
         };
 
-        match verifier.verify_and_decode(&raw_token).await {
+        let verify_span = tracing::info_span!(
+            "sentinel.proxy.jwt_verify",
+            "sentinel.jwt.verifier" = %verifier_name,
+            "sentinel.jwt.verify_signature" = verifier.config.verify_signature,
+        );
+        let verify_res = tracing::Instrument::instrument(
+            verifier.verify_and_decode(&raw_token),
+            verify_span,
+        )
+        .await;
+
+        match verify_res {
             Ok(claims) => {
                 req.jwt_cache
                     .insert(verifier_name.to_string(), Ok(Some(claims.clone())));

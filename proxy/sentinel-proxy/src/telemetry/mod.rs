@@ -1,5 +1,136 @@
+use crate::config::model::OtelConfig;
+use anyhow::{Context, Result};
+use http::HeaderMap;
+use opentelemetry::propagation::{Extractor, Injector};
+use opentelemetry::trace::TracerProvider as _;
+use opentelemetry::{global, KeyValue};
+use opentelemetry_otlp::WithExportConfig;
+use opentelemetry_sdk::propagation::TraceContextPropagator;
+use opentelemetry_sdk::trace::TracerProvider;
+use opentelemetry_sdk::{runtime, Resource};
 use rand::RngCore;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::EnvFilter;
+
+/// Drop guard that flushes pending OTLP spans on graceful shutdown.
+pub struct TelemetryGuard {
+    provider: Option<TracerProvider>,
+}
+
+impl Drop for TelemetryGuard {
+    fn drop(&mut self) {
+        if let Some(provider) = self.provider.take() {
+            let _ = provider.shutdown();
+        }
+    }
+}
+
+/// Initialize structured tracing and opt-in OpenTelemetry OTLP gRPC span export.
+/// When `otel.enabled == false` (the default), zero OTel exporter overhead is incurred.
+pub fn init_telemetry(otel: Option<&OtelConfig>) -> Result<TelemetryGuard> {
+    global::set_text_map_propagator(TraceContextPropagator::new());
+
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let fmt_layer = tracing_subscriber::fmt::layer();
+
+    if let Some(cfg) = otel {
+        if cfg.enabled {
+            let endpoint = cfg
+                .otlp_endpoint
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("http://127.0.0.1:4317");
+
+            let exporter = opentelemetry_otlp::SpanExporter::builder()
+                .with_tonic()
+                .with_endpoint(endpoint)
+                .build()
+                .with_context(|| {
+                    format!("Failed to build OTLP gRPC span exporter for '{endpoint}'")
+                })?;
+
+            let resource = Resource::new(vec![
+                KeyValue::new("service.name", cfg.service_name.clone()),
+                KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
+            ]);
+
+            let provider = TracerProvider::builder()
+                .with_batch_exporter(exporter, runtime::Tokio)
+                .with_resource(resource)
+                .build();
+
+            let tracer = provider.tracer(cfg.service_name.clone());
+            global::set_tracer_provider(provider.clone());
+
+            let otel_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+            let _ = tracing_subscriber::registry()
+                .with(env_filter)
+                .with(fmt_layer)
+                .with(otel_layer)
+                .try_init();
+
+            tracing::info!(
+                service_name = %cfg.service_name,
+                otlp_endpoint = %endpoint,
+                "OpenTelemetry OTLP tracing enabled"
+            );
+
+            return Ok(TelemetryGuard {
+                provider: Some(provider),
+            });
+        }
+    }
+
+    let _ = tracing_subscriber::registry()
+        .with(env_filter)
+        .with(fmt_layer)
+        .try_init();
+
+    Ok(TelemetryGuard { provider: None })
+}
+
+struct HeaderMapExtractor<'a>(&'a HeaderMap);
+
+impl<'a> Extractor for HeaderMapExtractor<'a> {
+    fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).and_then(|v| v.to_str().ok())
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        self.0.keys().map(|k| k.as_str()).collect()
+    }
+}
+
+struct MapInjector<'a>(&'a mut HashMap<String, String>);
+
+impl<'a> Injector for MapInjector<'a> {
+    fn set(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_ascii_lowercase(), value);
+    }
+}
+
+/// Extract incoming W3C `traceparent`/`tracestate` into an OpenTelemetry Context
+/// so `sentinel.proxy.request` joins any upstream distributed trace.
+pub fn extract_parent_context(headers: &HeaderMap) -> opentelemetry::Context {
+    global::get_text_map_propagator(|prop| prop.extract(&HeaderMapExtractor(headers)))
+}
+
+/// Return the W3C `traceparent` for the currently active `tracing::Span` if OpenTelemetry
+/// is enabled, otherwise fall back to `fallback` (generated/preserved W3C traceparent).
+pub fn current_span_traceparent(fallback: &str) -> String {
+    let cx = tracing::Span::current().context();
+    let mut carrier = HashMap::new();
+    global::get_text_map_propagator(|prop| prop.inject_context(&cx, &mut MapInjector(&mut carrier)));
+    carrier
+        .remove("traceparent")
+        .filter(|tp| tp.len() >= 55 && !tp.starts_with("00-00000000000000000000000000000000-"))
+        .unwrap_or_else(|| fallback.to_string())
+}
 
 #[derive(Default)]
 pub struct ProxyMetrics {

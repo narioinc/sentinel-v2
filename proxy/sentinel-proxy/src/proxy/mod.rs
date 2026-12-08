@@ -4,7 +4,9 @@ use crate::extractor::jwt::JwtVerifierRegistry;
 use crate::extractor::{AuthzPlan, ExtractionEngine, IncomingRequestContext};
 use crate::pdp::{PdpClient, PdpDecision};
 use crate::routing::RouteMatcher;
-use crate::telemetry::{ensure_traceparent, ProxyMetrics};
+use crate::telemetry::{
+    current_span_traceparent, ensure_traceparent, extract_parent_context, ProxyMetrics,
+};
 use anyhow::Result;
 use bytes::Bytes;
 use http::header::{HeaderName, HeaderValue};
@@ -24,7 +26,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, info_span, warn, Instrument};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 pub type ProxyBody = BoxBody<Bytes, hyper::Error>;
 
@@ -177,6 +180,32 @@ pub async fn handle_request(
     req: Request<Incoming>,
     remote_addr: SocketAddr,
 ) -> Response<ProxyBody> {
+    let method_str = req.method().as_str().to_string();
+    let path_str = req.uri().path().to_string();
+    let parent_cx = extract_parent_context(req.headers());
+
+    let root_span = info_span!(
+        "sentinel.proxy.request",
+        "http.request.method" = %method_str,
+        "url.path" = %path_str,
+        "sentinel.route" = tracing::field::Empty,
+        "sentinel.decision" = tracing::field::Empty,
+        "http.response.status_code" = tracing::field::Empty,
+    );
+    root_span.set_parent(parent_cx);
+
+    let resp = handle_request_inner(state, req, remote_addr)
+        .instrument(root_span.clone())
+        .await;
+    root_span.record("http.response.status_code", resp.status().as_u16() as i64);
+    resp
+}
+
+async fn handle_request_inner(
+    state: Arc<ProxyState>,
+    req: Request<Incoming>,
+    remote_addr: SocketAddr,
+) -> Response<ProxyBody> {
     state.metrics.inc_total();
 
     let method = req.method().clone();
@@ -229,25 +258,28 @@ pub async fn handle_request(
 
     let route = &state.config.routes[matched.route_index];
     let needs_body = state.route_needs_body[matched.route_index];
+    tracing::Span::current().record("sentinel.route", route.name.as_str());
 
     // Fast path for Bypass / Deny
     match route.authz {
         RouteAuthzMode::Bypass => {
             state.metrics.inc_bypassed();
+            tracing::Span::current().record("sentinel.decision", "bypass");
             let (mut parts, body) = req.into_parts();
             sanitize_headers(&mut parts.headers, &state.effective_strip_headers);
-            inject_traceparent(&mut parts.headers, &traceparent);
             return forward_to_upstream(
                 &state,
                 parts.method,
                 &path_and_query,
                 parts.headers,
                 body.boxed(),
+                &traceparent,
             )
             .await;
         }
         RouteAuthzMode::Deny => {
             state.metrics.inc_denied();
+            tracing::Span::current().record("sentinel.decision", "deny");
             return problem_response(
                 StatusCode::FORBIDDEN,
                 "Forbidden",
@@ -320,72 +352,143 @@ pub async fn handle_request(
         (None, body.boxed())
     };
 
-    // 3. Extract principal, action, resource, tenant, context
-    let mut req_ctx = IncomingRequestContext::new(
-        method.as_str().to_string(),
-        path.clone(),
-        query.as_deref(),
-        host,
-        client_ip,
-        matched.path_params,
-        header_map,
-        body_bytes,
+    // 3. Extract principal, action, resource, tenant, context (instrumented span)
+    let extract_span = info_span!(
+        "sentinel.proxy.extract",
+        "sentinel.route" = %route.name,
+        "sentinel.requires_body" = needs_body,
+        "sentinel.app_id" = tracing::field::Empty,
+        "sentinel.principal.id" = tracing::field::Empty,
+        "sentinel.action" = tracing::field::Empty,
+        "sentinel.resource.type" = tracing::field::Empty,
+        "sentinel.resource.id" = tracing::field::Empty,
+        "sentinel.plan_type" = tracing::field::Empty,
     );
 
-    let plan = match state
-        .extractor
-        .build_plan(&state.config, route, &mut req_ctx)
-        .await
-    {
-        Ok(p) => p,
-        Err(err) => {
-            state.metrics.inc_extraction_error();
-            let status =
-                StatusCode::from_u16(err.status_code()).unwrap_or(StatusCode::FORBIDDEN);
-            warn!(route = %route.name, status = %status, error = %err, "Authorization extraction failed");
-            return problem_response(status, "Authorization Extraction Failed", &err.to_string());
+    let plan = {
+        let mut req_ctx = IncomingRequestContext::new(
+            method.as_str().to_string(),
+            path.clone(),
+            query.as_deref(),
+            host,
+            client_ip,
+            matched.path_params,
+            header_map,
+            body_bytes,
+        );
+        match state
+            .extractor
+            .build_plan(&state.config, route, &mut req_ctx)
+            .instrument(extract_span.clone())
+            .await
+        {
+            Ok(p) => {
+                match &p {
+                    AuthzPlan::Single(i) => {
+                        extract_span.record("sentinel.plan_type", "single");
+                        extract_span.record("sentinel.app_id", i.app_id.as_str());
+                        extract_span.record("sentinel.principal.id", i.principal.id.as_str());
+                        extract_span.record("sentinel.action", i.action.as_str());
+                        extract_span.record("sentinel.resource.type", i.resource.entity_type.as_str());
+                        extract_span.record("sentinel.resource.id", i.resource.id.as_str());
+                    }
+                    AuthzPlan::Batch(i) => {
+                        extract_span.record("sentinel.plan_type", "batch");
+                        extract_span.record("sentinel.app_id", i.app_id.as_str());
+                        extract_span.record("sentinel.principal.id", i.principal.id.as_str());
+                    }
+                    AuthzPlan::Bypass => {
+                        extract_span.record("sentinel.plan_type", "bypass");
+                    }
+                    AuthzPlan::Deny { .. } => {
+                        extract_span.record("sentinel.plan_type", "deny");
+                    }
+                }
+                p
+            }
+            Err(err) => {
+                state.metrics.inc_extraction_error();
+                tracing::Span::current().record("sentinel.decision", "extraction_error");
+                let status =
+                    StatusCode::from_u16(err.status_code()).unwrap_or(StatusCode::FORBIDDEN);
+                warn!(route = %route.name, status = %status, error = %err, "Authorization extraction failed");
+                return problem_response(status, "Authorization Extraction Failed", &err.to_string());
+            }
         }
     };
 
-    // 4. Call Sentinel PDP
+    // 4. Call Sentinel PDP (instrumented child span — propagates its own traceparent to PDP!)
     let pdp_start = Instant::now();
+    let pdp_span = info_span!(
+        "sentinel.proxy.pdp_check",
+        "sentinel.transport" = ?state.config.sentinel.transport,
+        "sentinel.pdp.endpoint" = %state.config.sentinel.endpoint,
+        "sentinel.decision.allowed" = tracing::field::Empty,
+        "sentinel.decision.cached" = tracing::field::Empty,
+        "sentinel.policy_version" = tracing::field::Empty,
+        "sentinel.pdp.duration_ms" = tracing::field::Empty,
+    );
     let (decision_res, principal_id_opt, tenant_id_opt) = match &plan {
         AuthzPlan::Bypass => {
             state.metrics.inc_bypassed();
+            tracing::Span::current().record("sentinel.decision", "bypass");
             sanitize_headers(&mut parts.headers, &state.effective_strip_headers);
-            inject_traceparent(&mut parts.headers, &traceparent);
             return forward_to_upstream(
                 &state,
                 parts.method,
                 &path_and_query,
                 parts.headers,
                 upstream_body,
+                &traceparent,
             )
             .await;
         }
         AuthzPlan::Deny { reason } => {
             state.metrics.inc_denied();
+            tracing::Span::current().record("sentinel.decision", "deny");
             return problem_response(StatusCode::FORBIDDEN, "Forbidden", reason);
         }
-        AuthzPlan::Single(input) => (
-            state.pdp.check_can(input, Some(&traceparent)).await,
-            Some(input.principal.id.clone()),
-            input.tenant_id.clone(),
-        ),
-        AuthzPlan::Batch(input) => (
-            state.pdp.check_can_batch(input, Some(&traceparent)).await,
-            Some(input.principal.id.clone()),
-            input.tenant_id.clone(),
-        ),
+        AuthzPlan::Single(input) => {
+            let res = async {
+                let tp = current_span_traceparent(&traceparent);
+                state.pdp.check_can(input, Some(&tp)).await
+            }
+            .instrument(pdp_span.clone())
+            .await;
+            (
+                res,
+                Some(input.principal.id.clone()),
+                input.tenant_id.clone(),
+            )
+        }
+        AuthzPlan::Batch(input) => {
+            let res = async {
+                let tp = current_span_traceparent(&traceparent);
+                state.pdp.check_can_batch(input, Some(&tp)).await
+            }
+            .instrument(pdp_span.clone())
+            .await;
+            (
+                res,
+                Some(input.principal.id.clone()),
+                input.tenant_id.clone(),
+            )
+        }
     };
-    state
-        .metrics
-        .observe_pdp_duration_us(pdp_start.elapsed().as_micros() as u64);
+    let pdp_elapsed_us = pdp_start.elapsed().as_micros() as u64;
+    state.metrics.observe_pdp_duration_us(pdp_elapsed_us);
+    pdp_span.record("sentinel.pdp.duration_ms", pdp_elapsed_us as f64 / 1000.0);
 
     let decision = match decision_res {
-        Ok(d) => d,
+        Ok(d) => {
+            pdp_span.record("sentinel.decision.allowed", d.allowed);
+            pdp_span.record("sentinel.decision.cached", d.cached);
+            pdp_span.record("sentinel.policy_version", d.policy_version);
+            d
+        }
         Err(err) => {
             state.metrics.inc_pdp_error();
+            tracing::Span::current().record("sentinel.decision", "pdp_error");
             error!(route = %route.name, error = %err, "Sentinel PDP call failed");
             match state.config.sentinel.on_pdp_error {
                 OnPdpError::Deny => {
@@ -426,6 +529,7 @@ pub async fn handle_request(
         "shadow-deny"
     } else {
         state.metrics.inc_denied();
+        tracing::Span::current().record("sentinel.decision", "deny");
         debug!(
             route = %route.name,
             method = %method,
@@ -439,10 +543,10 @@ pub async fn handle_request(
             "Access denied by Sentinel authorization policy",
         );
     };
+    tracing::Span::current().record("sentinel.decision", decision_label);
 
     // 6. Sanitize & inject headers, then forward to upstream app
     sanitize_headers(&mut parts.headers, &state.effective_strip_headers);
-    inject_traceparent(&mut parts.headers, &traceparent);
     inject_sentinel_headers(
         &mut parts.headers,
         &state.config.upstream.inject_headers,
@@ -458,6 +562,7 @@ pub async fn handle_request(
         &path_and_query,
         parts.headers,
         upstream_body,
+        &traceparent,
     )
     .await
 }
@@ -468,86 +573,105 @@ async fn forward_to_upstream(
     path_and_query: &str,
     mut headers: HeaderMap,
     body: ProxyBody,
+    fallback_traceparent: &str,
 ) -> Response<ProxyBody> {
     let target_url = format!("{}{}", state.upstream_base, path_and_query);
-    let uri: Uri = match target_url.parse() {
-        Ok(u) => u,
-        Err(e) => {
-            state.metrics.inc_upstream_error();
-            error!(target = %target_url, error = %e, "Invalid upstream URI");
-            return problem_response(
-                StatusCode::BAD_GATEWAY,
-                "Bad Gateway",
-                "Failed to construct upstream URL",
-            );
-        }
-    };
+    let forward_span = info_span!(
+        "sentinel.proxy.upstream_forward",
+        "http.request.method" = %method,
+        "upstream.url" = %target_url,
+        "http.response.status_code" = tracing::field::Empty,
+    );
 
-    // Remove RFC 9110 §7.6.1 dynamic Connection-nominated hop-by-hop headers first
-    let nominated: Vec<HeaderName> = headers
-        .get_all(http::header::CONNECTION)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|s| s.split(','))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .filter_map(|name| HeaderName::from_bytes(name.as_bytes()).ok())
-        .collect();
-    for h in nominated {
-        headers.remove(h);
+    async {
+        let tp = current_span_traceparent(fallback_traceparent);
+        inject_traceparent(&mut headers, &tp);
+
+        let uri: Uri = match target_url.parse() {
+            Ok(u) => u,
+            Err(e) => {
+                state.metrics.inc_upstream_error();
+                error!(target = %target_url, error = %e, "Invalid upstream URI");
+                return problem_response(
+                    StatusCode::BAD_GATEWAY,
+                    "Bad Gateway",
+                    "Failed to construct upstream URL",
+                );
+            }
+        };
+
+        // Remove RFC 9110 §7.6.1 dynamic Connection-nominated hop-by-hop headers first
+        let nominated: Vec<HeaderName> = headers
+            .get_all(http::header::CONNECTION)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|s| s.split(','))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .filter_map(|name| HeaderName::from_bytes(name.as_bytes()).ok())
+            .collect();
+        for h in nominated {
+            headers.remove(h);
+        }
+
+        // Remove static hop-by-hop headers before forwarding
+        headers.remove("connection");
+        headers.remove("keep-alive");
+        headers.remove("proxy-authenticate");
+        headers.remove("proxy-authorization");
+        headers.remove("te");
+        headers.remove("trailer");
+        headers.remove("transfer-encoding");
+        headers.remove("upgrade");
+        headers.remove("host");
+
+        let mut req_builder = Request::builder().method(method).uri(uri);
+        if let Some(hdrs) = req_builder.headers_mut() {
+            *hdrs = headers;
+        }
+
+        let upstream_req = match req_builder.body(body) {
+            Ok(r) => r,
+            Err(e) => {
+                state.metrics.inc_upstream_error();
+                error!(error = %e, "Failed to build upstream request");
+                return problem_response(
+                    StatusCode::BAD_GATEWAY,
+                    "Bad Gateway",
+                    "Failed to build upstream request",
+                );
+            }
+        };
+
+        let timeout = Duration::from_millis(state.config.server.request_timeout_ms);
+        match tokio::time::timeout(timeout, state.upstream_client.request(upstream_req)).await {
+            Ok(Ok(resp)) => {
+                tracing::Span::current()
+                    .record("http.response.status_code", resp.status().as_u16() as i64);
+                resp.map(|b| b.boxed())
+            }
+            Ok(Err(e)) => {
+                state.metrics.inc_upstream_error();
+                error!(target = %target_url, error = %e, "Upstream request failed");
+                problem_response(
+                    StatusCode::BAD_GATEWAY,
+                    "Bad Gateway",
+                    "Upstream application is unreachable",
+                )
+            }
+            Err(_) => {
+                state.metrics.inc_upstream_error();
+                error!(target = %target_url, timeout_ms = state.config.server.request_timeout_ms, "Upstream request timed out");
+                problem_response(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "Gateway Timeout",
+                    "Upstream application timed out",
+                )
+            }
+        }
     }
-
-    // Remove static hop-by-hop headers before forwarding
-    headers.remove("connection");
-    headers.remove("keep-alive");
-    headers.remove("proxy-authenticate");
-    headers.remove("proxy-authorization");
-    headers.remove("te");
-    headers.remove("trailer");
-    headers.remove("transfer-encoding");
-    headers.remove("upgrade");
-    headers.remove("host");
-
-    let mut req_builder = Request::builder().method(method).uri(uri);
-    if let Some(hdrs) = req_builder.headers_mut() {
-        *hdrs = headers;
-    }
-
-    let upstream_req = match req_builder.body(body) {
-        Ok(r) => r,
-        Err(e) => {
-            state.metrics.inc_upstream_error();
-            error!(error = %e, "Failed to build upstream request");
-            return problem_response(
-                StatusCode::BAD_GATEWAY,
-                "Bad Gateway",
-                "Failed to build upstream request",
-            );
-        }
-    };
-
-    let timeout = Duration::from_millis(state.config.server.request_timeout_ms);
-    match tokio::time::timeout(timeout, state.upstream_client.request(upstream_req)).await {
-        Ok(Ok(resp)) => resp.map(|b| b.boxed()),
-        Ok(Err(e)) => {
-            state.metrics.inc_upstream_error();
-            error!(target = %target_url, error = %e, "Upstream request failed");
-            problem_response(
-                StatusCode::BAD_GATEWAY,
-                "Bad Gateway",
-                "Upstream application is unreachable",
-            )
-        }
-        Err(_) => {
-            state.metrics.inc_upstream_error();
-            error!(target = %target_url, timeout_ms = state.config.server.request_timeout_ms, "Upstream request timed out");
-            problem_response(
-                StatusCode::GATEWAY_TIMEOUT,
-                "Gateway Timeout",
-                "Upstream application timed out",
-            )
-        }
-    }
+    .instrument(forward_span)
+    .await
 }
 
 /// Reject raw request paths that could trigger proxy-vs-upstream path normalization mismatches:
