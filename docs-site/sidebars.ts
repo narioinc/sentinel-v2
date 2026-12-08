@@ -38,6 +38,7 @@ const sidebars: SidebarsConfig = {
       collapsed: false,
       items: [
         'administrators/architecture-and-clustering',
+        'administrators/scaling-and-sizing',
         'administrators/kubernetes-helm-byoi',
         'administrators/docker-compose-cluster',
         {

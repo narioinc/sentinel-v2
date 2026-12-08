@@ -52,4 +52,4 @@ flowchart LR
 | **Zero-Code API Protection** | [Sidecar Proxy Overview](./proxy/overview) · [Docker Compose Quickstart](./proxy/getting-started-docker-compose) |
 | **Architects & Policy Authors** | [Industry Policy Blueprints](./examples/overview) · [4-Level Hierarchical Org Example](./examples/hierarchical-org-example) |
 | **Portal & Console Users** | [Admin & Developer Console Guide](./console/overview-and-onboarding) |
-| **Platform & Cloud Admins** | [Clustered Architecture](./administrators/architecture-and-clustering) · [Kubernetes Helm (BYOI)](./administrators/kubernetes-helm-byoi) |
+| **Platform & Cloud Admins** | [Clustered Architecture](./administrators/architecture-and-clustering) · [Scaling & Capacity Sizing](./administrators/scaling-and-sizing) · [Kubernetes Helm (BYOI)](./administrators/kubernetes-helm-byoi) |
