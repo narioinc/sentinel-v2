@@ -1,7 +1,7 @@
 ---
 id: extensible-auth-and-byok
-title: "9. Extensible AuthN/AuthZ Hooks, BYOK Keys & Pluggable Secret Storage"
-sidebar_label: "9. Extensible AuthN/AuthZ & BYOK"
+title: "Extensible AuthN/AuthZ Hooks, BYOK Keys & Pluggable Secret Storage"
+sidebar_label: "Extensible AuthN/AuthZ & BYOK"
 slug: /developers/extensible-auth-and-byok
 ---
 

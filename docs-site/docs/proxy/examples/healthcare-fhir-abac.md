@@ -1,7 +1,7 @@
 ---
 id: healthcare-fhir-abac
 title: "Use Case 2: Healthcare EHR Patient Records API (ABAC + Shadow Rollout)"
-sidebar_label: "2. Healthcare EHR (ABAC)"
+sidebar_label: "Healthcare EHR (ABAC)"
 ---
 
 # Use Case 2: Healthcare EHR Patient Records API (ABAC + Shadow Rollout)

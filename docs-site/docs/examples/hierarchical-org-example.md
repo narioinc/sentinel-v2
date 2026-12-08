@@ -1,6 +1,6 @@
 ---
 id: hierarchical-org-example
-title: "8. Example: 4-Level Hierarchical Organization"
+title: "4-Level Hierarchical Organization"
 ---
 
 import Tabs from '@theme/Tabs';

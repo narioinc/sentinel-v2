@@ -1,6 +1,6 @@
 ---
 id: docker-compose-cluster
-title: 3. Clustered Docker Compose Deployment
+title: Clustered Docker Compose Deployment
 ---
 
 # Running Clustered Docker Compose (Multi-Replica HA)

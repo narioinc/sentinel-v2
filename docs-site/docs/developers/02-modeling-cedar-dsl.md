@@ -1,6 +1,6 @@
 ---
 id: modeling-cedar-dsl
-title: 2. Modeling RBAC, ABAC & Asset Hierarchies
+title: Modeling RBAC, ABAC & Asset Hierarchies
 ---
 
 # Modeling RBAC, ABAC & Asset Hierarchies in Cedar

@@ -1,6 +1,6 @@
 ---
 id: debugging-explain-and-playground
-title: 4. Policy Debugging (/explain & Playground UI)
+title: Policy Debugging (/explain & Playground UI)
 ---
 
 # Debugging Decisions with `/explain` & the Policy Playground UI

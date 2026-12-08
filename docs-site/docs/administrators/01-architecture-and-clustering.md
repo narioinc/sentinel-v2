@@ -1,6 +1,6 @@
 ---
 id: architecture-and-clustering
-title: 1. Clustered Architecture & Workload Separation
+title: Clustered Architecture & Workload Separation
 ---
 
 # Clustered Architecture & High Availability

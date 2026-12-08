@@ -1,6 +1,6 @@
 ---
 id: multi-tenant-app-policies
-title: 7. Multi-Tenant App Policies (N:1 Policy Profiles)
+title: Multi-Tenant App Policies (N:1 Policy Profiles)
 ---
 
 import Tabs from '@theme/Tabs';

@@ -1,6 +1,6 @@
 ---
 id: quickstart
-title: 1. Onboarding & Quickstart
+title: Onboarding & Quickstart
 ---
 
 # Application Onboarding & Quickstart

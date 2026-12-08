@@ -1,7 +1,7 @@
 ---
 id: multi-tenant-saas-dam
 title: "Use Case 1: Multi-Tenant SaaS Digital Asset Management (DAM)"
-sidebar_label: "1. Multi-Tenant SaaS DAM"
+sidebar_label: "Multi-Tenant SaaS DAM"
 ---
 
 # Use Case 1: Multi-Tenant SaaS Digital Asset Management (DAM)

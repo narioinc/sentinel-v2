@@ -1,6 +1,6 @@
 ---
 id: ai-nl-to-cedar
-title: 5. Plain-English to Cedar Schema & Policy Generator
+title: Plain-English to Cedar Schema & Policy Generator
 ---
 
 import Tabs from '@theme/Tabs';

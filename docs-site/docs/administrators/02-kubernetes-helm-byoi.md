@@ -1,6 +1,6 @@
 ---
 id: kubernetes-helm-byoi
-title: 2. Kubernetes & BYO-Infrastructure Helm Chart
+title: Kubernetes & BYO-Infrastructure Helm Chart
 ---
 
 # Deploying to Kubernetes (Bring-Your-Own-Infrastructure Helm Chart)

@@ -1,7 +1,7 @@
 ---
 id: b2b-legacy-erp-gateway
 title: "Use Case 3: Legacy Cookie & Form-Based B2B ERP Gateway"
-sidebar_label: "3. Legacy Cookie & Form ERP"
+sidebar_label: "Legacy Cookie & Form ERP"
 ---
 
 # Use Case 3: Legacy Cookie & Form-Based B2B ERP Gateway

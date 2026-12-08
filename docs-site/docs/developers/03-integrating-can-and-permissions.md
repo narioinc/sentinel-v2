@@ -1,6 +1,6 @@
 ---
 id: integrating-can-and-permissions
-title: 3. Integrating /can, /permissions & gRPC
+title: Integrating /can, /permissions & gRPC
 ---
 
 import Tabs from '@theme/Tabs';

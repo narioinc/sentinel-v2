@@ -1,6 +1,6 @@
 ---
 id: m2m-and-temporary-roles
-title: 6. Non-User M2M Principals & Temporary JIT Roles
+title: Non-User M2M Principals & Temporary JIT Roles
 ---
 
 import Tabs from '@theme/Tabs';

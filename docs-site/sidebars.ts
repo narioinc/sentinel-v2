@@ -15,7 +15,6 @@ const sidebars: SidebarsConfig = {
         'developers/ai-nl-to-cedar',
         'developers/m2m-and-temporary-roles',
         'developers/multi-tenant-app-policies',
-        'developers/hierarchical-org-example',
         'developers/extensible-auth-and-byok',
         {
           type: 'category',
@@ -145,6 +144,25 @@ const sidebars: SidebarsConfig = {
             'proxy/examples/b2b-legacy-erp-gateway',
           ],
         },
+      ],
+    },
+  ],
+  examplesSidebar: [
+    {
+      type: 'category',
+      label: 'Examples & Industry Blueprints',
+      collapsed: false,
+      items: [
+        'examples/overview',
+        'examples/hierarchical-org-example',
+        'examples/fintech-wire-transfer-sod',
+        'examples/healthcare-ehr-breakglass',
+        'examples/cloud-devops-change-freeze',
+        'examples/ecommerce-marketplace-vendors',
+        'examples/media-drm-embargo-licensing',
+        'examples/insurance-claims-fraud-hold',
+        'examples/iot-smart-grid-ot-control',
+        'examples/legal-ma-ethical-walls',
       ],
     },
   ],

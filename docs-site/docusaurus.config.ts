@@ -77,6 +77,12 @@ const config: Config = {
         },
         {
           type: 'docSidebar',
+          sidebarId: 'examplesSidebar',
+          label: 'Examples',
+          position: 'left',
+        },
+        {
+          type: 'docSidebar',
           sidebarId: 'adminSidebar',
           label: 'Cloud Admin Guide',
           position: 'left',
@@ -117,6 +123,15 @@ const config: Config = {
             { label: 'Docker Compose Quickstart', to: '/proxy/getting-started-docker-compose' },
             { label: 'Kubernetes Native Sidecar', to: '/proxy/getting-started-kubernetes' },
             { label: 'Data Sources & Transforms', to: '/proxy/data-sources' },
+          ],
+        },
+        {
+          title: 'Examples',
+          items: [
+            { label: 'All Industry Blueprints', to: '/examples/overview' },
+            { label: '4-Level Hierarchical Org', to: '/examples/hierarchical-org-example' },
+            { label: 'Banking & FinTech (SoD)', to: '/examples/fintech-wire-transfer-sod' },
+            { label: 'Healthcare EHR & Break-Glass', to: '/examples/healthcare-ehr-breakglass' },
           ],
         },
       ],
