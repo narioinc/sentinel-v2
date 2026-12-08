@@ -1,0 +1,54 @@
+{
+  "appId": "app_brand_dam",
+  "canCases": [
+    {
+      "name": "owner_alice_view_allow",
+      "principal": { "type": "User", "id": "alice" },
+      "action": "View",
+      "resource": { "type": "Asset", "id": "hero-banner-q4" },
+      "expectedAllowed": true
+    },
+    {
+      "name": "owner_alice_delete_deny",
+      "principal": { "type": "User", "id": "alice" },
+      "action": "Delete",
+      "resource": { "type": "Asset", "id": "hero-banner-q4" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "bob_no_role_view_deny",
+      "principal": { "type": "User", "id": "bob" },
+      "action": "View",
+      "resource": { "type": "Asset", "id": "hero-banner-q4" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "bob_viewer_view_allow",
+      "principal": { "type": "User", "id": "bob", "roles": ["Viewer"] },
+      "action": "View",
+      "resource": { "type": "Asset", "id": "hero-banner-q4" },
+      "expectedAllowed": true
+    },
+    {
+      "name": "bob_publisher_delete_allow",
+      "principal": { "type": "User", "id": "bob", "roles": ["Publisher"] },
+      "action": "Delete",
+      "resource": { "type": "Asset", "id": "hero-banner-q4" },
+      "expectedAllowed": true
+    }
+  ],
+  "batchCase": {
+    "principal": { "type": "User", "id": "alice" },
+    "items": [
+      { "correlationId": "b1", "action": "View", "resource": { "type": "Asset", "id": "hero-banner-q4" }, "expectedAllowed": true },
+      { "correlationId": "b2", "action": "EditMetadata", "resource": { "type": "Asset", "id": "hero-banner-q4" }, "expectedAllowed": true },
+      { "correlationId": "b3", "action": "Delete", "resource": { "type": "Asset", "id": "hero-banner-q4" }, "expectedAllowed": false }
+    ]
+  },
+  "permissionsCase": {
+    "principal": { "type": "User", "id": "conformance-viewer", "roles": ["Viewer"] },
+    "resource": { "type": "Asset", "id": "hero-banner-q4" },
+    "mustContain": ["View", "Download"],
+    "mustNotContain": ["Delete", "Publish"]
+  }
+}

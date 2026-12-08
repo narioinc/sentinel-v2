@@ -231,4 +231,34 @@ public sealed class NegativeBoundaryAndGrpcMatrixTests : IClassFixture<WebApplic
             .Content.ReadFromJsonAsync<CanResponse>();
         Assert.False(liveCan!.Allowed);
     }
+
+    // =========================================================================
+    // 7. DAST Security Cookie & CORS Header Checks
+    // =========================================================================
+    [Fact]
+    public async Task LoginSessionCookie_SetsHttpOnlyAndSameSite_AndUntrustedCorsOriginNotReflected()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+        {
+            Content = JsonContent.Create(new LoginRequest("sentinelmock", "password")),
+        };
+        req.Headers.Add("Origin", "https://evil-attacker.example.com");
+
+        var resp = await client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        // Session cookie MUST carry HttpOnly and SameSite
+        Assert.True(resp.Headers.TryGetValues("Set-Cookie", out var cookies));
+        var sessionCookie = cookies!.FirstOrDefault(c => c.StartsWith("sentinel_session=", StringComparison.OrdinalIgnoreCase));
+        Assert.NotNull(sessionCookie);
+        Assert.Contains("httponly", sessionCookie!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=", sessionCookie!, StringComparison.OrdinalIgnoreCase);
+
+        // Untrusted Origin must NOT be echoed back with credentials
+        if (resp.Headers.TryGetValues("Access-Control-Allow-Origin", out var acao))
+        {
+            Assert.DoesNotContain("https://evil-attacker.example.com", acao);
+        }
+    }
 }

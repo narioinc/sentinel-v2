@@ -50,6 +50,7 @@ protoc-bin-vendored = "3"
 tonic-build = "0.12"
 
 [dev-dependencies]
+proptest = "1"
 tokio-stream = "0.1"
 
 [profile.release]

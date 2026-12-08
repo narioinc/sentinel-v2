@@ -469,8 +469,11 @@ public sealed class CedarAuthorizationEngine(
                     resourceAncestors.Add(ep.ToString());
                 if (principalAncestors.Contains(eUid.ToString()))
                     principalAncestors.Add(ep.ToString());
+                if (entities.All(e => !e.EUID.Equals(ep)))
+                    entities.Add(new Entity(ep));
             }
             var eAttrs = CedarValueMapper.ToAttributeDictionary(extra.Attributes, ns, bundle.GetEntityShape(extra.Type));
+            entities.RemoveWhere(e => e.EUID.Equals(eUid));
             entities.Add(new Entity(eUid, eAttrs, eParents));
         }
 

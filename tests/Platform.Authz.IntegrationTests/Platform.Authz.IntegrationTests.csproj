@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Platform.Authz.Api\Platform.Authz.Api.csproj" />
+    <ProjectReference Include="..\..\src\Platform.Authz.Messaging.Kafka\Platform.Authz.Messaging.Kafka.csproj" />
     <ProjectReference Include="..\..\sdks\dotnet\Sentinel.Authz.Sdk\Sentinel.Authz.Sdk.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
@@ -11,6 +12,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.0.1" PrivateAssets="all" />
     <PackageReference Include="coverlet.collector" Version="6.0.4" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="9.3.0" />
+    <PackageReference Include="Testcontainers.Kafka" Version="4.3.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.3.0" />
     <PackageReference Include="Testcontainers.Redis" Version="4.3.0" />
     <PackageReference Include="SSH.NET" Version="2025.1.0" />

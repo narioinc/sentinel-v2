@@ -1,0 +1,182 @@
+{
+  "description": "Shared Differential Cedar Oracle Fixture — evaluated identically by BOTH .NET MonoCloud.Cedar AND Rust sentinel-proxy cedar-policy",
+  "cases": [
+    {
+      "name": "basic_viewer_allow",
+      "namespace": "ParityApp",
+      "schema": "namespace ParityApp { entity Role; entity User in [Role]; entity Asset { isArchived: Bool }; action \"View\", \"Edit\", \"Delete\" appliesTo { principal: [User], resource: [Asset] }; }",
+      "policies": "permit (principal in ParityApp::Role::\"Viewer\", action == ParityApp::Action::\"View\", resource is ParityApp::Asset);",
+      "entities": [{ "entityType": "Asset", "entityId": "a1", "attributes": { "isArchived": false } }],
+      "principal": { "type": "User", "id": "alice", "roles": ["Viewer"] },
+      "action": "View",
+      "resource": { "type": "Asset", "id": "a1" },
+      "expectedAllowed": true
+    },
+    {
+      "name": "basic_viewer_cannot_delete",
+      "namespace": "ParityApp",
+      "schema": "namespace ParityApp { entity Role; entity User in [Role]; entity Asset { isArchived: Bool }; action \"View\", \"Edit\", \"Delete\" appliesTo { principal: [User], resource: [Asset] }; }",
+      "policies": "permit (principal in ParityApp::Role::\"Viewer\", action == ParityApp::Action::\"View\", resource is ParityApp::Asset);",
+      "entities": [{ "entityType": "Asset", "entityId": "a1", "attributes": { "isArchived": false } }],
+      "principal": { "type": "User", "id": "alice", "roles": ["Viewer"] },
+      "action": "Delete",
+      "resource": { "type": "Asset", "id": "a1" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "forbid_overrides_permit_archived",
+      "namespace": "ParityApp",
+      "schema": "namespace ParityApp { entity Role; entity User in [Role]; entity Asset { isArchived: Bool }; action \"View\", \"Edit\" appliesTo { principal: [User], resource: [Asset] }; }",
+      "policies": "permit (principal in ParityApp::Role::\"Editor\", action, resource is ParityApp::Asset);\nforbid (principal, action == ParityApp::Action::\"Edit\", resource is ParityApp::Asset) when { resource.isArchived == true };",
+      "entities": [{ "entityType": "Asset", "entityId": "old1", "attributes": { "isArchived": true } }],
+      "principal": { "type": "User", "id": "alice", "roles": ["Editor"] },
+      "action": "Edit",
+      "resource": { "type": "Asset", "id": "old1" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "archived_asset_still_viewable",
+      "namespace": "ParityApp",
+      "schema": "namespace ParityApp { entity Role; entity User in [Role]; entity Asset { isArchived: Bool }; action \"View\", \"Edit\" appliesTo { principal: [User], resource: [Asset] }; }",
+      "policies": "permit (principal in ParityApp::Role::\"Editor\", action, resource is ParityApp::Asset);\nforbid (principal, action == ParityApp::Action::\"Edit\", resource is ParityApp::Asset) when { resource.isArchived == true };",
+      "entities": [{ "entityType": "Asset", "entityId": "old1", "attributes": { "isArchived": true } }],
+      "principal": { "type": "User", "id": "alice", "roles": ["Editor"] },
+      "action": "View",
+      "resource": { "type": "Asset", "id": "old1" },
+      "expectedAllowed": true
+    },
+    {
+      "name": "fintech_sod_self_approval_forbidden",
+      "namespace": "FinTech",
+      "schema": "namespace FinTech { entity Role; entity User in [Role] { uid: String }; entity Wire { amount: Long, initiator: String }; action \"Approve\" appliesTo { principal: [User], resource: [Wire] }; }",
+      "policies": "permit (principal in FinTech::Role::\"Officer\", action == FinTech::Action::\"Approve\", resource is FinTech::Wire) when { resource.amount <= 100000 };\nforbid (principal, action == FinTech::Action::\"Approve\", resource is FinTech::Wire) when { resource.initiator == principal.uid };",
+      "entities": [{ "entityType": "Wire", "entityId": "w1", "attributes": { "amount": 50000, "initiator": "alice" } }],
+      "principal": { "type": "User", "id": "alice", "roles": ["Officer"], "attributes": { "uid": "alice" } },
+      "action": "Approve",
+      "resource": { "type": "Wire", "id": "w1" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "fintech_sod_second_officer_allowed",
+      "namespace": "FinTech",
+      "schema": "namespace FinTech { entity Role; entity User in [Role] { uid: String }; entity Wire { amount: Long, initiator: String }; action \"Approve\" appliesTo { principal: [User], resource: [Wire] }; }",
+      "policies": "permit (principal in FinTech::Role::\"Officer\", action == FinTech::Action::\"Approve\", resource is FinTech::Wire) when { resource.amount <= 100000 };\nforbid (principal, action == FinTech::Action::\"Approve\", resource is FinTech::Wire) when { resource.initiator == principal.uid };",
+      "entities": [{ "entityType": "Wire", "entityId": "w1", "attributes": { "amount": 50000, "initiator": "alice" } }],
+      "principal": { "type": "User", "id": "bob", "roles": ["Officer"], "attributes": { "uid": "bob" } },
+      "action": "Approve",
+      "resource": { "type": "Wire", "id": "w1" },
+      "expectedAllowed": true
+    },
+    {
+      "name": "fintech_over_limit_denied",
+      "namespace": "FinTech",
+      "schema": "namespace FinTech { entity Role; entity User in [Role] { uid: String }; entity Wire { amount: Long, initiator: String }; action \"Approve\" appliesTo { principal: [User], resource: [Wire] }; }",
+      "policies": "permit (principal in FinTech::Role::\"Officer\", action == FinTech::Action::\"Approve\", resource is FinTech::Wire) when { resource.amount <= 100000 };",
+      "entities": [{ "entityType": "Wire", "entityId": "w2", "attributes": { "amount": 250000, "initiator": "alice" } }],
+      "principal": { "type": "User", "id": "bob", "roles": ["Officer"], "attributes": { "uid": "bob" } },
+      "action": "Approve",
+      "resource": { "type": "Wire", "id": "w2" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "hierarchy_folder_inheritance_allow",
+      "namespace": "HierApp",
+      "schema": "namespace HierApp { entity Role; entity Folder in [Folder]; entity User in [Role]; entity Doc in [Folder]; action \"Read\" appliesTo { principal: [User], resource: [Doc, Folder] }; }",
+      "policies": "permit (principal in HierApp::Role::\"BrandReader\", action == HierApp::Action::\"Read\", resource in HierApp::Folder::\"root-brand\");",
+      "entities": [
+        { "entityType": "Folder", "entityId": "root-brand", "parents": [] },
+        { "entityType": "Folder", "entityId": "emea", "parents": [{ "type": "Folder", "id": "root-brand" }] },
+        { "entityType": "Doc", "entityId": "q4-deck", "parents": [{ "type": "Folder", "id": "emea" }] }
+      ],
+      "principal": { "type": "User", "id": "alice", "roles": ["BrandReader"] },
+      "action": "Read",
+      "resource": { "type": "Doc", "id": "q4-deck" },
+      "expectedAllowed": true
+    },
+    {
+      "name": "hierarchy_sibling_folder_denied",
+      "namespace": "HierApp",
+      "schema": "namespace HierApp { entity Role; entity Folder in [Folder]; entity User in [Role]; entity Doc in [Folder]; action \"Read\" appliesTo { principal: [User], resource: [Doc, Folder] }; }",
+      "policies": "permit (principal in HierApp::Role::\"BrandReader\", action == HierApp::Action::\"Read\", resource in HierApp::Folder::\"root-brand\");",
+      "entities": [
+        { "entityType": "Folder", "entityId": "root-brand", "parents": [] },
+        { "entityType": "Folder", "entityId": "legal", "parents": [] },
+        { "entityType": "Doc", "entityId": "secret-nda", "parents": [{ "type": "Folder", "id": "legal" }] }
+      ],
+      "principal": { "type": "User", "id": "alice", "roles": ["BrandReader"] },
+      "action": "Read",
+      "resource": { "type": "Doc", "id": "secret-nda" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "context_mfa_required_allow",
+      "namespace": "CtxApp",
+      "schema": "namespace CtxApp { entity Role; entity User in [Role]; entity Secret; action \"Reveal\" appliesTo { principal: [User], resource: [Secret], context: { mfa: Bool } }; }",
+      "policies": "permit (principal in CtxApp::Role::\"Admin\", action == CtxApp::Action::\"Reveal\", resource is CtxApp::Secret) when { context.mfa == true };",
+      "entities": [{ "entityType": "Secret", "entityId": "s1" }],
+      "principal": { "type": "User", "id": "alice", "roles": ["Admin"] },
+      "action": "Reveal",
+      "resource": { "type": "Secret", "id": "s1" },
+      "context": { "mfa": true },
+      "expectedAllowed": true
+    },
+    {
+      "name": "context_mfa_missing_false_denied",
+      "namespace": "CtxApp",
+      "schema": "namespace CtxApp { entity Role; entity User in [Role]; entity Secret; action \"Reveal\" appliesTo { principal: [User], resource: [Secret], context: { mfa: Bool } }; }",
+      "policies": "permit (principal in CtxApp::Role::\"Admin\", action == CtxApp::Action::\"Reveal\", resource is CtxApp::Secret) when { context.mfa == true };",
+      "entities": [{ "entityType": "Secret", "entityId": "s1" }],
+      "principal": { "type": "User", "id": "alice", "roles": ["Admin"] },
+      "action": "Reveal",
+      "resource": { "type": "Secret", "id": "s1" },
+      "context": { "mfa": false },
+      "expectedAllowed": false
+    },
+    {
+      "name": "set_contains_geo_licensing_allow",
+      "namespace": "MediaApp",
+      "schema": "namespace MediaApp { entity Role; entity User in [Role]; entity Video { regions: Set<String> }; action \"Play\" appliesTo { principal: [User], resource: [Video], context: { country: String } }; }",
+      "policies": "permit (principal in MediaApp::Role::\"Sub\", action == MediaApp::Action::\"Play\", resource is MediaApp::Video) when { resource.regions.contains(context.country) };",
+      "entities": [{ "entityType": "Video", "entityId": "v1", "attributes": { "regions": ["US", "GB"] } }],
+      "principal": { "type": "User", "id": "u1", "roles": ["Sub"] },
+      "action": "Play",
+      "resource": { "type": "Video", "id": "v1" },
+      "context": { "country": "US" },
+      "expectedAllowed": true
+    },
+    {
+      "name": "set_contains_geo_licensing_denied",
+      "namespace": "MediaApp",
+      "schema": "namespace MediaApp { entity Role; entity User in [Role]; entity Video { regions: Set<String> }; action \"Play\" appliesTo { principal: [User], resource: [Video], context: { country: String } }; }",
+      "policies": "permit (principal in MediaApp::Role::\"Sub\", action == MediaApp::Action::\"Play\", resource is MediaApp::Video) when { resource.regions.contains(context.country) };",
+      "entities": [{ "entityType": "Video", "entityId": "v1", "attributes": { "regions": ["US", "GB"] } }],
+      "principal": { "type": "User", "id": "u1", "roles": ["Sub"] },
+      "action": "Play",
+      "resource": { "type": "Video", "id": "v1" },
+      "context": { "country": "JP" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "legal_ethical_wall_overrides_managing_partner",
+      "namespace": "LegalApp",
+      "schema": "namespace LegalApp { entity Role; entity Person in [Role] { conflicted: Set<String> }; entity Doc { deal: String }; action \"Read\" appliesTo { principal: [Person], resource: [Doc] }; }",
+      "policies": "permit (principal in LegalApp::Role::\"ManagingPartner\", action, resource is LegalApp::Doc);\nforbid (principal, action, resource is LegalApp::Doc) when { principal.conflicted.contains(resource.deal) };",
+      "entities": [{ "entityType": "Doc", "entityId": "d1", "attributes": { "deal": "titan" } }],
+      "principal": { "type": "Person", "id": "p1", "roles": ["ManagingPartner"], "attributes": { "conflicted": ["titan"] } },
+      "action": "Read",
+      "resource": { "type": "Doc", "id": "d1" },
+      "expectedAllowed": false
+    },
+    {
+      "name": "default_deny_when_no_role",
+      "namespace": "ParityApp",
+      "schema": "namespace ParityApp { entity Role; entity User in [Role]; entity Asset { isArchived: Bool }; action \"View\" appliesTo { principal: [User], resource: [Asset] }; }",
+      "policies": "permit (principal in ParityApp::Role::\"Viewer\", action == ParityApp::Action::\"View\", resource is ParityApp::Asset);",
+      "entities": [{ "entityType": "Asset", "entityId": "a1", "attributes": { "isArchived": false } }],
+      "principal": { "type": "User", "id": "anon", "roles": [] },
+      "action": "View",
+      "resource": { "type": "Asset", "id": "a1" },
+      "expectedAllowed": false
+    }
+  ]
+}
