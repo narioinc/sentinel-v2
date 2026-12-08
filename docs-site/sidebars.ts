@@ -131,6 +131,7 @@ const sidebars: SidebarsConfig = {
           items: [
             'proxy/data-sources',
             'proxy/transforms-and-routing',
+            'proxy/cli-reference',
           ],
         },
         {
