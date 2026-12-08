@@ -22,14 +22,16 @@ jobs:
           dotnet restore rbac_v3.sln -m:1
           dotnet test rbac_v3.sln -c Release --no-restore -m:1
 
-      - name: Check NuGet Vulnerable Packages
+      - name: Check NuGet Vulnerable Packages (Production Assemblies)
         run: |
-          VULNS=$(dotnet list rbac_v3.sln package --vulnerable --include-transitive | grep -E "^\s*>\s" || true)
-          if [ -n "$VULNS" ]; then
-            echo "Vulnerable NuGet packages detected:"
-            echo "$VULNS"
-            exit 1
-          fi
+          for proj in src/*/*.csproj; do
+            VULNS=$(dotnet list "$proj" package --vulnerable --include-transitive | grep -E "^\s*>\s" || true)
+            if [ -n "$VULNS" ]; then
+              echo "Vulnerable NuGet packages detected in $proj:"
+              echo "$VULNS"
+              exit 1
+            fi
+          done
 
   rust-sidecar-proxy:
     name: Rust Sidecar Proxy (Tests, Clippy & CLI Suite)

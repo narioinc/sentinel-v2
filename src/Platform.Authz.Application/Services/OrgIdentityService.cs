@@ -518,6 +518,8 @@ public sealed class OrgIdentityService(
         if (string.IsNullOrWhiteSpace(req.ProviderId) || string.IsNullOrWhiteSpace(req.IssuerUrl) || string.IsNullOrWhiteSpace(req.ClientId))
             throw new AuthzValidationException("providerId, issuerUrl, and clientId are required.");
 
+        ValidateSafeOidcIssuerUrl(req.IssuerUrl);
+
         var normalizedProviderId = req.ProviderId.Trim().ToLowerInvariant();
         var existing = await store.GetOidcProviderAsync(normalizedProviderId, ct);
         if (existing is not null && !string.Equals(existing.OrgId, org.OrgId, StringComparison.Ordinal))
@@ -552,6 +554,43 @@ public sealed class OrgIdentityService(
 
         await store.UpsertOidcProviderAsync(record, ct);
         return ToOidcProviderDto(record);
+    }
+
+    private static void ValidateSafeOidcIssuerUrl(string rawUrl)
+    {
+        if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri))
+            throw new AuthzValidationException($"Invalid OIDC issuerUrl '{rawUrl}'.");
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            throw new AuthzValidationException("OIDC issuerUrl must use https://.");
+
+        var host = uri.Host.Trim().ToLowerInvariant();
+        if (host is "localhost" or "localhost.localdomain" || host.EndsWith(".local", StringComparison.Ordinal))
+            throw new AuthzValidationException($"OIDC issuerUrl host '{host}' is not permitted.");
+
+        if (System.Net.IPAddress.TryParse(host, out var ip))
+        {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            if (System.Net.IPAddress.IsLoopback(ip))
+                throw new AuthzValidationException("OIDC issuerUrl cannot target loopback addresses.");
+            var bytes = ip.GetAddressBytes();
+            if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && bytes.Length == 4)
+            {
+                if (bytes[0] == 10
+                    || bytes[0] == 127
+                    || bytes[0] == 0
+                    || (bytes[0] == 169 && bytes[1] == 254)
+                    || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                    || (bytes[0] == 192 && bytes[1] == 168))
+                {
+                    throw new AuthzValidationException("OIDC issuerUrl cannot target private, link-local, or metadata IP addresses.");
+                }
+            }
+            else if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && bytes.Length == 16)
+            {
+                if ((bytes[0] & 0xFE) == 0xFC || (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80))
+                    throw new AuthzValidationException("OIDC issuerUrl cannot target private or link-local IPv6 addresses.");
+            }
+        }
     }
 
     public async Task<bool> DeleteOidcProviderAsync(string providerId, CancellationToken ct = default, string? callerOrgId = null)
