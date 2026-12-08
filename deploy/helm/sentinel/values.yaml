@@ -4,7 +4,7 @@ seedDemoData: false
 
 image:
   repositoryPrefix: "narioinc89"
-  tag: "2.4.0"
+  tag: "2.5.0"
   pullPolicy: IfNotPresent
 
 pdpApi:

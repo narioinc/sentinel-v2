@@ -9,11 +9,13 @@ Pre-built, hardened distroless container images are published on **Docker Hub** 
 
 | Component | Published Docker Hub Image | Size |
 | --- | --- | --- |
-| **Control Plane & Data Plane API** | `narioinc89/authz-api:1.0.0` | ~41 MB |
-| **Background Worker** | `narioinc89/authz-worker:1.0.0` | ~63 MB |
-| **Internal Admin Portal UI** | `narioinc89/admin-portal:1.0.0` | ~12 MB |
-| **Developer Policy Playground UI** | `narioinc89/policy-playground:1.0.0` | ~12 MB |
-| **Documentation Site** | `narioinc89/docs-site:1.0.0` | ~22 MB |
+| **Control Plane & Data Plane API** | `narioinc89/authz-api:2.5.0` | ~41 MB |
+| **Background Worker** | `narioinc89/authz-worker:2.5.0` | ~63 MB |
+| **Optional Rust Sidecar Proxy** | `narioinc89/sentinel-proxy:2.5.0` | ~22 MB |
+| **Org Admin & Developer Portal UI** | `narioinc89/admin-portal:2.5.0` | ~12 MB |
+| **Developer Policy Playground UI** | `narioinc89/policy-playground:2.5.0` | ~12 MB |
+| **Service Operator Admin Portal UI** | `narioinc89/service-admin-portal:2.5.0` | ~12 MB |
+| **Documentation Site** | `narioinc89/docs-site:2.5.0` | ~18 MB |
 
 In cloud production environments, **PostgreSQL**, **Redis**, and **Apache Kafka** typically exist already as managed cloud services (AWS RDS/ElastiCache/MSK, Azure Database/Managed Redis, GCP CloudSQL/Memorystore) or shared cluster operators.
 

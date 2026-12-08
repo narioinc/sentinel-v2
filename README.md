@@ -6,9 +6,13 @@
 
 [![CI Build & Tests](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml/badge.svg)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
 [![Docs Deploy](https://github.com/narioinc/sentinel-v2/actions/workflows/deploy-docs.yml/badge.svg)](https://narioinc.github.io/sentinel-v2/)
+<br />
 [![authz-api](https://img.shields.io/docker/v/narioinc89/authz-api?sort=semver&label=authz-api&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/authz-api)
+[![authz-worker](https://img.shields.io/docker/v/narioinc89/authz-worker?sort=semver&label=authz-worker&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/authz-worker)
 [![sentinel-proxy](https://img.shields.io/docker/v/narioinc89/sentinel-proxy?sort=semver&label=sentinel-proxy&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/sentinel-proxy)
 [![admin-portal](https://img.shields.io/docker/v/narioinc89/admin-portal?sort=semver&label=admin-portal&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/admin-portal)
+[![policy-playground](https://img.shields.io/docker/v/narioinc89/policy-playground?sort=semver&label=policy-playground&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/policy-playground)
+[![service-admin-portal](https://img.shields.io/docker/v/narioinc89/service-admin-portal?sort=semver&label=service-admin-portal&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/service-admin-portal)
 [![docs-site](https://img.shields.io/docker/v/narioinc89/docs-site?sort=semver&label=docs-site&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/docs-site)
 
 > **Live Documentation**: https://narioinc.github.io/sentinel-v2/
