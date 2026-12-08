@@ -142,6 +142,24 @@ sentinel:
     max_entries: 10000
 ```
 
+### Zero-Downtime Hot-Reload (`SIGHUP` + Kubernetes `ConfigMap`)
+By default (`serve` without `--no-hot-reload`), `sentinel-proxy` watches the config file's parent directory (handling Kubernetes `ConfigMap` atomic `..data` symlink swaps) and listens for Unix `SIGHUP`. On change, the new YAML is validated and compiled first; if valid, traffic swaps atomically via lock-free `ArcSwap` with zero dropped connections. If invalid, the reload is rejected (`sentinel_proxy_config_reloads_total{result="error"}`) and the previous valid config continues serving uninterrupted.
+
+### Embedded Cedar Edge Mode (Ultra-Low Latency Local Evaluation)
+For ultra-low latency (`< 0.1 ms` in release builds) or resilience against PDP network partitions, switch `sentinel.mode` from `remote` (default) to `embedded`. `sentinel-proxy` embeds the official Rust `cedar-policy` engine in-process and periodically syncs active policies, PIP entities, and role grants from Sentinel's Control Plane:
+
+```yaml
+sentinel:
+  mode: embedded                        # "remote" (default) | "embedded"
+  endpoint: "http://sentinel-rbac-v3-control-svc:8080"
+  app_id: "app_brand_dam"
+  api_key: "${SENTINEL_API_KEY}"
+  embedded:
+    control_plane_url: "http://sentinel-rbac-v3-control-svc:8080"
+    policy_id: "default"
+    sync_interval_seconds: 15
+```
+
 ### Opt-In OpenTelemetry Distributed Tracing (OTLP + Jaeger)
 Tracing is **zero-cost when disabled** (`telemetry.otel.enabled: false` by default). When enabled, `sentinel-proxy` exports OTLP gRPC spans to Jaeger and propagates W3C `traceparent` headers into both Sentinel PDP and your upstream application so a single distributed trace spans the entire request lifecycle:
 

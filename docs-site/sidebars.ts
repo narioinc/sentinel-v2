@@ -63,6 +63,7 @@ const sidebars: SidebarsConfig = {
             'administrators/operations/ops-audit-trail-api',
             'administrators/operations/ops-health-probes-security',
             'administrators/operations/ops-opentelemetry-jaeger',
+            'administrators/operations/ops-governance-siem-scim',
           ],
         },
       ],

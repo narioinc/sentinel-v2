@@ -33,15 +33,16 @@ docker run --rm -v $(pwd)/sentinel-proxy.yaml:/etc/sentinel/proxy.yaml:ro \
 
 ## 1. `serve` — Start the Sidecar Proxy
 
-Loads and validates the YAML config, pre-compiles all routes, regexes, and JSONPaths, initializes optional OpenTelemetry OTLP tracing, and starts both the **data-plane reverse proxy** (`server.listen_addr`, default `0.0.0.0:8000`) and the **admin server** (`server.admin_listen_addr`, default `127.0.0.1:9090` serving `/healthz`, `/readyz`, `/metrics`).
+Loads and validates the YAML config, pre-compiles all routes, regexes, and JSONPaths, initializes optional OpenTelemetry OTLP tracing, starts automatic **zero-downtime hot-reload** (parent-directory watcher for Kubernetes `ConfigMap` symlink swaps + Unix `SIGHUP`), and starts both the **data-plane reverse proxy** (`server.listen_addr`, default `0.0.0.0:8000`) and the **admin server** (`server.admin_listen_addr`, default `127.0.0.1:9090` serving `/healthz`, `/readyz`, `/metrics`).
 
 ```bash
-sentinel-proxy serve -c <CONFIG_PATH>
+sentinel-proxy serve -c <CONFIG_PATH> [--no-hot-reload]
 ```
 
 | Option | Short | Required | Description |
 |---|---|---|---|
 | `--config <PATH>` | `-c` | Yes | Path to the YAML configuration file. |
+| `--no-hot-reload` | — | No | Disable automatic ConfigMap/file watcher and `SIGHUP` hot-reload. |
 
 ### Example
 
@@ -171,6 +172,36 @@ Then add this magic comment on line 1 of your `sentinel-proxy.yaml`:
 ```yaml
 # yaml-language-server: $schema=./sentinel-proxy.schema.json
 version: "1"
+```
+
+---
+
+## 5. `doctor` — Pre-Flight Connectivity Diagnostics
+
+Validates your YAML config and checks live TCP/HTTP reachability for your upstream app, Sentinel PDP (gRPC or HTTP), every configured JWKS endpoint, and your OTLP collector (when enabled):
+
+```bash
+sentinel-proxy doctor -c sentinel-proxy.yaml
+```
+
+## 6. `test-suite` — Declarative CI Assertion Suite
+
+Runs a YAML file of route, extraction, and security regression assertions (`expect: { route, plan, principal_id, action, resource_id, error_status, batch_count }`) and exits non-zero if any assertion fails:
+
+```bash
+sentinel-proxy test-suite -c examples/sentinel-proxy.yaml -t examples/test-suite.yaml
+```
+
+## 7. `init --from-openapi` — Generate Config from OpenAPI 3.0/3.1
+
+Auto-generates a valid, fail-closed `sentinel-proxy.yaml` from any OpenAPI 3.0/3.1 JSON or YAML spec (local file or `http(s)://` URL), automatically detecting Bearer JWT / API key security schemes, health bypasses, parameterized routes, and HTTP method maps:
+
+```bash
+sentinel-proxy init \
+  --from-openapi http://127.0.0.1:8080/openapi/v1.json \
+  --app-id app_my_service \
+  --upstream-port 8080 \
+  -o sentinel-proxy.yaml
 ```
 
 ---

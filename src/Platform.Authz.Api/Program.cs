@@ -218,6 +218,7 @@ app.MapAuthAndOrgEndpoints();
 if (enableControlPlane)
 {
     app.MapControlPlaneEndpoints();
+    app.MapGovernanceAndScimEndpoints();
     app.MapGrpcService<AuthzControlPlaneGrpcService>();
     app.MapGrpcService<AuthzAdminGrpcService>();
 }

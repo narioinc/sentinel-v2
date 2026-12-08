@@ -123,6 +123,7 @@ public static class DependencyInjection
 
         // 6. Application Orchestration & System Health Services
         services.AddSingleton<PolicyLifecycleService>();
+        services.AddSingleton<PolicyGovernanceService>();
         services.AddSingleton<PrincipalManagementService>();
         services.AddSingleton<AppKeyManagementService>();
         services.AddSingleton(_ => new IdentityCryptoAndTotpService(
