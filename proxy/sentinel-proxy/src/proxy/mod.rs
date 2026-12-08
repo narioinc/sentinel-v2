@@ -8,6 +8,7 @@ use crate::telemetry::{
     current_span_traceparent, ensure_traceparent, extract_parent_context, ProxyMetrics,
 };
 use anyhow::Result;
+use arc_swap::ArcSwap;
 use bytes::Bytes;
 use http::header::{HeaderName, HeaderValue};
 use http::{HeaderMap, Request, Response, StatusCode, Uri};
@@ -102,21 +103,30 @@ impl ProxyState {
 }
 
 pub async fn run_proxy_server(state: Arc<ProxyState>, listener: TcpListener) -> Result<()> {
+    let holder = Arc::new(ArcSwap::from(state));
+    run_proxy_server_hot(holder, listener).await
+}
+
+pub async fn run_proxy_server_hot(
+    state_holder: Arc<ArcSwap<ProxyState>>,
+    listener: TcpListener,
+) -> Result<()> {
+    let initial = state_holder.load();
     info!(
         listen = %listener.local_addr()?,
-        upstream = %state.upstream_base,
-        pdp_endpoint = %state.config.sentinel.endpoint,
-        pdp_transport = ?state.config.sentinel.transport,
-        "sentinel-proxy listening"
+        upstream = %initial.upstream_base,
+        pdp_endpoint = %initial.config.sentinel.endpoint,
+        pdp_transport = ?initial.config.sentinel.transport,
+        "sentinel-proxy listening (hot-reload enabled)"
     );
 
     loop {
         let (stream, remote_addr) = listener.accept().await?;
-        let state = state.clone();
+        let state_holder = state_holder.clone();
         tokio::spawn(async move {
             let io = TokioIo::new(stream);
             let service = service_fn(move |req: Request<Incoming>| {
-                let state = state.clone();
+                let state = state_holder.load_full();
                 async move { Ok::<_, Infallible>(handle_request(state, req, remote_addr).await) }
             });
 

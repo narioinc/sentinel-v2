@@ -146,6 +146,8 @@ pub struct ProxyMetrics {
     pub cache_misses: AtomicU64,
     pub pdp_duration_us_sum: AtomicU64,
     pub pdp_duration_count: AtomicU64,
+    pub config_reloads_ok: AtomicU64,
+    pub config_reloads_err: AtomicU64,
 }
 
 impl ProxyMetrics {
@@ -183,6 +185,12 @@ impl ProxyMetrics {
         self.pdp_duration_us_sum.fetch_add(us, Ordering::Relaxed);
         self.pdp_duration_count.fetch_add(1, Ordering::Relaxed);
     }
+    pub fn inc_reload_ok(&self) {
+        self.config_reloads_ok.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn inc_reload_error(&self) {
+        self.config_reloads_err.fetch_add(1, Ordering::Relaxed);
+    }
 
     pub fn render_prometheus(&self) -> String {
         let total = self.requests_total.load(Ordering::Relaxed);
@@ -197,6 +205,8 @@ impl ProxyMetrics {
         let cache_misses = self.cache_misses.load(Ordering::Relaxed);
         let pdp_sum_sec = self.pdp_duration_us_sum.load(Ordering::Relaxed) as f64 / 1_000_000.0;
         let pdp_count = self.pdp_duration_count.load(Ordering::Relaxed);
+        let reloads_ok = self.config_reloads_ok.load(Ordering::Relaxed);
+        let reloads_err = self.config_reloads_err.load(Ordering::Relaxed);
 
         format!(
             "# HELP sentinel_proxy_requests_total Total HTTP requests processed by sentinel-proxy\n\
@@ -222,7 +232,11 @@ impl ProxyMetrics {
              sentinel_proxy_pdp_duration_seconds_sum {pdp_sum_sec:.6}\n\
              # HELP sentinel_proxy_pdp_duration_seconds_count Total Sentinel PDP calls\n\
              # TYPE sentinel_proxy_pdp_duration_seconds_count counter\n\
-             sentinel_proxy_pdp_duration_seconds_count {pdp_count}\n"
+             sentinel_proxy_pdp_duration_seconds_count {pdp_count}\n\
+             # HELP sentinel_proxy_config_reloads_total Hot-reload attempts by outcome\n\
+             # TYPE sentinel_proxy_config_reloads_total counter\n\
+             sentinel_proxy_config_reloads_total{{result=\"ok\"}} {reloads_ok}\n\
+             sentinel_proxy_config_reloads_total{{result=\"error\"}} {reloads_err}\n"
         )
     }
 }

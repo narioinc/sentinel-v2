@@ -1,0 +1,63 @@
+tests:
+  - name: "healthz bypasses authorization"
+    method: GET
+    path: "/healthz"
+    expect:
+      route: health_and_public
+      authz_mode: bypass
+      plan: bypass
+
+  - name: "unauthenticated asset GET returns 401"
+    method: GET
+    path: "/api/v1/assets/hero-banner-q4"
+    expect:
+      route: asset_item
+      error_status: 401
+
+  - name: "authenticated asset DELETE maps to delete action"
+    method: DELETE
+    path: "/api/v1/assets/hero-banner-q4?tenant=acme"
+    headers:
+      X-User-Id: "alice"
+      X-User-Roles: "Publisher, Editor"
+    expect:
+      route: asset_item
+      plan: single
+      app_id: app_brand_dam
+      tenant_id: acme
+      principal_id: alice
+      principal_roles: ["Publisher", "Editor"]
+      action: delete
+      resource_type: Asset
+      resource_id: hero-banner-q4
+
+  - name: "asset create extracts folderId from JSON body"
+    method: POST
+    path: "/api/v1/assets"
+    headers:
+      X-User-Id: "alice"
+      Content-Type: "application/json"
+    body: '{"folderId":"fld-9","metadata":{"classification":"confidential"}}'
+    expect:
+      route: asset_create
+      plan: single
+      action: create
+      resource_type: Folder
+      resource_id: fld-9
+
+  - name: "bulk delete builds batch plan"
+    method: POST
+    path: "/api/v1/assets/bulk-delete"
+    headers:
+      X-User-Id: "alice"
+    body: '{"assetIds":["a1","a2","a3"]}'
+    expect:
+      route: asset_bulk_delete
+      plan: batch
+      batch_count: 3
+
+  - name: "path traversal bypass attempt rejected with 400"
+    method: GET
+    path: "/public/../api/v1/assets/secret"
+    expect:
+      error_status: 400

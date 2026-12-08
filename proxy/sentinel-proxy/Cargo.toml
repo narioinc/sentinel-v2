@@ -22,6 +22,7 @@ hyper-util = { version = "0.1", features = ["full"] }
 jsonwebtoken = "9"
 matchit = "0.8"
 moka = { version = "0.12", features = ["future"] }
+notify = "7"
 opentelemetry = "0.27"
 opentelemetry-otlp = { version = "0.27", features = ["grpc-tonic"] }
 opentelemetry_sdk = { version = "0.27", features = ["rt-tokio"] }

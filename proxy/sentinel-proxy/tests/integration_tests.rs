@@ -859,3 +859,139 @@ routes:
         .unwrap();
     assert_eq!(r.status(), 504);
 }
+
+#[tokio::test]
+async fn hot_reload_and_cli_doctor_test_suite_and_openapi_init() {
+    use arc_swap::ArcSwap;
+    use sentinel_proxy::cli::openapi::{run_init_from_openapi, InitOptions};
+    use sentinel_proxy::cli::{run_doctor, run_test_suite};
+    use sentinel_proxy::config::reload::reload_once;
+    use sentinel_proxy::proxy::run_proxy_server_hot;
+    use std::path::PathBuf;
+
+    let (upstream_addr, _hits) = spawn_mock_upstream().await;
+    let (pdp_addr, _calls) = spawn_mock_pdp().await;
+
+    let tmp_dir = std::env::temp_dir().join(format!("sentinel_proxy_test_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let cfg_path = tmp_dir.join("proxy.yaml");
+
+    let v1_yaml = format!(
+        r#"
+version: "1"
+upstream:
+  url: "http://{upstream_addr}"
+sentinel:
+  transport: grpc
+  endpoint: "http://{pdp_addr}"
+  app_id: "app_brand_dam"
+  api_key: "test-secret-key"
+routes:
+  - name: fallback
+    paths: ["/*"]
+    authz: deny
+"#
+    );
+    std::fs::write(&cfg_path, &v1_yaml).unwrap();
+
+    let cfg = parse_config_str(&v1_yaml).unwrap();
+    let metrics = Arc::new(ProxyMetrics::default());
+    let pdp = build_pdp_client(&cfg.sentinel, metrics.clone()).await.unwrap();
+    let holder = Arc::new(ArcSwap::from_pointee(
+        ProxyState::new(cfg, pdp, metrics.clone()).unwrap(),
+    ));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let holder_srv = holder.clone();
+    tokio::spawn(async move {
+        let _ = run_proxy_server_hot(holder_srv, listener).await;
+    });
+
+    let client = reqwest::Client::new();
+
+    // Before reload: /v2/ping hits fallback_deny -> 403
+    let r = client.get(format!("http://{addr}/v2/ping")).send().await.unwrap();
+    assert_eq!(r.status(), 403);
+
+    // Hot-reload v2 adding /v2/ping bypass -> 200 immediately with zero downtime!
+    let v2_yaml = format!(
+        r#"
+version: "1"
+upstream:
+  url: "http://{upstream_addr}"
+sentinel:
+  transport: grpc
+  endpoint: "http://{pdp_addr}"
+  app_id: "app_brand_dam"
+  api_key: "test-secret-key"
+routes:
+  - name: ping
+    methods: [GET]
+    path: "/v2/ping"
+    authz: bypass
+  - name: fallback
+    paths: ["/*"]
+    authz: deny
+"#
+    );
+    std::fs::write(&cfg_path, &v2_yaml).unwrap();
+    assert!(reload_once(&cfg_path, &holder, &metrics).await);
+    assert_eq!(metrics.config_reloads_ok.load(Ordering::Relaxed), 1);
+
+    let r = client.get(format!("http://{addr}/v2/ping")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+
+    // Hot-reload invalid YAML -> rejected cleanly, v2 remains active!
+    std::fs::write(&cfg_path, "version: '999'\ninvalid: [yaml").unwrap();
+    assert!(!reload_once(&cfg_path, &holder, &metrics).await);
+    assert_eq!(metrics.config_reloads_err.load(Ordering::Relaxed), 1);
+    let r = client.get(format!("http://{addr}/v2/ping")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+
+    // Doctor CLI check against live mock upstream + live mock PDP
+    std::fs::write(&cfg_path, &v2_yaml).unwrap();
+    run_doctor(&cfg_path).await.expect("doctor should pass");
+
+    // Test-suite CLI check against examples/sentinel-proxy.yaml + examples/test-suite.yaml
+    let (passed, failed) = run_test_suite(
+        &PathBuf::from("examples/sentinel-proxy.yaml"),
+        &PathBuf::from("examples/test-suite.yaml"),
+    )
+    .await
+    .expect("example test suite should pass");
+    assert_eq!(failed, 0);
+    assert!(passed >= 6);
+
+    // OpenAPI init CLI check -> generated YAML must self-validate cleanly
+    let openapi_path = tmp_dir.join("openapi.json");
+    let openapi_json = json!({
+        "openapi": "3.0.3",
+        "info": { "title": "Orders API", "version": "1.0.0" },
+        "components": {
+            "securitySchemes": {
+                "bearerAuth": { "type": "http", "scheme": "bearer" }
+            }
+        },
+        "paths": {
+            "/healthz": { "get": { "summary": "Health" } },
+            "/api/v1/orders": { "get": {}, "post": {} },
+            "/api/v1/orders/{order_id}": { "get": {}, "put": {}, "delete": {} }
+        }
+    });
+    std::fs::write(&openapi_path, serde_json::to_string_pretty(&openapi_json).unwrap()).unwrap();
+    let generated_yaml = run_init_from_openapi(InitOptions {
+        from_openapi: openapi_path.to_string_lossy().to_string(),
+        app_id: "app_orders".to_string(),
+        upstream_port: 3000,
+        output: None,
+    })
+    .await
+    .expect("openapi init should succeed");
+    let parsed_gen = parse_config_str(&generated_yaml).expect("generated YAML must validate");
+    assert_eq!(parsed_gen.upstream.resolved_url(), "http://127.0.0.1:3000");
+    assert!(parsed_gen.jwt_verifiers.contains_key("oidc_jwt"));
+    assert!(parsed_gen.routes.len() >= 4);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

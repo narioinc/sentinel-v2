@@ -1,4 +1,5 @@
 pub mod model;
+pub mod reload;
 
 use anyhow::{bail, Context, Result};
 use model::*;
