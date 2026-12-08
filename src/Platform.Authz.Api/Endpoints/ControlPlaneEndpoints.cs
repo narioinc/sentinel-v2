@@ -191,8 +191,17 @@ public static class ControlPlaneEndpoints
             ActivateVersionRequest req,
             ClaimsPrincipal user,
             PolicyLifecycleService lifecycle,
+            PolicyGovernanceService governance,
             CancellationToken ct) =>
         {
+            var govSettings = await governance.GetGovernanceSettingsAsync(appId, ct);
+            if (govSettings.RequireFourEyesApproval)
+            {
+                return Results.Problem(
+                    title: "4-Eyes Policy Approval Required",
+                    detail: $"Direct activation is disabled for '{appId}'. Submit an approval request via POST /api/v1/apps/{appId}/policies/default/versions/{version}/approval-requests and have a second administrator approve it.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
             var actor = user.Identity?.Name ?? "platform-admin";
             var res = await lifecycle.ActivateExistingVersionAsync(appId, version, req, actor, ct);
             return Results.Ok(res);
@@ -284,8 +293,17 @@ public static class ControlPlaneEndpoints
             ActivateVersionRequest req,
             ClaimsPrincipal user,
             PolicyLifecycleService lifecycle,
+            PolicyGovernanceService governance,
             CancellationToken ct) =>
         {
+            var govSettings = await governance.GetGovernanceSettingsAsync(appId, ct);
+            if (govSettings.RequireFourEyesApproval)
+            {
+                return Results.Problem(
+                    title: "4-Eyes Policy Approval Required",
+                    detail: $"Direct activation is disabled for '{appId}'. Submit an approval request via POST /api/v1/apps/{appId}/policies/{policyId}/versions/{version}/approval-requests and have a second administrator approve it.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
             var actor = user.Identity?.Name ?? "platform-admin";
             var res = await lifecycle.ActivateExistingVersionAsync(appId, version, req, actor, ct, policyId);
             return Results.Ok(res);

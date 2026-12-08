@@ -49,7 +49,7 @@ namespace LegalVdr {
 }
 ```
 
-## Complex Cedar Policies
+## Cedar Policies
 
 ```cedar
 @id("managing-partner-firm-wide-access")

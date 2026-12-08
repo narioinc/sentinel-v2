@@ -39,8 +39,29 @@ public static class GovernanceAndScimEndpoints
         .WithName("ReplayPolicyAgainstHistoricalAudit");
 
         // --------------------------------------------------------------------
-        // 2. 4-Eyes Policy Approval Workflow
+        // 2. Optional 4-Eyes Policy Approval Settings & Workflow
         // --------------------------------------------------------------------
+        appGroup.MapGet("/governance/settings", async (
+            string appId,
+            PolicyGovernanceService governance,
+            CancellationToken ct) =>
+            Results.Ok(await governance.GetGovernanceSettingsAsync(appId, ct)))
+            .RequireKeyPermission("policies", "read")
+            .WithName("GetAppGovernanceSettings");
+
+        appGroup.MapPut("/governance/settings", async (
+            string appId,
+            UpdateAppGovernanceSettingsRequest req,
+            ClaimsPrincipal user,
+            PolicyGovernanceService governance,
+            CancellationToken ct) =>
+        {
+            var actor = user.Identity?.Name ?? "platform-admin";
+            return Results.Ok(await governance.UpdateGovernanceSettingsAsync(appId, req, actor, ct));
+        })
+        .RequireKeyPermission("policies", "activate", requirePlatformAdminForNonKeyCallers: true)
+        .WithName("UpdateAppGovernanceSettings");
+
         appGroup.MapPost("/policies/{policyId}/versions/{version:long}/approval-requests", async (
             string appId,
             string policyId,

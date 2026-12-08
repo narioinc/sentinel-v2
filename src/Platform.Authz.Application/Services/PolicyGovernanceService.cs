@@ -129,8 +129,47 @@ public sealed class PolicyGovernanceService(
     }
 
     // =========================================================================
-    // 2. 4-Eyes Policy Approval Workflow
+    // 2. Optional 4-Eyes Policy Approval Workflow & Governance Settings
     // =========================================================================
+    public async Task<AppGovernanceSettingsDto> GetGovernanceSettingsAsync(
+        string appId,
+        CancellationToken ct = default)
+    {
+        var key = $"governance/settings/{appId}";
+        var env = await store.ReadSecretAsync(key, ct);
+        if (env is not null && env.Metadata.TryGetValue("payload", out var json))
+        {
+            var dto = JsonSerializer.Deserialize<AppGovernanceSettingsDto>(json, JsonOpts);
+            if (dto is not null)
+                return dto;
+        }
+        return new AppGovernanceSettingsDto(appId, RequireFourEyesApproval: false);
+    }
+
+    public async Task<AppGovernanceSettingsDto> UpdateGovernanceSettingsAsync(
+        string appId,
+        UpdateAppGovernanceSettingsRequest request,
+        string actor,
+        CancellationToken ct = default)
+    {
+        var dto = new AppGovernanceSettingsDto(
+            AppId: appId,
+            RequireFourEyesApproval: request.RequireFourEyesApproval,
+            UpdatedBy: actor,
+            UpdatedAtUtc: DateTimeOffset.UtcNow);
+
+        var key = $"governance/settings/{appId}";
+        var json = JsonSerializer.Serialize(dto, JsonOpts);
+        await store.WriteSecretAsync(key, new SecretEnvelope(
+            KeyPath: key,
+            SecretHash: Sha256Hex(json),
+            Metadata: new Dictionary<string, string> { ["payload"] = json },
+            CreatedAtUtc: dto.UpdatedAtUtc!.Value,
+            ExpiresAtUtc: dto.UpdatedAtUtc!.Value.AddYears(10)), ct);
+
+        return dto;
+    }
+
     public async Task<PolicyApprovalRequestDto> SubmitApprovalRequestAsync(
         string appId,
         string policyId,

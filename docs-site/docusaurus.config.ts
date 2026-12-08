@@ -83,6 +83,12 @@ const config: Config = {
         },
         {
           type: 'docSidebar',
+          sidebarId: 'consoleSidebar',
+          label: 'Console Guide',
+          position: 'left',
+        },
+        {
+          type: 'docSidebar',
           sidebarId: 'adminSidebar',
           label: 'Cloud Admin Guide',
           position: 'left',

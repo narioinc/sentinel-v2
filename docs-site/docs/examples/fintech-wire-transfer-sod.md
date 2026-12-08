@@ -58,7 +58,7 @@ namespace TreasuryBank {
 }
 ```
 
-## Complex Cedar Policies
+## Cedar Policies
 
 ```cedar
 @id("analyst-approve-up-to-10k")

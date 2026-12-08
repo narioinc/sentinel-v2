@@ -50,7 +50,7 @@ namespace Marketplace {
 }
 ```
 
-## Complex Cedar Policies
+## Cedar Policies
 
 ```cedar
 @id("seller-manage-own-orders")

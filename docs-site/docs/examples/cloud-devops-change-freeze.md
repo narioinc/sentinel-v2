@@ -50,7 +50,7 @@ namespace CloudPlatform {
 }
 ```
 
-## Complex Cedar Policies
+## Cedar Policies
 
 ```cedar
 @id("engineer-staging-deploy-own-cost-center")

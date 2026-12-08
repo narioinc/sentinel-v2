@@ -54,7 +54,7 @@ namespace HospitalEhr {
 }
 ```
 
-## Complex Cedar Policies
+## Cedar Policies
 
 ```cedar
 @id("care-team-read-write")

@@ -51,7 +51,7 @@ namespace MediaStudio {
 }
 ```
 
-## Complex Cedar Policies
+## Cedar Policies
 
 ```cedar
 @id("subscriber-geo-licensed-stream")

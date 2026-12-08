@@ -66,12 +66,29 @@ public sealed class GovernanceAndScimTests : IClassFixture<WebApplicationFactory
         Assert.NotNull(replay);
         Assert.Equal(candidateVersion, replay!.CandidateVersion);
 
-        // 4. 4-Eyes Policy Approval using two REAL Org Admin sessions (sentinelmock + bob-reviewer)
+        // 4. Optional 4-Eyes Policy Approval Toggle + Two-Admin Workflow
         using var aliceClient = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
         var loginAlice = await aliceClient.PostAsJsonAsync(
             "/api/v1/auth/login",
             new LoginRequest("sentinelmock", "password"));
         Assert.Equal(HttpStatusCode.OK, loginAlice.StatusCode);
+
+        // Default: RequireFourEyesApproval == false
+        var defaultGov = await aliceClient.GetFromJsonAsync<AppGovernanceSettingsDto>(
+            "/api/v1/apps/app_brand_dam/governance/settings");
+        Assert.False(defaultGov!.RequireFourEyesApproval);
+
+        // Enable 4-Eyes Approval for app_brand_dam
+        var enableGov = await aliceClient.PutAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/governance/settings",
+            new UpdateAppGovernanceSettingsRequest(RequireFourEyesApproval: true));
+        Assert.Equal(HttpStatusCode.OK, enableGov.StatusCode);
+
+        // Direct activation MUST now be blocked with 409 Conflict!
+        var blockedDirect = await aliceClient.PostAsJsonAsync(
+            $"/api/v1/apps/app_brand_dam/policies/default/versions/{candidateVersion}/activate",
+            new ActivateVersionRequest("Attempt direct activation while 4-eyes enabled"));
+        Assert.Equal(HttpStatusCode.Conflict, blockedDirect.StatusCode);
 
         // Create second Org Admin (bob-reviewer) in the same organization
         var createBob = await aliceClient.PostAsJsonAsync(
@@ -111,7 +128,12 @@ public sealed class GovernanceAndScimTests : IClassFixture<WebApplicationFactory
         Assert.NotNull(approved.ActivationResult);
         Assert.Equal(candidateVersion, approved.ActivationResult!.ActiveVersion);
 
-        // Roll back to v2 so SCIM test evaluates standard Viewer policy cleanly
+        // Disable 4-Eyes Approval -> direct rollback to v2 works again!
+        var disableGov = await bobClient.PutAsJsonAsync(
+            "/api/v1/apps/app_brand_dam/governance/settings",
+            new UpdateAppGovernanceSettingsRequest(RequireFourEyesApproval: false));
+        Assert.Equal(HttpStatusCode.OK, disableGov.StatusCode);
+
         var rbResp = await bobClient.PostAsJsonAsync(
             "/api/v1/apps/app_brand_dam/policies/default/versions/2/activate",
             new ActivateVersionRequest("Rollback to v2 after approval test"));

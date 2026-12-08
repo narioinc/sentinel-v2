@@ -53,9 +53,35 @@ curl -X POST \
 
 ---
 
-## 2. 4-Eyes Policy Approval Workflow
+## 2. Optional 4-Eyes Policy Approval Workflow
 
-Enforce **Separation of Duties** so the engineer who submits a policy promotion cannot approve it themselves (self-approval is rejected with `409 Conflict`).
+**4-Eyes Policy Approval is opt-in per application (`requireFourEyesApproval: false` by default)** so dev/staging apps or small teams can keep one-click activation while regulated production apps enforce strict **Separation of Duties** (`409 Conflict` on direct activation or self-approval).
+
+### Step 0: Enable (or Disable) 4-Eyes Approval for an Application
+
+Toggle it in the **Organization Admin Portal → Policy Versions & Rollback** or via API:
+
+```bash
+# Enable 4-Eyes Policy Approval (Admin only)
+curl -X PUT \
+  -b admin_cookies.txt \
+  -H "Content-Type: application/json" \
+  -d '{"requireFourEyesApproval": true}' \
+  https://sentinel.internal/api/v1/apps/app_brand_dam/governance/settings
+```
+
+Sample Response (`200 OK`):
+
+```json
+{
+  "appId": "app_brand_dam",
+  "requireFourEyesApproval": true,
+  "updatedBy": "alice",
+  "updatedAtUtc": "2026-12-08T14:28:00Z"
+}
+```
+
+When enabled, direct calls to `POST .../versions/{version}/activate` return `409 Conflict` until disabled or approved by a second Admin.
 
 ### Step 1: Submit Approval Request (with Automatic What-If Impact)
 

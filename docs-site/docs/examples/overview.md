@@ -6,7 +6,7 @@ sidebar_label: Examples Overview
 
 # Real-World Authorization Examples
 
-This section provides **9 complete, industry-aligned Cedar authorization blueprints** demonstrating how Sentinel models complex RBAC, ABAC, multi-level entity hierarchies, `forbid` safety guardrails, separation of duties, temporal/context rules, and M2M isolation.
+This section provides **9 complete, industry-aligned Cedar authorization blueprints** demonstrating how Sentinel models RBAC, ABAC, multi-level entity hierarchies, `forbid` safety guardrails, separation of duties, temporal/context rules, and M2M isolation.
 
 Every example includes:
 - The **business & regulatory problem** being solved

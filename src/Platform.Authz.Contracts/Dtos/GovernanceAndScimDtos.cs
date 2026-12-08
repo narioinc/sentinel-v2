@@ -29,8 +29,17 @@ public sealed record PolicyReplayResultDto(
     IReadOnlyList<PolicyReplayDiffItemDto> Diffs);
 
 // ============================================================================
-// 2. 4-Eyes Policy Approval Workflow
+// 2. Optional 4-Eyes Policy Approval Workflow & Governance Settings
 // ============================================================================
+public sealed record AppGovernanceSettingsDto(
+    string AppId,
+    bool RequireFourEyesApproval,
+    string? UpdatedBy = null,
+    DateTimeOffset? UpdatedAtUtc = null);
+
+public sealed record UpdateAppGovernanceSettingsRequest(
+    bool RequireFourEyesApproval);
+
 public sealed record CreatePolicyApprovalRequest(
     string? Reason = null,
     bool IncludeReplayImpact = true,

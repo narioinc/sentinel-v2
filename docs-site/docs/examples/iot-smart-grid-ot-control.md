@@ -58,7 +58,7 @@ namespace GridTelemetry {
 }
 ```
 
-## Complex Cedar Policies
+## Cedar Policies
 
 ```cedar
 @id("m2m-gateway-ingest-telemetry")

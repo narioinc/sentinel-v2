@@ -21,6 +21,7 @@ import {
 import { OrgAuditTrailView } from "./components/OrgAuditTrailView";
 import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
 import { AppApiKeysTab } from "./components/AppApiKeysTab";
+import { FourEyesGovernanceBar } from "./components/FourEyesGovernanceBar";
 import { AuthGate } from "./components/AuthGate";
 import { UserSecurityModal } from "./components/UserSecurityModal";
 import { OrganizationView } from "./components/OrganizationView";
@@ -450,6 +451,19 @@ export const App: React.FC = () => {
               {activeTab === "versions" && (
                 <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
                   <div className="col-span-4 p-4 space-y-4 overflow-y-auto">
+                    <FourEyesGovernanceBar
+                      appId={currentApp.appId}
+                      policyId={effectivePolicyId}
+                      selectedVersion={targetVerNum}
+                      currentUser={currentUser?.userId}
+                      isAdmin={isAdmin}
+                      apiFetch={apiFetch}
+                      onApproved={() => {
+                        queryClient.invalidateQueries({ queryKey: ["versions", effectiveAppId, effectivePolicyId] });
+                        queryClient.invalidateQueries({ queryKey: ["policies", effectiveAppId] });
+                        queryClient.invalidateQueries({ queryKey: ["activations", effectiveAppId] });
+                      }}
+                    />
                     {/* Policy Profile Selector (shows all policies registered under this app) */}
                     <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
                       <div className="flex items-center justify-between">

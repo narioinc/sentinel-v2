@@ -49,7 +49,7 @@ namespace InsuranceCore {
 }
 ```
 
-## Complex Cedar Policies
+## Cedar Policies
 
 ```cedar
 @id("licensed-adjuster-approve-within-limit")

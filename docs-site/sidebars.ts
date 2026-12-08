@@ -166,6 +166,21 @@ const sidebars: SidebarsConfig = {
       ],
     },
   ],
+  consoleSidebar: [
+    {
+      type: 'category',
+      label: 'Admin & Developer Console',
+      collapsed: false,
+      items: [
+        'console/overview-and-onboarding',
+        'console/applications-and-policies',
+        'console/tenants-principals-and-keys',
+        'console/organization-users-and-sso',
+        'console/org-audit-trail',
+        'console/policy-playground',
+      ],
+    },
+  ],
 };
 
 export default sidebars;
