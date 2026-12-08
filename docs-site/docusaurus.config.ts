@@ -71,6 +71,12 @@ const config: Config = {
         },
         {
           type: 'docSidebar',
+          sidebarId: 'proxySidebar',
+          label: 'Sidecar Proxy',
+          position: 'left',
+        },
+        {
+          type: 'docSidebar',
           sidebarId: 'adminSidebar',
           label: 'Cloud Admin Guide',
           position: 'left',
@@ -102,6 +108,15 @@ const config: Config = {
             { label: 'Clustered Docker Compose', to: '/administrators/docker-compose-cluster' },
             { label: 'Admin Portal & Rollback', to: '/administrators/portal/admin-portal-policy-versions' },
             { label: 'Distroless Containers & Security', to: '/administrators/operations/ops-distroless-containers' },
+          ],
+        },
+        {
+          title: 'Sidecar Proxy',
+          items: [
+            { label: 'Overview', to: '/proxy/overview' },
+            { label: 'Docker Compose Quickstart', to: '/proxy/getting-started-docker-compose' },
+            { label: 'Kubernetes Native Sidecar', to: '/proxy/getting-started-kubernetes' },
+            { label: 'Data Sources & Transforms', to: '/proxy/data-sources' },
           ],
         },
       ],

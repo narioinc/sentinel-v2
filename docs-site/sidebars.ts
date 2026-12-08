@@ -108,6 +108,44 @@ const sidebars: SidebarsConfig = {
       ],
     },
   ],
+  proxySidebar: [
+    {
+      type: 'category',
+      label: 'Sidecar Proxy (sentinel-proxy)',
+      collapsed: false,
+      items: [
+        'proxy/overview',
+        {
+          type: 'category',
+          label: 'Getting Started',
+          collapsed: false,
+          items: [
+            'proxy/getting-started-docker-compose',
+            'proxy/getting-started-kubernetes',
+          ],
+        },
+        {
+          type: 'category',
+          label: 'Configuration Reference',
+          collapsed: false,
+          items: [
+            'proxy/data-sources',
+            'proxy/transforms-and-routing',
+          ],
+        },
+        {
+          type: 'category',
+          label: 'Real-World Use Cases',
+          collapsed: false,
+          items: [
+            'proxy/examples/multi-tenant-saas-dam',
+            'proxy/examples/healthcare-fhir-abac',
+            'proxy/examples/b2b-legacy-erp-gateway',
+          ],
+        },
+      ],
+    },
+  ],
 };
 
 export default sidebars;
