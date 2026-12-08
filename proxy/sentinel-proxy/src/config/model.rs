@@ -162,8 +162,61 @@ pub enum EnforcementMode {
     Shadow,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SentinelMode {
+    #[default]
+    Remote,
+    Embedded,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+pub struct EmbeddedCedarConfig {
+    /// Sentinel Control Plane base URL for syncing active Cedar policies, entities, and role grants.
+    /// Defaults to `sentinel.endpoint` if omitted.
+    #[serde(default)]
+    pub control_plane_url: Option<String>,
+    /// Policy profile ID to sync (default: "default").
+    #[serde(default = "default_policy_id")]
+    pub policy_id: String,
+    /// Background sync interval in seconds (default: 15).
+    #[serde(default = "default_sync_interval_seconds")]
+    pub sync_interval_seconds: u64,
+    /// Optional local Cedar policy text (for offline/unit testing without a control plane).
+    #[serde(default)]
+    pub static_policies: Option<String>,
+    /// Optional Cedar namespace when using static_policies (default: "").
+    #[serde(default)]
+    pub static_namespace: Option<String>,
+    /// Optional static entities JSON array when using static_policies.
+    #[serde(default)]
+    pub static_entities_json: Option<String>,
+}
+
+impl Default for EmbeddedCedarConfig {
+    fn default() -> Self {
+        Self {
+            control_plane_url: None,
+            policy_id: default_policy_id(),
+            sync_interval_seconds: default_sync_interval_seconds(),
+            static_policies: None,
+            static_namespace: None,
+            static_entities_json: None,
+        }
+    }
+}
+
+fn default_policy_id() -> String {
+    "default".to_string()
+}
+fn default_sync_interval_seconds() -> u64 {
+    15
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct SentinelConfig {
+    #[serde(default)]
+    pub mode: SentinelMode,
     #[serde(default)]
     pub transport: PdpTransport,
     pub endpoint: String,
@@ -179,6 +232,8 @@ pub struct SentinelConfig {
     pub enforcement_mode: EnforcementMode,
     #[serde(default)]
     pub cache: CacheConfig,
+    #[serde(default)]
+    pub embedded: EmbeddedCedarConfig,
 }
 
 fn default_pdp_timeout_ms() -> u64 {

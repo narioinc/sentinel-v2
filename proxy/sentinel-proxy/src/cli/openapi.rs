@@ -231,6 +231,7 @@ pub async fn run_init_from_openapi(opts: InitOptions) -> Result<String> {
             ..UpstreamConfig::default()
         },
         sentinel: SentinelConfig {
+            mode: SentinelMode::Remote,
             transport: PdpTransport::Grpc,
             endpoint: "http://sentinel-rbac-v3-pdp-grpc-headless:8081".to_string(),
             app_id: Some(opts.app_id),
@@ -239,6 +240,7 @@ pub async fn run_init_from_openapi(opts: InitOptions) -> Result<String> {
             on_pdp_error: OnPdpError::Deny,
             enforcement_mode: EnforcementMode::Enforce,
             cache: CacheConfig::default(),
+            embedded: EmbeddedCedarConfig::default(),
         },
         jwt_verifiers,
         defaults: DefaultsConfig {

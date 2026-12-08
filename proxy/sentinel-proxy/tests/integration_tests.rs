@@ -995,3 +995,102 @@ routes:
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[tokio::test]
+async fn embedded_cedar_edge_mode_in_process_evaluation() {
+    let (upstream_addr, upstream_hits) = spawn_mock_upstream().await;
+
+    let yaml = format!(
+        r#"
+version: "1"
+upstream:
+  url: "http://{upstream_addr}"
+sentinel:
+  mode: embedded
+  endpoint: "http://127.0.0.1:1"   # unused in static embedded mode -> proves zero network calls!
+  app_id: "app_edge_dam"
+  embedded:
+    static_namespace: "EdgeDam"
+    static_policies: |
+      permit (
+        principal in EdgeDam::Role::"Viewer",
+        action == EdgeDam::Action::"View",
+        resource is EdgeDam::Asset
+      );
+      forbid (
+        principal,
+        action == EdgeDam::Action::"View",
+        resource is EdgeDam::Asset
+      ) when {{ resource.isArchived == true }};
+    static_entities_json: |
+      [
+        {{ "entityType": "Asset", "entityId": "public-1", "attributes": {{ "isArchived": false }} }},
+        {{ "entityType": "Asset", "entityId": "old-2", "attributes": {{ "isArchived": true }} }}
+      ]
+defaults:
+  principal:
+    type: {{ literal: "User" }}
+    id: {{ header: X-User-Id }}
+    roles:
+      sources:
+        - header: X-User-Roles
+      transforms: [{{ split: "," }}, trim]
+      required: false
+routes:
+  - name: asset_view
+    methods: [GET]
+    path: "/api/v1/assets/{{id}}"
+    action: {{ literal: "View" }}
+    resource:
+      type: {{ literal: "Asset" }}
+      id: {{ path_param: id }}
+"#
+    );
+
+    let cfg = parse_config_str(&yaml).expect("valid embedded cedar config");
+    let metrics = Arc::new(ProxyMetrics::default());
+    let pdp = build_pdp_client(&cfg.sentinel, metrics.clone())
+        .await
+        .expect("embedded cedar pdp initialized");
+    let state = Arc::new(ProxyState::new(cfg, pdp, metrics).unwrap());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = run_proxy_server(state, listener).await;
+    });
+
+    let client = reqwest::Client::new();
+
+    // 1. Viewer on active asset -> ALLOW (evaluated locally in-process!)
+    let r = client
+        .get(format!("http://{addr}/api/v1/assets/public-1"))
+        .header("X-User-Id", "bob")
+        .header("X-User-Roles", "Viewer")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+
+    // 2. Viewer on archived asset -> FORBID -> 403, upstream untouched!
+    let r = client
+        .get(format!("http://{addr}/api/v1/assets/old-2"))
+        .header("X-User-Id", "bob")
+        .header("X-User-Roles", "Viewer")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+
+    // 3. User without Viewer role -> DENY -> 403, upstream untouched!
+    let r = client
+        .get(format!("http://{addr}/api/v1/assets/public-1"))
+        .header("X-User-Id", "charlie")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+}

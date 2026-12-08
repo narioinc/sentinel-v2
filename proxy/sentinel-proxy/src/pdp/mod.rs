@@ -1,3 +1,4 @@
+pub mod embedded;
 pub mod grpc;
 pub mod http;
 
@@ -5,7 +6,7 @@ pub mod proto {
     tonic::include_proto!("platform.authz.v1");
 }
 
-use crate::config::model::{PdpTransport, SentinelConfig};
+use crate::config::model::{PdpTransport, SentinelConfig, SentinelMode};
 use crate::extractor::{CheckCanBatchInput, CheckCanInput};
 use crate::telemetry::ProxyMetrics;
 use anyhow::Result;
@@ -125,9 +126,12 @@ pub async fn build_pdp_client(
     cfg: &SentinelConfig,
     metrics: Arc<ProxyMetrics>,
 ) -> Result<Arc<dyn PdpClient>> {
-    let raw: Arc<dyn PdpClient> = match cfg.transport {
-        PdpTransport::Grpc => Arc::new(grpc::GrpcPdpClient::connect(cfg).await?),
-        PdpTransport::Http => Arc::new(http::HttpPdpClient::new(cfg)?),
+    let raw: Arc<dyn PdpClient> = match cfg.mode {
+        SentinelMode::Embedded => Arc::new(embedded::EmbeddedCedarPdpClient::new(cfg).await?),
+        SentinelMode::Remote => match cfg.transport {
+            PdpTransport::Grpc => Arc::new(grpc::GrpcPdpClient::connect(cfg).await?),
+            PdpTransport::Http => Arc::new(http::HttpPdpClient::new(cfg)?),
+        },
     };
     Ok(Arc::new(CachingPdpClient::new(raw, cfg, metrics)))
 }
