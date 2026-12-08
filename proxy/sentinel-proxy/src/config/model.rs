@@ -35,6 +35,9 @@ pub struct ServerConfig {
     pub max_body_bytes: usize,
     #[serde(default = "default_request_timeout_ms")]
     pub request_timeout_ms: u64,
+    /// Only trust X-Forwarded-For for client_ip when running behind a trusted Ingress/LB.
+    #[serde(default)]
+    pub trust_forwarded_headers: bool,
 }
 
 impl Default for ServerConfig {
@@ -44,6 +47,7 @@ impl Default for ServerConfig {
             admin_listen_addr: default_admin_listen_addr(),
             max_body_bytes: default_max_body_bytes(),
             request_timeout_ms: default_request_timeout_ms(),
+            trust_forwarded_headers: false,
         }
     }
 }
@@ -215,6 +219,9 @@ pub struct JwtVerifierConfig {
     pub jwks_uri: Option<String>,
     #[serde(default = "default_true")]
     pub verify_signature: bool,
+    /// Allow plain http:// jwks_uri (ONLY for local development; production requires https://).
+    #[serde(default)]
+    pub allow_insecure_http: bool,
     #[serde(default = "default_jwks_refresh_seconds")]
     pub jwks_refresh_seconds: u64,
     #[serde(default)]

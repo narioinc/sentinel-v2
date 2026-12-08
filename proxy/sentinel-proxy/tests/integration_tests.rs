@@ -653,3 +653,209 @@ routes:
     std::env::remove_var("SENTINEL_TEST_TENANT");
     std::env::remove_var("SENTINEL_TEST_ROLES");
 }
+
+#[tokio::test]
+async fn security_hardening_regression_suite() {
+    use sentinel_proxy::extractor::jwt::JwtVerifierRegistry;
+    use sentinel_proxy::proxy::is_safe_request_path;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // 1. Path safety checks
+    assert!(is_safe_request_path("/api/v1/assets/hero-banner"));
+    assert!(!is_safe_request_path("/public/../api/v1/assets/secret"));
+    assert!(!is_safe_request_path("/public/%2e%2e/api/v1/assets/secret"));
+    assert!(!is_safe_request_path("/api/v1/assets%2fsecret"));
+    assert!(!is_safe_request_path("//api/v1/assets/1"));
+    assert!(!is_safe_request_path("/api/v1/assets/./1"));
+    assert!(!is_safe_request_path("/api/v1/assets/%00"));
+
+    // 2. Non-HTTPS jwks_uri rejected by default, allowed only with allow_insecure_http: true
+    let insecure_jwks_yaml = r#"
+version: "1"
+sentinel:
+  endpoint: "http://127.0.0.1:8081"
+  app_id: "app_sec"
+jwt_verifiers:
+  idp:
+    jwks_uri: "http://idp.example.com/jwks.json"
+routes:
+  - name: health
+    path: "/healthz"
+    authz: bypass
+"#;
+    assert!(
+        parse_config_str(insecure_jwks_yaml).is_err(),
+        "http:// jwks_uri must be rejected by default"
+    );
+
+    let dev_jwks_yaml = insecure_jwks_yaml.replace(
+        "jwks_uri: \"http://idp.example.com/jwks.json\"",
+        "jwks_uri: \"http://idp.example.com/jwks.json\"\n    allow_insecure_http: true",
+    );
+    let dev_cfg = parse_config_str(&dev_jwks_yaml).expect("allowed with allow_insecure_http");
+
+    // 3. JWT symmetric algorithm (HS256) rejected before JWKS fetch
+    let reg = JwtVerifierRegistry::new(&dev_cfg.jwt_verifiers).unwrap();
+    let verifier = reg.get("idp").unwrap();
+    let hs256_hdr = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+    let hs256_body = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(r#"{"sub":"attacker","exp":9999999999}"#);
+    let hs256_token = format!("{hs256_hdr}.{hs256_body}.fakesig");
+    let err = verifier.verify_and_decode(&hs256_token).await.unwrap_err();
+    assert!(
+        err.to_string().contains("not allowed"),
+        "expected HS256 rejection, got: {err}"
+    );
+
+    // 4. Live proxy security checks: path traversal, duplicate Authorization,
+    //    auto-stripping inject_headers on bypass, Connection hop-by-hop stripping,
+    //    app_id path injection, and request_timeout_ms -> 504
+    let (upstream_addr, upstream_hits) = spawn_mock_upstream().await;
+    let (pdp_addr, _pdp_calls) = spawn_mock_pdp().await;
+
+    let yaml = format!(
+        r#"
+version: "1"
+server:
+  request_timeout_ms: 2000
+  trust_forwarded_headers: false
+upstream:
+  url: "http://{upstream_addr}"
+  strip_client_headers: []
+  inject_headers:
+    principal_id: "X-Auth-User"
+sentinel:
+  transport: grpc
+  endpoint: "http://{pdp_addr}"
+  api_key: "test-secret-key"
+defaults:
+  app_id:
+    sources:
+      - header: X-App-Id
+      - literal: "app_brand_dam"
+  principal:
+    type: {{ literal: "User" }}
+    id: {{ header: X-User-Id }}
+routes:
+  - name: public
+    methods: [GET]
+    paths: ["/public/*"]
+    authz: bypass
+  - name: assets
+    methods: [GET]
+    path: "/api/v1/assets/{{id}}"
+    action: {{ literal: "view" }}
+    resource:
+      type: {{ literal: "Asset" }}
+      id: {{ path_param: id }}
+"#
+    );
+
+    let cfg = parse_config_str(&yaml).unwrap();
+    let metrics = Arc::new(ProxyMetrics::default());
+    let pdp = build_pdp_client(&cfg.sentinel, metrics.clone()).await.unwrap();
+    let state = Arc::new(ProxyState::new(cfg, pdp, metrics).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = run_proxy_server(state, listener).await;
+    });
+
+    // 4a. Raw TCP request with `/public/../api/v1/assets/secret` -> 400 Bad Request, 0 upstream hits
+    let mut stream = tokio::net::TcpStream::connect(proxy_addr).await.unwrap();
+    stream
+        .write_all(b"GET /public/../api/v1/assets/secret HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut raw_resp = Vec::new();
+    stream.read_to_end(&mut raw_resp).await.unwrap();
+    let resp_str = String::from_utf8_lossy(&raw_resp);
+    assert!(resp_str.starts_with("HTTP/1.1 400"), "expected 400, got: {resp_str}");
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 0);
+
+    // 4b. Duplicate Authorization headers -> 400 Bad Request
+    let mut stream = tokio::net::TcpStream::connect(proxy_addr).await.unwrap();
+    stream
+        .write_all(b"GET /api/v1/assets/1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer a\r\nAuthorization: Bearer b\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut raw_resp = Vec::new();
+    stream.read_to_end(&mut raw_resp).await.unwrap();
+    let resp_str = String::from_utf8_lossy(&raw_resp);
+    assert!(resp_str.starts_with("HTTP/1.1 400"), "expected 400 for duplicate auth, got: {resp_str}");
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 0);
+
+    // 4c. Auto-stripping inject_headers (X-Auth-User) on bypass route + Connection-nominated header stripping
+    let client = reqwest::Client::new();
+    let r = client
+        .get(format!("http://{proxy_addr}/public/logo.png"))
+        .header("X-Auth-User", "spoofed-admin")
+        .header("Connection", "X-Hop-Secret")
+        .header("X-Hop-Secret", "should-be-stripped")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let echo: Value = r.json().await.unwrap();
+    assert!(
+        echo["headers"].get("x-auth-user").is_none(),
+        "configured inject_headers must be auto-stripped even on bypass routes"
+    );
+    assert!(
+        echo["headers"].get("x-hop-secret").is_none(),
+        "Connection-nominated hop-by-hop header must be stripped"
+    );
+
+    // 4d. app_id path traversal (`../admin`) rejected with 400 before PDP
+    let r = client
+        .get(format!("http://{proxy_addr}/api/v1/assets/1"))
+        .header("X-User-Id", "alice")
+        .header("X-App-Id", "../admin")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+
+    // 4e. Slow upstream hits server.request_timeout_ms -> 504 Gateway Timeout
+    let slow_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow_addr = slow_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Ok((_sock, _)) = slow_listener.accept().await {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
+    let timeout_yaml = format!(
+        r#"
+version: "1"
+server:
+  request_timeout_ms: 150
+upstream:
+  url: "http://{slow_addr}"
+sentinel:
+  transport: grpc
+  endpoint: "http://{pdp_addr}"
+  app_id: "app_brand_dam"
+  api_key: "test-secret-key"
+routes:
+  - name: slow
+    path: "/slow"
+    authz: bypass
+"#
+    );
+    let t_cfg = parse_config_str(&timeout_yaml).unwrap();
+    let t_metrics = Arc::new(ProxyMetrics::default());
+    let t_pdp = build_pdp_client(&t_cfg.sentinel, t_metrics.clone()).await.unwrap();
+    let t_state = Arc::new(ProxyState::new(t_cfg, t_pdp, t_metrics).unwrap());
+    let t_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let t_proxy_addr = t_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = run_proxy_server(t_state, t_listener).await;
+    });
+    let r = client
+        .get(format!("http://{t_proxy_addr}/slow"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 504);
+}

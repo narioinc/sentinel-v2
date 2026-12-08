@@ -1,3 +1,4 @@
+use crate::config::is_valid_app_id;
 use crate::config::model::{BatchRequire, SentinelConfig};
 use crate::extractor::{CheckCanBatchInput, CheckCanInput};
 use crate::pdp::{PdpClient, PdpDecision};
@@ -134,6 +135,9 @@ impl PdpClient for HttpPdpClient {
         input: &CheckCanInput,
         traceparent: Option<&str>,
     ) -> Result<PdpDecision> {
+        if !is_valid_app_id(&input.app_id) {
+            return Err(anyhow!("Invalid app_id '{}' rejected", input.app_id));
+        }
         let url = format!("{}/api/v1/apps/{}/authorize/can", self.base_url, input.app_id);
 
         let body = HttpCanRequest {
@@ -201,6 +205,9 @@ impl PdpClient for HttpPdpClient {
         input: &CheckCanBatchInput,
         traceparent: Option<&str>,
     ) -> Result<PdpDecision> {
+        if !is_valid_app_id(&input.app_id) {
+            return Err(anyhow!("Invalid app_id '{}' rejected", input.app_id));
+        }
         let url = format!(
             "{}/api/v1/apps/{}/authorize/can-batch",
             self.base_url, input.app_id

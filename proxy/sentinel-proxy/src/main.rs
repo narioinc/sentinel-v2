@@ -104,7 +104,7 @@ async fn main() -> Result<()> {
             let cfg = load_config(&config)?;
             let router = RouteMatcher::compile(&cfg.routes)?;
             let jwt_registry = Arc::new(JwtVerifierRegistry::new(&cfg.jwt_verifiers)?);
-            let extractor = ExtractionEngine::new(jwt_registry);
+            let extractor = ExtractionEngine::from_config(&cfg, jwt_registry);
 
             let (pure_path, query) = match path.split_once('?') {
                 Some((p, q)) => (p.to_string(), Some(q)),

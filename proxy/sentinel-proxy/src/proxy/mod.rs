@@ -36,6 +36,7 @@ pub struct ProxyState {
     pub pdp: Arc<dyn PdpClient>,
     pub metrics: Arc<ProxyMetrics>,
     pub upstream_base: String,
+    pub effective_strip_headers: Vec<String>,
     pub upstream_client: Client<HttpConnector, ProxyBody>,
 }
 
@@ -52,7 +53,7 @@ impl ProxyState {
             .map(|r| route_requires_body(&config, r))
             .collect();
         let jwt_registry = Arc::new(JwtVerifierRegistry::new(&config.jwt_verifiers)?);
-        let extractor = ExtractionEngine::new(jwt_registry);
+        let extractor = ExtractionEngine::from_config(&config, jwt_registry);
 
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_millis(
@@ -63,6 +64,26 @@ impl ProxyState {
 
         let upstream_base = config.upstream.resolved_url().trim_end_matches('/').to_string();
 
+        // Always strip configured inject_headers in addition to strip_client_headers
+        // so callers can never spoof trusted headers on bypass or partial-header routes.
+        let mut effective_strip_headers = config.upstream.strip_client_headers.clone();
+        for h in [
+            &config.upstream.inject_headers.decision,
+            &config.upstream.inject_headers.policy_version,
+            &config.upstream.inject_headers.principal_id,
+            &config.upstream.inject_headers.tenant_id,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !effective_strip_headers
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(h))
+            {
+                effective_strip_headers.push(h.clone());
+            }
+        }
+
         Ok(Self {
             config,
             router,
@@ -71,6 +92,7 @@ impl ProxyState {
             pdp,
             metrics,
             upstream_base,
+            effective_strip_headers,
             upstream_client,
         })
     }
@@ -172,6 +194,28 @@ pub async fn handle_request(
         .and_then(|v| v.to_str().ok());
     let traceparent = ensure_traceparent(incoming_tp);
 
+    // 0. Strict path safety check BEFORE route matching (prevents /public/../api/secret bypass)
+    if !is_safe_request_path(&path) {
+        state.metrics.inc_denied();
+        warn!(method = %method, path = %path, "Rejected unsafe request path (traversal/encoding/double-slash)");
+        return problem_response(
+            StatusCode::BAD_REQUEST,
+            "Bad Request",
+            "Request path contains disallowed segments or encodings",
+        );
+    }
+
+    // Reject duplicate Authorization headers to prevent parser disagreement
+    if req.headers().get_all(http::header::AUTHORIZATION).iter().count() > 1 {
+        state.metrics.inc_extraction_error();
+        warn!(method = %method, path = %path, "Rejected request with duplicate Authorization headers");
+        return problem_response(
+            StatusCode::BAD_REQUEST,
+            "Bad Request",
+            "Duplicate Authorization headers are not permitted",
+        );
+    }
+
     // 1. Match route
     let Some(matched) = state.router.match_request(method.as_str(), &path) else {
         state.metrics.inc_denied();
@@ -191,7 +235,7 @@ pub async fn handle_request(
         RouteAuthzMode::Bypass => {
             state.metrics.inc_bypassed();
             let (mut parts, body) = req.into_parts();
-            sanitize_headers(&mut parts.headers, &state.config.upstream.strip_client_headers);
+            sanitize_headers(&mut parts.headers, &state.effective_strip_headers);
             inject_traceparent(&mut parts.headers, &traceparent);
             return forward_to_upstream(
                 &state,
@@ -228,22 +272,28 @@ pub async fn handle_request(
         }
     }
     let host = header_map.get("host").cloned();
-    let client_ip = header_map
-        .get("x-forwarded-for")
-        .and_then(|v| v.split(',').next())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| remote_addr.ip().to_string());
+    let client_ip = if state.config.server.trust_forwarded_headers {
+        header_map
+            .get("x-forwarded-for")
+            .and_then(|v| v.split(',').next())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| remote_addr.ip().to_string())
+    } else {
+        remote_addr.ip().to_string()
+    };
+
+    let req_timeout = Duration::from_millis(state.config.server.request_timeout_ms);
 
     let (body_bytes, upstream_body): (Option<Vec<u8>>, ProxyBody) = if needs_body {
         let limited = Limited::new(body, state.config.server.max_body_bytes);
-        match limited.collect().await {
-            Ok(collected) => {
+        match tokio::time::timeout(req_timeout, limited.collect()).await {
+            Ok(Ok(collected)) => {
                 let bytes = collected.to_bytes();
                 let vec = bytes.to_vec();
                 (Some(vec), full_body(bytes))
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 state.metrics.inc_extraction_error();
                 warn!(route = %route.name, error = %e, "Request body exceeded max_body_bytes or failed to read");
                 return problem_response(
@@ -253,6 +303,15 @@ pub async fn handle_request(
                         "Request body exceeds limit of {} bytes",
                         state.config.server.max_body_bytes
                     ),
+                );
+            }
+            Err(_) => {
+                state.metrics.inc_extraction_error();
+                warn!(route = %route.name, "Timed out reading request body");
+                return problem_response(
+                    StatusCode::REQUEST_TIMEOUT,
+                    "Request Timeout",
+                    "Timed out reading request body",
                 );
             }
         }
@@ -293,7 +352,7 @@ pub async fn handle_request(
     let (decision_res, principal_id_opt, tenant_id_opt) = match &plan {
         AuthzPlan::Bypass => {
             state.metrics.inc_bypassed();
-            sanitize_headers(&mut parts.headers, &state.config.upstream.strip_client_headers);
+            sanitize_headers(&mut parts.headers, &state.effective_strip_headers);
             inject_traceparent(&mut parts.headers, &traceparent);
             return forward_to_upstream(
                 &state,
@@ -382,7 +441,7 @@ pub async fn handle_request(
     };
 
     // 6. Sanitize & inject headers, then forward to upstream app
-    sanitize_headers(&mut parts.headers, &state.config.upstream.strip_client_headers);
+    sanitize_headers(&mut parts.headers, &state.effective_strip_headers);
     inject_traceparent(&mut parts.headers, &traceparent);
     inject_sentinel_headers(
         &mut parts.headers,
@@ -424,7 +483,21 @@ async fn forward_to_upstream(
         }
     };
 
-    // Remove hop-by-hop headers before forwarding
+    // Remove RFC 9110 §7.6.1 dynamic Connection-nominated hop-by-hop headers first
+    let nominated: Vec<HeaderName> = headers
+        .get_all(http::header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(|name| HeaderName::from_bytes(name.as_bytes()).ok())
+        .collect();
+    for h in nominated {
+        headers.remove(h);
+    }
+
+    // Remove static hop-by-hop headers before forwarding
     headers.remove("connection");
     headers.remove("keep-alive");
     headers.remove("proxy-authenticate");
@@ -453,9 +526,10 @@ async fn forward_to_upstream(
         }
     };
 
-    match state.upstream_client.request(upstream_req).await {
-        Ok(resp) => resp.map(|b| b.boxed()),
-        Err(e) => {
+    let timeout = Duration::from_millis(state.config.server.request_timeout_ms);
+    match tokio::time::timeout(timeout, state.upstream_client.request(upstream_req)).await {
+        Ok(Ok(resp)) => resp.map(|b| b.boxed()),
+        Ok(Err(e)) => {
             state.metrics.inc_upstream_error();
             error!(target = %target_url, error = %e, "Upstream request failed");
             problem_response(
@@ -464,7 +538,39 @@ async fn forward_to_upstream(
                 "Upstream application is unreachable",
             )
         }
+        Err(_) => {
+            state.metrics.inc_upstream_error();
+            error!(target = %target_url, timeout_ms = state.config.server.request_timeout_ms, "Upstream request timed out");
+            problem_response(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Gateway Timeout",
+                "Upstream application timed out",
+            )
+        }
     }
+}
+
+/// Reject raw request paths that could trigger proxy-vs-upstream path normalization mismatches:
+/// dot-segments (`..`, `.`), double slashes (`//`), backslashes (`\`), null bytes (`%00`),
+/// or percent-encoded slashes/backslashes/dots (`%2f`, `%5c`, `%2e`).
+pub fn is_safe_request_path(path: &str) -> bool {
+    if !path.starts_with('/') || path.contains("//") || path.contains('\\') || path.contains('\0') {
+        return false;
+    }
+    let lower = path.to_ascii_lowercase();
+    if lower.contains("%00")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower.contains("%2e")
+    {
+        return false;
+    }
+    for segment in path.split('/') {
+        if segment == "." || segment == ".." {
+            return false;
+        }
+    }
+    true
 }
 
 fn sanitize_headers(headers: &mut HeaderMap, patterns: &[String]) {

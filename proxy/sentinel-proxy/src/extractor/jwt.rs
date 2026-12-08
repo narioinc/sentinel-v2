@@ -2,8 +2,8 @@ use crate::config::model::JwtVerifierConfig;
 use anyhow::{anyhow, Context, Result};
 use arc_swap::ArcSwap;
 use base64::Engine;
-use jsonwebtoken::jwk::JwkSet;
-use jsonwebtoken::{decode, decode_header, DecodingKey, Validation};
+use jsonwebtoken::jwk::{JwkSet, KeyAlgorithm};
+use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,6 +30,7 @@ impl JwtVerifierRegistry {
     pub fn new(configs: &HashMap<String, JwtVerifierConfig>) -> Result<Self> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("Failed to build HTTP client for JWKS")?;
 
@@ -103,6 +104,13 @@ impl JwtVerifierInstance {
         }
 
         let header = decode_header(token).context("Invalid JWT header")?;
+        if !is_allowed_asymmetric_alg(header.alg) {
+            return Err(anyhow!(
+                "JWT algorithm '{:?}' is not allowed; only asymmetric algorithms (RS256/384/512, ES256/384, EdDSA) are permitted",
+                header.alg
+            ));
+        }
+
         let jwks = self.get_or_fetch_jwks(header.kid.as_deref()).await?;
 
         let jwk = if let Some(kid) = &header.kid {
@@ -114,11 +122,22 @@ impl JwtVerifierInstance {
                 .ok_or_else(|| anyhow!("JWKS endpoint returned no keys"))?
         };
 
+        if let Some(jwk_alg) = jwk.common.key_algorithm {
+            if !key_alg_matches(jwk_alg, header.alg) {
+                return Err(anyhow!(
+                    "JWT header alg '{:?}' does not match JWK key algorithm '{:?}'",
+                    header.alg,
+                    jwk_alg
+                ));
+            }
+        }
+
         let decoding_key =
             DecodingKey::from_jwk(jwk).context("Failed to construct DecodingKey from JWK")?;
 
         let mut validation = Validation::new(header.alg);
         validation.validate_exp = true;
+        validation.validate_nbf = true;
         if let Some(iss) = &self.config.issuer {
             validation.set_issuer(&[iss]);
         }
@@ -202,4 +221,28 @@ pub fn resolve_claim_path<'a>(claims: &'a Value, path: &str) -> Option<&'a Value
         current = current.get(segment)?;
     }
     Some(current)
+}
+
+fn is_allowed_asymmetric_alg(alg: Algorithm) -> bool {
+    matches!(
+        alg,
+        Algorithm::RS256
+            | Algorithm::RS384
+            | Algorithm::RS512
+            | Algorithm::ES256
+            | Algorithm::ES384
+            | Algorithm::EdDSA
+    )
+}
+
+fn key_alg_matches(jwk_alg: KeyAlgorithm, header_alg: Algorithm) -> bool {
+    matches!(
+        (jwk_alg, header_alg),
+        (KeyAlgorithm::RS256, Algorithm::RS256)
+            | (KeyAlgorithm::RS384, Algorithm::RS384)
+            | (KeyAlgorithm::RS512, Algorithm::RS512)
+            | (KeyAlgorithm::ES256, Algorithm::ES256)
+            | (KeyAlgorithm::ES384, Algorithm::ES384)
+            | (KeyAlgorithm::EdDSA, Algorithm::EdDSA)
+    )
 }

@@ -91,8 +91,16 @@ routes:
 
 ## Security & Resilience Controls
 
-### Header Anti-Spoofing & Trusted Injection
-Always strip client-supplied `X-Sentinel-*` headers before injecting verified decision headers so callers cannot forge authorization metadata:
+`sentinel-proxy` enforces strict defensive defaults at the HTTP layer before any route matching or authorization check runs:
+
+### 1. Strict Request Path & Header Hygiene (Always Enforced)
+- **Path traversal & encoding rejection (`400 Bad Request`)**: Requests containing dot-segments (`/.`, `/..`, `/public/../api`), double slashes (`//`), backslashes (`\`), null bytes (`%00`), or percent-encoded path delimiters/dots (`%2f`, `%5c`, `%2e`) are rejected immediately before route matching. This prevents proxy-vs-upstream normalization bypasses (such as `/public/../api/secret` matching a `/public/*` bypass rule).
+- **Duplicate `Authorization` rejection (`400 Bad Request`)**: Requests carrying multiple `Authorization` headers are rejected to prevent parser disagreement between the proxy and downstream services.
+- **Strict `app_id` validation (`400 Bad Request`)**: Extracted `app_id` values must match `^[A-Za-z0-9._-]+$` (rejecting `/` and `..`) to prevent URL path injection against Sentinel's HTTP PDP endpoint.
+- **RFC 9110 §7.6.1 `Connection` hop-by-hop stripping**: Any header names listed inside an incoming `Connection:` header are stripped alongside standard hop-by-hop headers before forwarding.
+
+### 2. Header Anti-Spoofing & Trusted Injection
+All configured `inject_headers.*` header names are **automatically stripped** from incoming client requests (even on `bypass` routes and even if omitted from `strip_client_headers`), so callers can never forge trusted identity or decision headers:
 
 ```yaml
 upstream:
@@ -107,9 +115,21 @@ upstream:
     tenant_id: "X-Sentinel-Tenant-Id"
 ```
 
-### Fail-Closed Defaults & Body Limits
-- **`on_pdp_error: deny`** *(default)*: Returns `503 Service Unavailable` if Sentinel PDP is unreachable or times out (`timeout_ms`).
-- **`server.max_body_bytes`** *(default `1048576` = 1 MiB)*: Protects against memory exhaustion on routes that inspect JSON/form bodies (returns `413 Payload Too Large` if exceeded).
+### 3. Untrusted `X-Forwarded-For` Protection
+By default (`server.trust_forwarded_headers: false`), `request_meta: client_ip` uses the direct TCP peer IP so untrusted callers cannot spoof `X-Forwarded-For`. Only enable `trust_forwarded_headers: true` when `sentinel-proxy` sits behind a trusted Ingress Controller or load balancer that overwrites `X-Forwarded-For`:
+
+```yaml
+server:
+  trust_forwarded_headers: true         # default: false (opt-in behind trusted Ingress/LB)
+  request_timeout_ms: 30000             # enforced on body reads (408) and upstream calls (504)
+  max_body_bytes: 1048576               # 1 MiB cap for body-inspecting routes (413)
+```
+
+### 4. Fail-Closed Defaults, Timeouts & Body Limits
+- **`on_pdp_error: deny`** *(default)*: Returns `503 Service Unavailable` if Sentinel PDP is unreachable or times out (`sentinel.timeout_ms`).
+- **`server.request_timeout_ms`** *(default `30000` ms)*: Enforced on both buffered body reads (`408 Request Timeout`) and upstream requests (`504 Gateway Timeout`).
+- **`server.max_body_bytes`** *(default `1048576` = 1 MiB)*: Protects against memory exhaustion on routes that inspect JSON/form bodies (`413 Payload Too Large`).
+- **Pre-compiled extractors**: All `regex_extract` patterns and `body_json` JSONPaths are compiled once at startup with zero per-request compilation overhead.
 
 ### Optional Short-TTL Decision Cache
 For read-heavy APIs where a few seconds of cache TTL is acceptable, enable the bounded lock-free `moka` cache:

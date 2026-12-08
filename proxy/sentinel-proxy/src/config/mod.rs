@@ -51,6 +51,12 @@ pub fn validate_config(cfg: &ProxyConfig) -> Result<()> {
     Url::parse(&cfg.sentinel.endpoint)
         .with_context(|| format!("Invalid sentinel.endpoint '{}'", cfg.sentinel.endpoint))?;
 
+    if let Some(app_id) = cfg.sentinel.app_id.as_deref().filter(|s| !s.is_empty()) {
+        if !is_valid_app_id(app_id) {
+            bail!("sentinel.app_id '{app_id}' contains invalid characters (allowed: A-Z, a-z, 0-9, '.', '_', '-')");
+        }
+    }
+
     if cfg.routes.is_empty() {
         bail!("At least one route must be configured under 'routes'");
     }
@@ -63,8 +69,13 @@ pub fn validate_config(cfg: &ProxyConfig) -> Result<()> {
             );
         }
         if let Some(uri) = &verifier.jwks_uri {
-            Url::parse(uri)
+            let parsed = Url::parse(uri)
                 .with_context(|| format!("jwt_verifiers.{name}: invalid jwks_uri '{uri}'"))?;
+            if parsed.scheme() != "https" && !(verifier.allow_insecure_http && parsed.scheme() == "http") {
+                bail!(
+                    "jwt_verifiers.{name}: jwks_uri '{uri}' must use https:// (set allow_insecure_http: true only for local dev)"
+                );
+            }
         }
         if verifier.source.header.is_none() && verifier.source.cookie.is_none() {
             bail!("jwt_verifiers.{name}: must specify either source.header or source.cookie");
@@ -275,6 +286,16 @@ fn validate_extractor(cfg: &ProxyConfig, path: &str, spec: &ExtractorSpec) -> Re
         }
     }
     Ok(())
+}
+
+/// Strictly validate Sentinel app_id to prevent URL path traversal in HTTP PDP calls.
+pub fn is_valid_app_id(app_id: &str) -> bool {
+    !app_id.is_empty()
+        && app_id != "."
+        && app_id != ".."
+        && app_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// Returns true if any extractor active for this route reads from the HTTP request body.

@@ -147,6 +147,13 @@ defaults:
         verifier: corp_oidc
 ```
 
+:::info Strict JWT & JWKS Enforcement
+When `verify_signature: true` (the default):
+- **Asymmetric algorithm allowlist**: Only `RS256`, `RS384`, `RS512`, `ES256`, `ES384`, and `EdDSA` are accepted (`HS256`/`HS384`/`HS512` and `none` are rejected), and `header.alg` must match the JWK's `alg` when declared.
+- **Expiration & Not-Before**: Both `exp` and `nbf` claims are strictly validated.
+- **HTTPS-only JWKS & no redirects**: `jwks_uri` must use `https://` (set `allow_insecure_http: true` only for local development), and HTTP redirects are disabled on JWKS fetches to mitigate SSRF.
+:::
+
 :::warning Trusted Gateway Mode (`verify_signature: false`)
 Only set `verify_signature: false` if an upstream API Gateway or Ingress Controller has **already cryptographically verified** the JWT and stripped untrusted `Authorization` headers.
 :::
@@ -203,7 +210,7 @@ action:
 
 ### 11. `request_meta` — Built-In HTTP Request Metadata
 Extracts built-in metadata from the incoming HTTP connection:
-- `client_ip` (respects first IP in `X-Forwarded-For`, falling back to TCP peer IP)
+- `client_ip` (uses TCP peer IP by default; respects leftmost `X-Forwarded-For` IP only when `server.trust_forwarded_headers: true`)
 - `method`
 - `path`
 - `host`

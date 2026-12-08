@@ -1,5 +1,6 @@
 pub mod jwt;
 
+use crate::config::is_valid_app_id;
 use crate::config::model::*;
 use jwt::{resolve_claim_path, JwtVerifierRegistry};
 use regex::Regex;
@@ -18,6 +19,8 @@ pub enum ExtractionError {
     JwtError { verifier: String, reason: String },
     #[error("Invalid request body: {0}")]
     InvalidBody(String),
+    #[error("Invalid extracted value for '{field}': {reason}")]
+    InvalidValue { field: String, reason: String },
 }
 
 impl ExtractionError {
@@ -25,7 +28,7 @@ impl ExtractionError {
         match self {
             ExtractionError::MissingRequired { status_code, .. } => *status_code,
             ExtractionError::JwtError { .. } => 401,
-            ExtractionError::InvalidBody(_) => 400,
+            ExtractionError::InvalidBody(_) | ExtractionError::InvalidValue { .. } => 400,
         }
     }
 }
@@ -189,11 +192,122 @@ impl IncomingRequestContext {
 
 pub struct ExtractionEngine {
     jwt_registry: Arc<JwtVerifierRegistry>,
+    compiled_regexes: HashMap<String, Regex>,
+    compiled_jsonpaths: HashMap<String, JsonPath>,
 }
 
 impl ExtractionEngine {
     pub fn new(jwt_registry: Arc<JwtVerifierRegistry>) -> Self {
-        Self { jwt_registry }
+        Self {
+            jwt_registry,
+            compiled_regexes: HashMap::new(),
+            compiled_jsonpaths: HashMap::new(),
+        }
+    }
+
+    /// Build an ExtractionEngine with all regex_extract and body_json JSONPath expressions
+    /// pre-compiled once at startup (eliminating per-request compilation overhead).
+    pub fn from_config(cfg: &ProxyConfig, jwt_registry: Arc<JwtVerifierRegistry>) -> Self {
+        let mut engine = Self::new(jwt_registry);
+        engine.precompile_config(cfg);
+        engine
+    }
+
+    fn precompile_config(&mut self, cfg: &ProxyConfig) {
+        if let Some(s) = &cfg.defaults.app_id {
+            self.precompile_spec(s);
+        }
+        if let Some(s) = &cfg.defaults.tenant_id {
+            self.precompile_spec(s);
+        }
+        if let Some(p) = &cfg.defaults.principal {
+            self.precompile_principal(p);
+        }
+        for s in cfg.defaults.context.values() {
+            self.precompile_spec(s);
+        }
+        for route in &cfg.routes {
+            if let Some(s) = &route.app_id {
+                self.precompile_spec(s);
+            }
+            if let Some(s) = &route.tenant_id {
+                self.precompile_spec(s);
+            }
+            if let Some(p) = &route.principal {
+                self.precompile_principal(p);
+            }
+            if let Some(s) = &route.action {
+                self.precompile_spec(s);
+            }
+            if let Some(r) = &route.resource {
+                if let Some(s) = &r.entity_type {
+                    self.precompile_spec(s);
+                }
+                if let Some(s) = &r.id {
+                    self.precompile_spec(s);
+                }
+                for parent in &r.parents {
+                    self.precompile_spec(&parent.entity_type);
+                    self.precompile_spec(&parent.id);
+                }
+                for s in r.attributes.values() {
+                    self.precompile_spec(s);
+                }
+            }
+            if let Some(b) = &route.batch {
+                self.precompile_spec(&b.items_from);
+                self.precompile_spec(&b.action);
+                self.precompile_spec(&b.resource_type);
+            }
+            for s in route.context.values() {
+                self.precompile_spec(s);
+            }
+        }
+    }
+
+    fn precompile_principal(&mut self, p: &PrincipalSpec) {
+        if let Some(s) = &p.entity_type {
+            self.precompile_spec(s);
+        }
+        if let Some(s) = &p.id {
+            self.precompile_spec(s);
+        }
+        if let Some(s) = &p.roles {
+            self.precompile_spec(s);
+        }
+        for s in p.attributes.values() {
+            self.precompile_spec(s);
+        }
+    }
+
+    fn precompile_spec(&mut self, spec: &ExtractorSpec) {
+        for src in spec.sources() {
+            match src {
+                ExtractorSource::BodyJson { body_json } if !body_json.starts_with('/') => {
+                    if !self.compiled_jsonpaths.contains_key(body_json) {
+                        if let Ok(jp) = JsonPath::parse(body_json) {
+                            self.compiled_jsonpaths.insert(body_json.clone(), jp);
+                        }
+                    }
+                }
+                ExtractorSource::Template { vars, .. } => {
+                    for s in vars.values() {
+                        self.precompile_spec(s);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for t in spec.transforms() {
+            if let Transform::RegexExtract { regex_extract } = t {
+                if !self.compiled_regexes.contains_key(&regex_extract.pattern) {
+                    if let Ok(re) = Regex::new(&regex_extract.pattern) {
+                        self.compiled_regexes
+                            .insert(regex_extract.pattern.clone(), re);
+                    }
+                }
+            }
+        }
     }
 
     pub async fn build_plan(
@@ -224,6 +338,12 @@ impl ExtractionEngine {
             return Err(ExtractionError::MissingRequired {
                 field: "app_id".to_string(),
                 status_code: 403,
+            });
+        }
+        if !is_valid_app_id(&app_id) {
+            return Err(ExtractionError::InvalidValue {
+                field: "app_id".to_string(),
+                reason: "contains disallowed characters".to_string(),
             });
         }
 
@@ -521,6 +641,15 @@ impl ExtractionEngine {
                 };
                 if body_json.starts_with('/') {
                     Ok(json.pointer(body_json).cloned())
+                } else if let Some(jp) = self.compiled_jsonpaths.get(body_json) {
+                    let nodes: Vec<&Value> = jp.query(json).all();
+                    match nodes.len() {
+                        0 => Ok(None),
+                        1 => Ok(Some(nodes[0].clone())),
+                        _ => Ok(Some(Value::Array(
+                            nodes.into_iter().cloned().collect(),
+                        ))),
+                    }
                 } else {
                     let jp = JsonPath::parse(body_json).map_err(|e| {
                         ExtractionError::InvalidBody(format!("Invalid JSONPath '{body_json}': {e}"))
@@ -628,7 +757,7 @@ impl ExtractionEngine {
         default_status: u16,
     ) -> Result<Option<Value>, ExtractionError> {
         let raw = self.extract_raw_value(req, spec).await?;
-        let transformed = apply_transforms(raw, spec.transforms());
+        let transformed = apply_transforms(raw, spec.transforms(), &self.compiled_regexes);
         if transformed.as_ref().is_none_or(is_empty_value) {
             if spec.is_required(default_required) {
                 return Err(ExtractionError::MissingRequired {
@@ -695,7 +824,11 @@ impl ExtractionEngine {
     }
 }
 
-fn apply_transforms(mut val: Option<Value>, transforms: &[Transform]) -> Option<Value> {
+fn apply_transforms(
+    mut val: Option<Value>,
+    transforms: &[Transform],
+    compiled_regexes: &HashMap<String, Regex>,
+) -> Option<Value> {
     for t in transforms {
         match t {
             Transform::Default { default } => {
@@ -731,7 +864,11 @@ fn apply_transforms(mut val: Option<Value>, transforms: &[Transform]) -> Option<
                 });
             }
             Transform::RegexExtract { regex_extract } => {
-                if let Ok(re) = Regex::new(&regex_extract.pattern) {
+                let compiled_opt = compiled_regexes
+                    .get(&regex_extract.pattern)
+                    .cloned()
+                    .or_else(|| Regex::new(&regex_extract.pattern).ok());
+                if let Some(re) = compiled_opt {
                     let group = regex_extract.group;
                     val = val.and_then(|v| {
                         let s = value_to_string(v)?;
