@@ -8,7 +8,7 @@ import TabItem from '@theme/TabItem';
 
 # Application (`RegisteredApp`) & Cedar Namespace
 
-An **Application** is the top-level tenant boundary inside Sentinel RBAC v3. Every application owns a globally unique `appId` and a globally unique Cedar `namespace` (for example, `BrandDamApp` or `GridTelemetryApp`).
+An **Application** is the top-level tenant boundary inside Sentinel v2. Every application owns a globally unique `appId` and a globally unique Cedar `namespace` (for example, `BrandDamApp` or `GridTelemetryApp`).
 
 ## Entity Fields & API Utilization
 

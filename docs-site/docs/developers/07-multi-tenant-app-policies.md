@@ -8,9 +8,9 @@ import TabItem from '@theme/TabItem';
 
 # Multi-Tenant App Policies & App-Level Shared Entities
 
-While each registered **Application** is a top-level tenant of Sentinel RBAC v3, SaaS applications frequently serve **their own sub-tenants** (customers, organizations, or workspaces) that need different authorization rules.
+While each registered **Application** is a top-level tenant of Sentinel v2, SaaS applications frequently serve **their own sub-tenants** (customers, organizations, or workspaces) that need different authorization rules.
 
-Sentinel RBAC v3 models this cleanly with a **many-to-one (N:1)** relationship between **App Tenants** and **Named Policy Profiles**:
+Sentinel v2 models this cleanly with a **many-to-one (N:1)** relationship between **App Tenants** and **Named Policy Profiles**:
 
 ```mermaid
 flowchart LR

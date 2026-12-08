@@ -8,7 +8,7 @@ import TabItem from '@theme/TabItem';
 
 # Cedar Schema, Policy Profiles (`AppPolicy`) & Immutable Versions (`PolicyBundleVersion`)
 
-Sentinel RBAC v3 separates **what policy stream an app maintains** (`AppPolicy`) from the **immutable compiled snapshots** (`PolicyBundleVersion`) published to that stream.
+Sentinel v2 separates **what policy stream an app maintains** (`AppPolicy`) from the **immutable compiled snapshots** (`PolicyBundleVersion`) published to that stream.
 
 ## Entity Model & Service Lifecycle
 

@@ -5,7 +5,7 @@ title: Unified Audit Trail API & SIEM
 
 # Unified Audit Trail API & SIEM Integration
 
-Sentinel RBAC v3 captures every **policy lifecycle mutation**, **authorization evaluation decision**, and **role grant** in a unified queryable audit stream designed for compliance reporting and SIEM ingestion.
+Sentinel v2 captures every **policy lifecycle mutation**, **authorization evaluation decision**, and **role grant** in a unified queryable audit stream designed for compliance reporting and SIEM ingestion.
 
 ## Endpoints
 

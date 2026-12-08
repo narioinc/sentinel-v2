@@ -5,17 +5,18 @@ title: Distroless Chiseled Containers
 
 # Distroless Chiseled Containers & Image Optimization
 
-All Sentinel RBAC v3 services are packaged as minimal, hardened, non-root containers optimized for fast Kubernetes HPA pull times and near-zero OS CVE surface area.
+All Sentinel v2 services are packaged as minimal, hardened, non-root containers optimized for fast Kubernetes HPA pull times and near-zero OS CVE surface area.
 
 ## Verified Production Image Sizes
 
 | Image | Base Image | Verified Size | Runtime User | Key Contents |
 | --- | --- | --- | --- | --- |
-| `rbac-v3/authz-api:1.0.0` | `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` | **~41 MB** | `1654` (non-root) | Compressed single-file `.NET 10` API + `libcedar` Rust FFI (no shell, no `curl`, no `librdkafka`) |
-| `rbac-v3/authz-worker:1.0.0` | `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` | **~63 MB** | `1654` (non-root) | Compressed single-file `.NET 10` Worker + isolated `Confluent.Kafka` (`librdkafka`) |
-| `rbac-v3/admin-portal:1.0.0` | `nginxinc/nginx-unprivileged:1.27-alpine-slim` | **~12 MB** | `101` (non-root) | Static React 19 Admin Portal + nginx `/api/`, `/swagger`, `/grpc-docs` reverse proxy |
-| `rbac-v3/policy-playground:1.0.0` | `nginxinc/nginx-unprivileged:1.27-alpine-slim` | **~12 MB** | `101` (non-root) | Static React 19 Policy Playground + nginx `/api/v1/playground/`, `/api/`, `/swagger`, `/grpc-docs` proxy |
-| `rbac-v3/docs-site:1.0.0` | `nginxinc/nginx-unprivileged:1.27-alpine-slim` | **~18 MB** | `101` (non-root) | Static Docusaurus v3 portal |
+| `narioinc89/authz-api:2.5.0` | `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` | **~41 MB** | `1654` (non-root) | Compressed single-file `.NET 10` API + `libcedar` Rust FFI (no shell, no `curl`, no `librdkafka`) |
+| `narioinc89/authz-worker:2.5.0` | `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` | **~63 MB** | `1654` (non-root) | Compressed single-file `.NET 10` Worker + isolated `Confluent.Kafka` (`librdkafka`) |
+| `narioinc89/sentinel-proxy:2.5.0` | `gcr.io/distroless/cc-debian12:nonroot` | **~22 MB** | `65532` (non-root) | Optional zero-code Rust sidecar proxy with gRPC/HTTP PDP client, embedded Cedar edge mode, and OTel |
+| `narioinc89/admin-portal:2.5.0` | `nginxinc/nginx-unprivileged:1.27-alpine-slim` | **~12 MB** | `101` (non-root) | Static React 19 Admin Portal + nginx `/api/`, `/swagger`, `/grpc-docs` reverse proxy |
+| `narioinc89/policy-playground:2.5.0` | `nginxinc/nginx-unprivileged:1.27-alpine-slim` | **~12 MB** | `101` (non-root) | Static React 19 Policy Playground + nginx `/api/v1/playground/`, `/api/`, `/swagger`, `/grpc-docs` proxy |
+| `narioinc89/docs-site:2.5.0` | `nginxinc/nginx-unprivileged:1.27-alpine-slim` | **~18 MB** | `101` (non-root) | Static Docusaurus documentation portal |
 
 ---
 

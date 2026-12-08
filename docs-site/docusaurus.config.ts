@@ -3,8 +3,8 @@ import type * as Preset from '@docusaurus/preset-classic';
 import {themes as prismThemes} from 'prism-react-renderer';
 
 const config: Config = {
-  title: 'Sentinel RBAC v3',
-  tagline: 'Multi-Tenant Cedar Authorization Platform (.NET 10) for Application Developers & Cloud Administrators',
+  title: 'Sentinel Access Control',
+  tagline: 'Multi-Tenant Access Control & Cedar Authorization Platform (Sentinel v2) for Application Developers & Cloud Administrators',
   favicon: 'img/logo.svg',
   url: 'https://narioinc.github.io',
   baseUrl: process.env.DOCS_BASE_URL || (process.env.GITHUB_ACTIONS ? '/sentinel-v2/' : '/'),
@@ -141,7 +141,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} Sentinel RBAC v3 Platform.`,
+      copyright: `Copyright © ${new Date().getFullYear()} Sentinel Access Control (v2).`,
     },
     prism: {
       theme: prismThemes.github,

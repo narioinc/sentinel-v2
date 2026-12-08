@@ -5,7 +5,7 @@ sidebar_label: OpenTelemetry & Jaeger
 
 # OpenTelemetry & Jaeger Distributed Tracing
 
-Sentinel RBAC v3 supports **opt-in OpenTelemetry OTLP trace export** paired with **Jaeger** for distributed trace storage and querying inside the **Sentinel Service Admin Portal**.
+Sentinel v2 supports **opt-in OpenTelemetry OTLP trace export** paired with **Jaeger** for distributed trace storage and querying inside the **Sentinel Service Admin Portal**.
 
 By default, OpenTelemetry is **disabled** (`OpenTelemetry__Enabled=false`) so zero spans are buffered in memory or written to the application database.
 

@@ -125,7 +125,7 @@ if (!resp.ok) throw new Error(await resp.text());
 </Tabs>
 
 ### Zero-Drift Expiration Guarantee
-Sentinel RBAC v3 does **not** rely solely on background cron jobs to strip expired roles:
+Sentinel v2 does **not** rely solely on background cron jobs to strip expired roles:
 1. **Wall-Clock Evaluation Filter (`0 ms` Stale Window)**: Every `/can`, `/permissions`, and `/explain` call compares `grant.ExpiresAtUtc > TimeProvider.GetUtcNow()` in memory before attaching the role to the user's Cedar entity parents. At `expiresAtUtc + 1 ms`, the role is immediately excluded.
 2. **Diagnostic Visibility**: `/explain` populates `hydratedSnapshot.recentlyExpiredRoles` so developers and admins immediately know if a request was denied because a temporary role just expired.
 3. **Background Hygiene Reaper**: `TemporaryRoleExpiryWorker` sweeps PostgreSQL (`FOR UPDATE SKIP LOCKED`) every 20 seconds to transition `status = 'Active' -> 'Expired'` for compliance auditing.

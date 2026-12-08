@@ -50,7 +50,7 @@ public static class DocsEndpoints
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <title>Sentinel RBAC v3 — gRPC Service Reference</title>
+              <title>Sentinel Access Control (v2) — gRPC Service Reference</title>
               <style>
                 body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f8fafc; color: #0f172a; }
                 header { background: #0f172a; color: #fff; padding: 18px 28px; display: flex; justify-content: space-between; align-items: center; }
@@ -69,7 +69,7 @@ public static class DocsEndpoints
             <body>
               <header>
                 <div>
-                  <strong>Sentinel RBAC v3 — gRPC API Reference</strong>
+                  <strong>Sentinel Access Control (v2) — gRPC API Reference</strong>
                   <span class="badge" style="margin-left:10px;">gRPC Server Reflection Enabled</span>
                 </div>
                 <nav>

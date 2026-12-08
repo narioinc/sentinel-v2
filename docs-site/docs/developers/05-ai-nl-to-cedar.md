@@ -8,7 +8,7 @@ import TabItem from '@theme/TabItem';
 
 # Plain-English to Cedar Schema & Policy Authoring
 
-When onboarding a new application or designing an authorization model from scratch, Sentinel RBAC v3 translates plain-English business requirements into **both a compiler-verified Cedar Schema (`.cedarschema`) and Cedar Policies (`.cedar`)**.
+When onboarding a new application or designing an authorization model from scratch, Sentinel v2 translates plain-English business requirements into **both a compiler-verified Cedar Schema (`.cedarschema`) and Cedar Policies (`.cedar`)**.
 
 :::tip Strictly Non-Mutating
 Neither generator endpoint ever saves, versions, or activates policies (`"persisted": false`). Both return the compiler-validated `.cedarschema` and `.cedar` documents purely as an HTTP preview for review, testing in the Playground Sandbox, and CI/CD submission.

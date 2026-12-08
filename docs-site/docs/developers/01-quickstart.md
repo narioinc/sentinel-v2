@@ -26,7 +26,7 @@ curl -X POST http://localhost:8080/api/v1/admin/apps \
 Submit your `.cedarschema` and `.cedar` policies to `POST /api/v1/apps/{appId}/policy-bundles`.
 
 :::important API-Owned Versioning
-Never include a version number in your request payload. Sentinel RBAC v3 atomically validates your schema/policies, runs any embedded pre-flight `assertions`, allocates the next monotonic version (`v1`, `v2`, ...), and activates it across all pods within `< 50 ms`.
+Never include a version number in your request payload. Sentinel v2 atomically validates your schema/policies, runs any embedded pre-flight `assertions`, allocates the next monotonic version (`v1`, `v2`, ...), and activates it across all pods within `< 50 ms`.
 :::
 
 ```bash

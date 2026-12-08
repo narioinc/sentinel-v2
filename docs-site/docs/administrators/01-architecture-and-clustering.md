@@ -5,7 +5,7 @@ title: Clustered Architecture & Workload Separation
 
 # Clustered Architecture & High Availability
 
-Sentinel RBAC v3 separates hot-path authorization checks from administrative compilation and background event processing so `/can` and `/permissions` maintain sub-millisecond p99 latency under scale.
+Sentinel v2 separates hot-path authorization checks from administrative compilation and background event processing so `/can` and `/permissions` maintain sub-millisecond p99 latency under scale.
 
 ```mermaid
 flowchart TB

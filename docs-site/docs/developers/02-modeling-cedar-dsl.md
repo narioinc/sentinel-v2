@@ -5,7 +5,7 @@ title: Modeling RBAC, ABAC & Asset Hierarchies
 
 # Modeling RBAC, ABAC & Asset Hierarchies in Cedar
 
-Sentinel RBAC v3 gives each application full freedom to choose **Role-Based Access Control (RBAC)**, **Attribute-Based Access Control (ABAC)**, **Hierarchical Container Inheritance**, or any combination thereof.
+Sentinel v2 gives each application full freedom to choose **Role-Based Access Control (RBAC)**, **Attribute-Based Access Control (ABAC)**, **Hierarchical Container Inheritance**, or any combination thereof.
 
 ## Pattern 1: Classic & Hierarchical RBAC
 Declare `entity User in [Role];` and `entity Asset in [Folder]; entity Folder in [Folder];`. Because Cedar's `in` operator is transitive across entity graphs, assigning permissions on a `Folder` automatically cascades down subfolders and child `Asset` entities:
