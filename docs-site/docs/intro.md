@@ -1,26 +1,55 @@
 ---
 id: intro
 slug: /
-title: Sentinel Access Control (v2) Documentation
+title: Sentinel Access Control (v2)
 ---
 
 # Sentinel Access Control (v2)
 
 ![Sentinel — Multi-Tenant Cedar Authorization Platform](/img/sentinel-poster.jpg)
 
-**Sentinel** is a multi-tenant, sub-millisecond Fine-Grained Authorization (FGA) platform built on **.NET 10** and **AWS Cedar** (`MonoCloud.Cedar` native Rust FFI), designed for external applications and Platform-as-a-Service (PaaS) ecosystems.
+**Sentinel** is an open-source, multi-tenant **Fine-Grained Authorization (FGA)** platform powered by **AWS Cedar**. It externalizes access control out of your application code into a fast, auditable policy engine—supporting **RBAC**, **ABAC**, **ReBAC**, and **multi-level hierarchies** in one place.
+
+---
+
+## Why Enterprises Choose Sentinel
+
+- **One Engine for Every Access Model** — Model roles (RBAC), attributes (ABAC), relationships/hierarchies (ReBAC), separation of duties, and explicit `forbid` guardrails in human-readable Cedar policies.
+- **Built-In Governance & Safe Rollouts** — Test candidate policies against real historical traffic (**What-If Replay**), enforce optional **4-Eyes Policy Approvals**, and roll back across your entire cluster in under `50 ms`.
+- **Compliance-Ready Auditability** — Every policy change, role grant, and allow/deny decision is recorded in a **tamper-evident SHA-256 hash chain** with one-click **NDJSON / CSV SIEM export**.
+- **Enterprise Identity Ready** — Built-in **OIDC SSO** (Okta, Microsoft Entra ID, Cognito), **TOTP 2FA**, **SCIM 2.0** user/group sync, and strict **multi-organization & multi-tenant isolation**.
+- **Zero Vendor Lock-In** — Runs in your own Kubernetes cluster or Docker environment using your existing PostgreSQL, Redis, and Kafka infrastructure (distroless, non-root containers).
+
+---
+
+## Why Developers Love Sentinel
+
+- **Eliminate Permission Spaghetti** — Replace brittle `if (user.role === ...)` checks across microservices with a single sub-millisecond `/can`, `/can-batch`, or `/permissions` call over **HTTP or gRPC**.
+- **Zero-Code Adoption Option** — Drop in the optional **Rust Sidecar Proxy (`sentinel-proxy`)** in front of legacy or polyglot APIs to enforce policies via YAML without changing a single line of application code.
+- **5 Official SDKs** — First-class, idiomatic clients with runnable samples for **.NET**, **Java**, **Node.js / TypeScript**, **Python**, and **Rust**.
+- **Visual Policy Authoring & Debugging** — Draft policies from plain English, inspect exact **AST decision trees** in the interactive **Policy Playground**, and trace why any request was allowed or denied via `/explain`.
+- **Built for Modern Architectures** — Supports machine-to-machine (**M2M**) service principals, **just-in-time (JIT) expiring roles** with zero stale window, and opt-in **OpenTelemetry + Jaeger** tracing.
+
+---
+
+## How Sentinel Fits Into Your Stack
 
 ```mermaid
 flowchart LR
-    Dev["Application Developers"] -->|"Submit .cedarschema & .cedar DSL\nCall /can, /permissions, /explain"| PDP["Sentinel (.NET 10)"]
-    Admin["Platform & Cloud Admins"] -->|"Helm BYOI / Docker Cluster\nInspect Versions & Instant Rollback"| PDP
-    ExtSvc["External Applications & PaaS Services"] -->|"High-Throughput gRPC Check\n& Kafka Lifecycle Events"| PDP
+    Apps["Your Apps & Microservices\n(SDKs or Rust Sidecar Proxy)"] -->|"Sub-ms Allow / Deny\n(HTTP or gRPC)"| PDP["Sentinel PDP\n(AWS Cedar Engine)"]
+    Devs["Developers & Architects"] -->|"Author & Test Policies\n(Policy Playground)"| Control["Sentinel Control Plane"]
+    Admins["Security & Cloud Admins"] -->|"Approvals, Audit Trail,\nSSO & Rollbacks"| Control
+    Control -->|"Hot-Swap < 50 ms\n(Redis Pub/Sub)"| PDP
 ```
 
-## Choose Your Track
+---
 
-### [Developer Integration Guide](./developers/quickstart)
-For application engineers registering their application on the platform, authoring **RBAC**, **ABAC**, **ReBAC**, or **hierarchical container** policies in Cedar, integrating `/can` and `/permissions` into backends/UIs, configuring **N:1 Multi-Tenant App Policy Profiles** with app-level (`_app`) shared entities/roles, editing and testing schemas + policies in the standalone **Developer Policy Playground**, generating schemas and policies from plain English, and enabling **App-to-App (M2M)** or **Temporary Just-in-Time (JIT)** roles.
+## Where to Start
 
-### [Cloud & Platform Administrator Guide](./administrators/architecture-and-clustering)
-For DevOps, SRE, and Platform Administrators deploying Sentinel v2 in **Kubernetes** (using the Bring-Your-Own-Infrastructure Helm chart with separate internal/developer UI exposure) or **Clustered Docker Compose**, operating the internal **Platform Administrator Portal** (Policy Profiles, instant rollbacks, App Tenants, **Global Audit Trail**, and **System Health Dashboard**), and maintaining distroless chiseled containers and SIEM audit pipelines.
+| Audience | Recommended Starting Point |
+| --- | --- |
+| **Application Developers** | [Onboarding & Quickstart](./developers/quickstart) · [Cedar Modeling Guide](./developers/modeling-cedar-dsl) · [SDKs](./sdks/overview) |
+| **Zero-Code API Protection** | [Sidecar Proxy Overview](./proxy/overview) · [Docker Compose Quickstart](./proxy/getting-started-docker-compose) |
+| **Architects & Policy Authors** | [Industry Policy Blueprints](./examples/overview) · [4-Level Hierarchical Org Example](./examples/hierarchical-org-example) |
+| **Portal & Console Users** | [Admin & Developer Console Guide](./console/overview-and-onboarding) |
+| **Platform & Cloud Admins** | [Clustered Architecture](./administrators/architecture-and-clustering) · [Kubernetes Helm (BYOI)](./administrators/kubernetes-helm-byoi) |
