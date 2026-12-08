@@ -16,6 +16,10 @@ A high-availability, sub-millisecond multi-tenant authorization service built on
   * Unified **`Admin`** and **`Developer`** roles with Admin-managed **Sentinel Access Policies** (fail-closed Resource × Action authorization on Sentinel entities), optional **TOTP 2FA** (QR code + manual key + 8 recovery codes), and **Federated OIDC SSO** (Okta, Microsoft Entra ID / Azure B2C, AWS Cognito).
 * **5 Language SDKs with 1:1 HTTP ↔ gRPC Parity (35 Operations)**:
   * Official SDKs & runnable `/sample` apps for **.NET (`Sentinel.Authz.Sdk`)**, **Java 21**, **Node.js/TypeScript**, **Python 3.11+**, and **Rust**, backed by scoped **App API Keys**, **BYOK**, and pluggable `ISecretStorageProvider` / `ISentinelCallAuthenticator` / `ISentinelCallAuthorizer` hooks.
+* **Optional Rust Sidecar Proxy (`proxy/sentinel-proxy`)**:
+  * Language-agnostic, zero-code-change inline **Policy Enforcement Point (PEP)** that intercepts incoming HTTP requests before they reach your application and only forwards traffic when Sentinel allows it.
+  * 100% YAML-driven extraction across **12 data sources** (`literal`, `env`, `path_param`, `query`, `header`, `cookie`, JWKS-verified `jwt_claim`, `body_json` JSONPath/JSON Pointer, `body_form`, `method_map`, `request_meta`, `template`) and **8 chainable transforms**, supporting gRPC (`AuthzDataPlane.CheckCan` & `CheckCanBatch`) and HTTP PDP transports, zero-copy streaming for non-body routes, `shadow` mode rollouts, Prometheus `/metrics`, W3C `traceparent` propagation, and Kubernetes Native Sidecar deployment (`narioinc89/sentinel-proxy`).
+  * Security-hardened out of the box (path traversal/encoding rejection, asymmetric JWT allowlist, HTTPS-only JWKS, automatic `inject_headers` anti-spoofing, RFC 9110 `Connection` stripping, and built-in `validate` / `test` / `schema` CLI).
 * **Sub-Millisecond Runtime, Diagnostic & Discovery APIs**:
   * `POST /api/v1/apps/{appId}/authorize/can` & `/can-batch` (+ gRPC `AuthzDataPlane` / `InternalAuthz`)
   * `POST /api/v1/apps/{appId}/authorize/permissions` — Discovers all permitted actions a principal holds on a resource in a single hydrated pass.
@@ -30,14 +34,14 @@ A high-availability, sub-millisecond multi-tenant authorization service built on
   * **Organization Admin Portal** (`apps/admin-portal`) — End-user org governance: self-service login/register, 2FA, org users, Sentinel Access Policies, Federated OIDC SSO, apps, policy version diffing (`Monaco DiffEditor`), rollback, M2M/JIT roles, and org-scoped Audit Trail.
   * **Developer Policy Playground** (`apps/policy-playground`) — Authenticated developer sandbox: 3-pane Cedar editor with an interactive `@xyflow/react` Decision Tree + Plain-English-to-Cedar generator.
   * **Sentinel Service Admin Portal** (`apps/service-admin-portal`) — Operator-only portal (`X-Platform-Admin-Key`) for **Service Health**, **Global Audit Trail**, and **OpenTelemetry / Jaeger** multi-service trace diagnostics.
-  * **Docusaurus Documentation Site** (`docs-site/`) — Dedicated **Developer Integration**, **SDKs**, and **Cloud Administrator** guides.
+  * **Docusaurus Documentation Site** (`docs-site/`) — Dedicated **Developer Integration**, **SDKs**, **Sidecar Proxy**, and **Cloud Administrator** guides.
 * **Ultra-Lean Chiseled Containers & Clustered Deployment**:
   * Distroless `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` trimmed single-file containers + `--healthcheck` self-probe.
   * **BYO-Infrastructure Helm Chart** (`deploy/helm/rbac-v3`) with separate `adminIngress`, `playgroundIngress`, and internal `serviceAdminIngress` + **Clustered Docker Compose** (`deploy/docker-compose/docker-compose.cluster.yml` with Envoy L7 LB, optional Jaeger `otel` profile, and 3-node Apache Kafka KRaft).
 
 ## Deploy to Kubernetes with Helm (Published Docker Hub Images)
 
-Pre-built, hardened distroless images are published on Docker Hub under **`narioinc89`** (`narioinc89/authz-api:1.0.0`, `narioinc89/authz-worker:1.0.0`, `narioinc89/admin-portal:1.0.0`, `narioinc89/policy-playground:1.0.0`, `narioinc89/docs-site:1.0.0`).
+Pre-built, hardened distroless images are published on Docker Hub under **`narioinc89`** (`narioinc89/authz-api:2.4.0`, `narioinc89/authz-worker:2.4.0`, `narioinc89/admin-portal:2.4.0`, `narioinc89/policy-playground:2.4.0`, `narioinc89/service-admin-portal:2.4.0`, `narioinc89/docs-site:latest`, and optional sidecar `narioinc89/sentinel-proxy:2.5.0`).
 
 ### Option 1: Quickstart / Dev Cluster (Self-Contained Postgres + Redis)
 
@@ -179,10 +183,13 @@ cd apps/policy-playground && npm install && npm run build
 # 4. Build Standalone Sentinel Service Admin Portal (Health, Global Audit & OpenTelemetry)
 cd apps/service-admin-portal && npm install && npm run build
 
-# 4. Build Docusaurus Documentation Site
+# 5. Build & Test Optional Rust Sidecar Proxy (sentinel-proxy)
+cd proxy/sentinel-proxy && cargo test && cargo run -- validate -c examples/sentinel-proxy.yaml
+
+# 6. Build Docusaurus Documentation Site
 cd docs-site && npm install && npm run build
 
-# 5. Lint & Render Helm Chart (BYO Infrastructure Mode)
+# 7. Lint & Render Helm Chart (BYO Infrastructure Mode)
 helm lint deploy/helm/rbac-v3
 ```
 
