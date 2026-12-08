@@ -19,7 +19,10 @@ const config: Config = {
     },
   },
   themes: ['@docusaurus/theme-mermaid'],
-  clientModules: ['./src/clientModules/mermaidD3Fix.ts'],
+  clientModules: [
+    './src/clientModules/mermaidD3Fix.ts',
+    './src/clientModules/mermaidZoom.ts',
+  ],
   i18n: {
     defaultLocale: 'en',
     locales: ['en'],
