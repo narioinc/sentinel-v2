@@ -1,0 +1,89 @@
+name: Sentinel CI Quality Gates
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  dotnet-backend:
+    name: .NET 10 Build, Tests & CVE Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore & Test (.NET Unit + Integration)
+        run: |
+          dotnet restore rbac_v3.sln -m:1
+          dotnet test rbac_v3.sln -c Release --no-restore -m:1
+
+      - name: Check NuGet Vulnerable Packages
+        run: |
+          VULNS=$(dotnet list rbac_v3.sln package --vulnerable --include-transitive | grep -E "^\s*>\s" || true)
+          if [ -n "$VULNS" ]; then
+            echo "Vulnerable NuGet packages detected:"
+            echo "$VULNS"
+            exit 1
+          fi
+
+  rust-sidecar-proxy:
+    name: Rust Sidecar Proxy (Tests, Clippy & CLI Suite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proxy/sentinel-proxy
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run cargo test
+        run: cargo test --locked
+
+      - name: Run cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run CLI validate & declarative test-suite
+        run: |
+          cargo run --locked -- validate -c examples/sentinel-proxy.yaml
+          cargo run --locked -- test-suite -c examples/sentinel-proxy.yaml -t examples/test-suite.yaml
+
+  frontend-portals-and-docs:
+    name: React Portals, Docusaurus & npm Audit
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dir:
+          - apps/admin-portal
+          - apps/policy-playground
+          - apps/service-admin-portal
+          - docs-site
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install, Audit & Build (${{ matrix.dir }})
+        working-directory: ${{ matrix.dir }}
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm run build
+
+  helm-chart:
+    name: Helm Chart Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint Helm Chart
+        run: helm lint deploy/helm/rbac-v3
