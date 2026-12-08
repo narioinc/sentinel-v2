@@ -419,6 +419,9 @@ pub enum ExtractorSource {
     Literal {
         literal: String,
     },
+    Env {
+        env: String,
+    },
     PathParam {
         path_param: String,
     },

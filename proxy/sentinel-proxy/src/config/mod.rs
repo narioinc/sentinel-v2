@@ -239,6 +239,11 @@ fn validate_extractor(cfg: &ProxyConfig, path: &str, spec: &ExtractorSpec) -> Re
     }
     for src in spec.sources() {
         match src {
+            ExtractorSource::Env { env } => {
+                if env.trim().is_empty() {
+                    bail!("{path}: env source variable name cannot be empty");
+                }
+            }
             ExtractorSource::JwtClaim { verifier, .. } => {
                 if !cfg.jwt_verifiers.contains_key(verifier) {
                     bail!("{path}: references unknown jwt_verifier '{verifier}'");

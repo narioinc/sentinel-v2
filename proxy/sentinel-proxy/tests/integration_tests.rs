@@ -576,3 +576,80 @@ routes:
     let cfg = parse_config_str(&url_yaml).expect("config with upstream.url is valid");
     assert_eq!(cfg.upstream.resolved_url(), "http://my-api:9000");
 }
+
+#[tokio::test]
+async fn env_var_extractor_source_and_fallback() {
+    use sentinel_proxy::extractor::jwt::JwtVerifierRegistry;
+    use sentinel_proxy::extractor::{AuthzPlan, ExtractionEngine, IncomingRequestContext};
+    use std::collections::HashMap;
+
+    std::env::set_var("SENTINEL_TEST_TENANT", "  acme-prod  ");
+    std::env::set_var("SENTINEL_TEST_ROLES", "Viewer, Editor");
+
+    let yaml = r#"
+version: "1"
+sentinel:
+  endpoint: "http://127.0.0.1:8081"
+  app_id: "app_env_test"
+defaults:
+  tenant_id:
+    sources:
+      - header: X-Tenant-Id
+      - env: SENTINEL_TEST_TENANT
+    transforms: [trim]
+  principal:
+    type: { literal: "User" }
+    id: { header: X-User-Id }
+    roles:
+      sources:
+        - env: SENTINEL_TEST_ROLES
+      transforms: [{ split: "," }, trim]
+routes:
+  - name: item
+    methods: [GET]
+    path: "/items/{id}"
+    action: { literal: "View" }
+    resource:
+      type: { literal: "Item" }
+      id: { path_param: id }
+      attributes:
+        region: { env: SENTINEL_TEST_UNSET_VAR }
+"#;
+
+    let cfg = parse_config_str(yaml).expect("valid env extractor config");
+    let jwt_reg = Arc::new(JwtVerifierRegistry::new(&cfg.jwt_verifiers).unwrap());
+    let engine = ExtractionEngine::new(jwt_reg);
+
+    let mut path_params = HashMap::new();
+    path_params.insert("id".to_string(), "item-1".to_string());
+    let mut headers = HashMap::new();
+    headers.insert("x-user-id".to_string(), "alice".to_string());
+
+    let mut req = IncomingRequestContext::new(
+        "GET".to_string(),
+        "/items/item-1".to_string(),
+        None,
+        None,
+        "127.0.0.1".to_string(),
+        path_params,
+        headers,
+        None,
+    );
+
+    let plan = engine
+        .build_plan(&cfg, &cfg.routes[0], &mut req)
+        .await
+        .expect("plan built");
+
+    match plan {
+        AuthzPlan::Single(input) => {
+            assert_eq!(input.tenant_id.as_deref(), Some("acme-prod"));
+            assert_eq!(input.principal.roles, vec!["Viewer", "Editor"]);
+            assert!(!input.resource.attributes.contains_key("region"));
+        }
+        other => panic!("expected Single plan, got {other:?}"),
+    }
+
+    std::env::remove_var("SENTINEL_TEST_TENANT");
+    std::env::remove_var("SENTINEL_TEST_ROLES");
+}

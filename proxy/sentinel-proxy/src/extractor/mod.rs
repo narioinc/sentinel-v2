@@ -486,6 +486,10 @@ impl ExtractionEngine {
     ) -> Result<Option<Value>, ExtractionError> {
         match src {
             ExtractorSource::Literal { literal } => Ok(Some(Value::String(literal.clone()))),
+            ExtractorSource::Env { env } => Ok(std::env::var(env)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(Value::String)),
             ExtractorSource::PathParam { path_param } => Ok(req
                 .path_params
                 .get(path_param)

@@ -53,6 +53,7 @@ defaults:
         verifier: corp_oidc
       - header: X-Tenant-Id
       - query: tenant
+      - env: DEFAULT_TENANT_ID
     required: false
 
   principal:
