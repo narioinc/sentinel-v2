@@ -4,7 +4,7 @@ use crate::proxy::ProxyState;
 use crate::telemetry::ProxyMetrics;
 use arc_swap::ArcSwap;
 use notify::{EventKind, RecursiveMode, Watcher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -13,7 +13,7 @@ use tracing::{error, info, warn};
 /// Attempt a single atomic reload of `config_path` into `state_holder`.
 /// If loading or validation fails, the existing `ProxyState` remains active untouched.
 pub async fn reload_once(
-    config_path: &PathBuf,
+    config_path: &Path,
     state_holder: &Arc<ArcSwap<ProxyState>>,
     metrics: &Arc<ProxyMetrics>,
 ) -> bool {
