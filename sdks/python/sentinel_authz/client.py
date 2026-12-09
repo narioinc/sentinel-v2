@@ -5,6 +5,7 @@ from typing import Any, Optional
 from .grpc_transport import GrpcSentinelTransport
 from .http_transport import HttpSentinelTransport
 from .models import AppKeyPolicy, CanRequest, SentinelClientOptions, Transport
+from .telemetry import SentinelTelemetryHelper
 
 
 class SentinelClient:
@@ -15,10 +16,12 @@ class SentinelClient:
 
     def __init__(self, options: SentinelClientOptions):
         self._default_app_id = options.default_app_id
+        telemetry = SentinelTelemetryHelper(options)
+        telemetry.log_initialized(options)
         self._transport: Any = (
-            GrpcSentinelTransport(options)
+            GrpcSentinelTransport(options, telemetry)
             if options.transport == Transport.GRPC
-            else HttpSentinelTransport(options)
+            else HttpSentinelTransport(options, telemetry)
         )
 
         self.authz = _AuthzSubClient(self)

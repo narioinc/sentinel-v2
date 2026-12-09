@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Grpc.Core;
 using Grpc.Net.Client;
@@ -11,6 +13,7 @@ internal sealed class GrpcSentinelTransport : ISentinelTransport
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
     private readonly GrpcChannel _channel;
     private readonly SentinelClientOptions _options;
+    private readonly SentinelSdkDiagnostics _diag;
     private readonly AuthzDataPlane.AuthzDataPlaneClient _dataPlane;
     private readonly AuthzControlPlane.AuthzControlPlaneClient _controlPlane;
     private readonly AuthzAdmin.AuthzAdminClient _admin;
@@ -19,6 +22,7 @@ internal sealed class GrpcSentinelTransport : ISentinelTransport
     public GrpcSentinelTransport(SentinelClientOptions options)
     {
         _options = options;
+        _diag = new SentinelSdkDiagnostics(options);
         var address = string.IsNullOrWhiteSpace(options.GrpcEndpoint) ? options.Endpoint : options.GrpcEndpoint;
         var channelOpts = new GrpcChannelOptions();
         if (options.HttpMessageHandler is not null)
@@ -57,17 +61,36 @@ internal sealed class GrpcSentinelTransport : ISentinelTransport
         return meta;
     }
 
-    private async Task<T> ExecAsync<T>(Func<CallOptions, Task<T>> call, CancellationToken ct)
+    private async Task<T> ExecAsync<T>(
+        Func<CallOptions, Task<T>> call,
+        CancellationToken ct,
+        [CallerMemberName] string operation = "grpc")
     {
+        using var activity = _diag.StartSpan(operation, "platform.authz.v1");
+        var sw = Stopwatch.StartNew();
         try
         {
             var meta = await BuildMetadataAsync(ct);
+            var tp = SentinelSdkDiagnostics.CurrentTraceparent(activity);
+            if (!string.IsNullOrWhiteSpace(tp) && meta.Get("traceparent") is null)
+                meta.Add("traceparent", tp);
+            _diag.LogTraceStart(operation, "platform.authz.v1", tp);
+
             var opts = new CallOptions(meta, DateTime.UtcNow.Add(_options.Timeout), ct);
-            return await call(opts);
+            var res = await call(opts);
+            _diag.LogSuccess(operation, "platform.authz.v1", sw.Elapsed.TotalMilliseconds, activity);
+            return res;
         }
         catch (RpcException ex)
         {
-            throw SentinelErrorMapper.FromGrpc(ex);
+            var mapped = SentinelErrorMapper.FromGrpc(ex);
+            _diag.LogFailure(operation, "platform.authz.v1", sw.Elapsed.TotalMilliseconds, mapped, mapped.StatusCode, activity);
+            throw mapped;
+        }
+        catch (Exception ex)
+        {
+            _diag.LogFailure(operation, "platform.authz.v1", sw.Elapsed.TotalMilliseconds, ex, null, activity);
+            throw;
         }
     }
 

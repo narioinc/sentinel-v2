@@ -22,9 +22,15 @@ final class HttpSentinelTransport implements SentinelTransport {
     private final SentinelClientOptions options;
     private final HttpClient http;
     private final String baseUrl;
+    private final SentinelTelemetry telemetry;
 
     HttpSentinelTransport(SentinelClientOptions options) {
+        this(options, new SentinelTelemetry(options));
+    }
+
+    HttpSentinelTransport(SentinelClientOptions options, SentinelTelemetry telemetry) {
         this.options = options;
+        this.telemetry = telemetry;
         this.baseUrl = options.getEndpoint().replaceAll("/+$", "");
         this.http = HttpClient.newBuilder()
                 .connectTimeout(options.getTimeout())
@@ -62,45 +68,61 @@ final class HttpSentinelTransport implements SentinelTransport {
         return b;
     }
 
-    private String send(HttpRequest req) {
-        try {
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+    private String send(HttpRequest.Builder builder, String method, String path) {
+        String op = method + " " + path;
+        long startNs = System.nanoTime();
+        try (var span = telemetry.startSpan(method.toLowerCase(), path)) {
+            String tp = span.traceparent();
+            if (tp != null && !tp.isBlank()) {
+                builder.header("traceparent", tp);
+            }
+            telemetry.logTraceStart(op, path, tp);
+            HttpResponse<String> resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            double durMs = (System.nanoTime() - startNs) / 1_000_000.0;
             int code = resp.statusCode();
             if (code >= 200 && code < 300) {
+                telemetry.logSuccess(op, path, durMs, span);
                 return resp.body();
             }
-            throw switch (code) {
+            SentinelException mapped = switch (code) {
                 case 401 -> new SentinelException.UnauthorizedException(resp.body());
                 case 403 -> new SentinelException.ForbiddenException(resp.body());
                 case 404 -> new SentinelException.NotFoundException(resp.body());
                 case 400, 422 -> new SentinelException.ValidationException(resp.body());
                 default -> new SentinelException("Sentinel HTTP " + code + ": " + resp.body(), code);
             };
+            telemetry.logFailure(op, path, durMs, mapped, code, span);
+            throw mapped;
+        } catch (SentinelException ex) {
+            throw ex;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            throw new SentinelException("Sentinel HTTP transport failure: " + e.getMessage(), 0, e);
+            double durMs = (System.nanoTime() - startNs) / 1_000_000.0;
+            SentinelException wrapped = new SentinelException("Sentinel HTTP transport failure: " + e.getMessage(), 0, e);
+            telemetry.logFailure(op, path, durMs, wrapped, 0, new SentinelTelemetry.SpanHandle() {});
+            throw wrapped;
         }
     }
 
     @Override
     public String post(String path, String jsonBody) {
-        return send(baseBuilder("POST", path, jsonBody).POST(HttpRequest.BodyPublishers.ofString(jsonBody)).build());
+        return send(baseBuilder("POST", path, jsonBody).POST(HttpRequest.BodyPublishers.ofString(jsonBody)), "POST", path);
     }
 
     @Override
     public String put(String path, String jsonBody) {
-        return send(baseBuilder("PUT", path, jsonBody).PUT(HttpRequest.BodyPublishers.ofString(jsonBody)).build());
+        return send(baseBuilder("PUT", path, jsonBody).PUT(HttpRequest.BodyPublishers.ofString(jsonBody)), "PUT", path);
     }
 
     @Override
     public String get(String path) {
-        return send(baseBuilder("GET", path, null).GET().build());
+        return send(baseBuilder("GET", path, null).GET(), "GET", path);
     }
 
     @Override
     public boolean delete(String path) {
         try {
-            send(baseBuilder("DELETE", path, null).DELETE().build());
+            send(baseBuilder("DELETE", path, null).DELETE(), "DELETE", path);
             return true;
         } catch (SentinelException.NotFoundException e) {
             return false;

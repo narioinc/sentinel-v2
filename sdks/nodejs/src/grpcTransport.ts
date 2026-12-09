@@ -25,6 +25,7 @@ import {
   SentinelUnauthorizedError,
   SentinelValidationError
 } from "./types.js";
+import { SentinelTelemetryHelper } from "./telemetry.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -34,9 +35,11 @@ export class GrpcSentinelTransport implements ISentinelTransport {
   private readonly admin: any;
   private readonly playground: any;
   private readonly timeoutMs: number;
+  private readonly telemetry: SentinelTelemetryHelper;
 
-  constructor(private readonly options: SentinelClientOptions) {
+  constructor(private readonly options: SentinelClientOptions, telemetry?: SentinelTelemetryHelper) {
     this.timeoutMs = options.timeoutMs ?? 5000;
+    this.telemetry = telemetry ?? new SentinelTelemetryHelper(options);
     const protoPath = options.protoPath ?? path.resolve(__dirname, "../../proto/authz.proto");
     const pkgDef = protoLoader.loadSync(protoPath, {
       keepCase: true,
@@ -75,17 +78,27 @@ export class GrpcSentinelTransport implements ISentinelTransport {
   }
 
   private async invoke<T>(client: any, method: string, req: Record<string, unknown>): Promise<T> {
+    const { span, traceparent } = await this.telemetry.startSpan(method, "platform.authz.v1");
+    const start = performance.now();
     const meta = await this.buildMetadata(method);
+    if (traceparent && meta.get("traceparent").length === 0) meta.set("traceparent", traceparent);
+    this.telemetry.logTraceStart(method, "platform.authz.v1", traceparent);
     const deadline = new Date(Date.now() + this.timeoutMs);
     return new Promise<T>((resolve, reject) => {
       client[method](req, meta, { deadline }, (err: grpc.ServiceError | null, resp: T) => {
+        const dur = performance.now() - start;
         if (err) {
-          if (err.code === grpc.status.UNAUTHENTICATED) return reject(new SentinelUnauthorizedError(err.details || err.message));
-          if (err.code === grpc.status.PERMISSION_DENIED) return reject(new SentinelForbiddenError(err.details || err.message));
-          if (err.code === grpc.status.NOT_FOUND) return reject(new SentinelNotFoundError(err.details || err.message));
-          if (err.code === grpc.status.INVALID_ARGUMENT) return reject(new SentinelValidationError(err.details || err.message));
-          return reject(new SentinelError(`Sentinel gRPC ${err.code}: ${err.details || err.message}`, err.code));
+          let mapped: SentinelError;
+          let httpLike = 500;
+          if (err.code === grpc.status.UNAUTHENTICATED) { mapped = new SentinelUnauthorizedError(err.details || err.message); httpLike = 401; }
+          else if (err.code === grpc.status.PERMISSION_DENIED) { mapped = new SentinelForbiddenError(err.details || err.message); httpLike = 403; }
+          else if (err.code === grpc.status.NOT_FOUND) { mapped = new SentinelNotFoundError(err.details || err.message); httpLike = 404; }
+          else if (err.code === grpc.status.INVALID_ARGUMENT) { mapped = new SentinelValidationError(err.details || err.message); httpLike = 422; }
+          else mapped = new SentinelError(`Sentinel gRPC ${err.code}: ${err.details || err.message}`, err.code);
+          this.telemetry.logFailure(method, "platform.authz.v1", dur, mapped, httpLike, span);
+          return reject(mapped);
         }
+        this.telemetry.logSuccess(method, "platform.authz.v1", dur, span);
         resolve(resp);
       });
     });

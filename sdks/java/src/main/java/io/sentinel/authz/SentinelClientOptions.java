@@ -18,6 +18,10 @@ public final class SentinelClientOptions {
     private String platformAdminKey;
     private String oauthClientId;
     private Duration timeout = Duration.ofSeconds(5);
+    private System.Logger logger;
+    private boolean enableOpenTelemetry = false;
+    private SentinelTelemetry.SpanStarter spanStarter;
+    private double slowRequestThresholdMs = 250.0;
 
     public static SentinelClientOptions builder() { return new SentinelClientOptions(); }
 
@@ -31,6 +35,10 @@ public final class SentinelClientOptions {
     public SentinelClientOptions platformAdminKey(String key) { this.platformAdminKey = key; return this; }
     public SentinelClientOptions oauthClientId(String clientId) { this.oauthClientId = clientId; return this; }
     public SentinelClientOptions timeout(Duration timeout) { this.timeout = timeout; return this; }
+    public SentinelClientOptions logger(System.Logger logger) { this.logger = logger; return this; }
+    public SentinelClientOptions enableOpenTelemetry(boolean enable) { this.enableOpenTelemetry = enable; return this; }
+    public SentinelClientOptions spanStarter(SentinelTelemetry.SpanStarter starter) { this.spanStarter = starter; return this; }
+    public SentinelClientOptions slowRequestThresholdMs(double ms) { this.slowRequestThresholdMs = ms; return this; }
 
     public String getEndpoint() { return endpoint; }
     public String getGrpcEndpoint() { return grpcEndpoint != null ? grpcEndpoint : endpoint; }
@@ -42,4 +50,8 @@ public final class SentinelClientOptions {
     public String getPlatformAdminKey() { return platformAdminKey; }
     public String getOauthClientId() { return oauthClientId; }
     public Duration getTimeout() { return timeout; }
+    public System.Logger getLogger() { return logger; }
+    public boolean isEnableOpenTelemetry() { return enableOpenTelemetry; }
+    public SentinelTelemetry.SpanStarter getSpanStarter() { return spanStarter; }
+    public double getSlowRequestThresholdMs() { return slowRequestThresholdMs; }
 }

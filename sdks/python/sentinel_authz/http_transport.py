@@ -18,12 +18,14 @@ from .models import (
     SentinelValidationError,
     Transport,
 )
+from .telemetry import SentinelTelemetryHelper
 
 
 class HttpSentinelTransport:
-    def __init__(self, options: SentinelClientOptions):
+    def __init__(self, options: SentinelClientOptions, telemetry: Optional[SentinelTelemetryHelper] = None):
         self._options = options
         self._base_url = options.endpoint.rstrip("/")
+        self._telemetry = telemetry or SentinelTelemetryHelper(options)
 
     def _headers(self, method: str, path: str, body: Optional[str]) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -48,29 +50,32 @@ class HttpSentinelTransport:
     def _request(self, method: str, path: str, body: Optional[dict[str, Any]] = None) -> Any:
         json_body = json.dumps(body) if body is not None else None
         data = json_body.encode("utf-8") if json_body is not None else None
-        req = urllib.request.Request(
-            url=f"{self._base_url}{path}",
-            data=data,
-            headers=self._headers(method, path, json_body),
-            method=method,
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self._options.timeout_seconds) as resp:
-                if resp.status == 204:
-                    return None
-                raw = resp.read().decode("utf-8")
-                return json.loads(raw) if raw else None
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", errors="replace")
-            if e.code == 401:
-                raise SentinelUnauthorizedError(detail) from e
-            if e.code == 403:
-                raise SentinelForbiddenError(detail) from e
-            if e.code == 404:
-                raise SentinelNotFoundError(detail) from e
-            if e.code in (400, 422):
-                raise SentinelValidationError(detail) from e
-            raise SentinelError(f"Sentinel HTTP {e.code}: {detail}", e.code) from e
+        headers = self._headers(method, path, json_body)
+        with self._telemetry.instrument(method.lower(), path, carrier=headers) as state:
+            req = urllib.request.Request(
+                url=f"{self._base_url}{path}",
+                data=data,
+                headers=headers,
+                method=method,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self._options.timeout_seconds) as resp:
+                    if resp.status == 204:
+                        return None
+                    raw = resp.read().decode("utf-8")
+                    return json.loads(raw) if raw else None
+            except urllib.error.HTTPError as e:
+                state["status_code"] = e.code
+                detail = e.read().decode("utf-8", errors="replace")
+                if e.code == 401:
+                    raise SentinelUnauthorizedError(detail) from e
+                if e.code == 403:
+                    raise SentinelForbiddenError(detail) from e
+                if e.code == 404:
+                    raise SentinelNotFoundError(detail) from e
+                if e.code in (400, 422):
+                    raise SentinelValidationError(detail) from e
+                raise SentinelError(f"Sentinel HTTP {e.code}: {detail}", e.code) from e
 
     def _delete(self, path: str) -> bool:
         try:

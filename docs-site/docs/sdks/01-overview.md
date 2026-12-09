@@ -63,3 +63,28 @@ builder.Services.AddSentinelSecretStorage<VaultSecretStorageProvider>();
 - [Node.js / TypeScript SDK (`@sentinel-authz/sdk`)](/sdks/nodejs)
 - [Python 3.11+ SDK (`sentinel-authz-sdk`)](/sdks/python)
 - [Rust SDK (`sentinel-authz-sdk`)](/sdks/rust)
+
+---
+
+## Structured Logging & Opt-In OpenTelemetry (All 5 SDKs)
+
+Every Sentinel SDK emits purposeful, secret-free logs across four standardized levels so engineering and SRE teams can root-cause connectivity, latency, or policy issues quickly:
+
+| Log Level | Defined Operational Purpose |
+| --- | --- |
+| **`INFO`** | Client lifecycle initialization: selected transport (`http`/`grpc`), target endpoint, `defaultAppId`, timeout, and whether OpenTelemetry tracing is enabled (API keys and bearer tokens are **never** logged). |
+| **`WARN`** | Actionable anomalies: HTTP `401`/`403`/`404`/`422` or gRPC `Unauthenticated`/`PermissionDenied`/`InvalidArgument` rejections, and slow requests exceeding `slowRequestThreshold` (default `250 ms`). |
+| **`ERROR`** | Unrecoverable failures: HTTP `5xx`, gRPC `Unavailable`/`DeadlineExceeded`, network/DNS timeouts, or JSON deserialization errors. |
+| **`TRACE`** | Fine-grained per-call diagnostics: outgoing operation name, transport, target path/service, W3C `traceparent`, and per-call round-trip `durationMs`. |
+
+### Enabling Optional OpenTelemetry Tracing
+
+OpenTelemetry instrumentation is **disabled by default (`false`)** with zero runtime overhead and no forced OTel dependency bloat. When your wrapper application has OpenTelemetry enabled, opt in per SDK:
+
+| SDK | Logging Integration | Enable OpenTelemetry |
+| --- | --- | --- |
+| **.NET** | `ILogger<SentinelClient>` (auto-wired via `AddSentinelClient`) | `options.EnableOpenTelemetry = true;` + `.AddSource("Sentinel.Authz.Sdk")` on your `TracerProvider` (automatically injects W3C `traceparent`). |
+| **Node.js / TS** | `options.logger` or built-in console logger (`options.logLevel: "trace"`) | `enableOpenTelemetry: true` (auto-discovers `@opentelemetry/api` if installed, or pass `otelTracer`). |
+| **Python** | Standard `logging.getLogger("sentinel_authz")` (registers `TRACE = 5`) | `enable_opentelemetry=True` (lazily hooks `opentelemetry.trace` + `propagate.inject` when installed). |
+| **Java 21** | JDK `System.Logger` (`io.sentinel.authz.sdk`, bridges to SLF4J/Logback/Log4j2) | `.enableOpenTelemetry(true).spanStarter(...)` (links into your wrapper app's OpenTelemetry `Tracer` and injects `traceparent`). |
+| **Rust** | Standard `tracing` macros (`info!`, `warn!`, `error!`, `trace!`) | `enable_opentelemetry: true` (emits `sentinel.sdk.*` spans exported automatically when your app installs `tracing-opentelemetry`). |

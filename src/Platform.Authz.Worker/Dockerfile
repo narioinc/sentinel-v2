@@ -14,13 +14,13 @@ COPY src/Platform.Authz.Infrastructure/Platform.Authz.Infrastructure.csproj src/
 COPY src/Platform.Authz.Messaging.Kafka/Platform.Authz.Messaging.Kafka.csproj src/Platform.Authz.Messaging.Kafka/
 COPY src/Platform.Authz.Worker/Platform.Authz.Worker.csproj src/Platform.Authz.Worker/
 
-RUN --mount=type=cache,target=/root/.nuget/packages \
+RUN --mount=type=cache,id=nuget-${TARGETARCH},target=/root/.nuget/packages,sharing=locked \
     RID=$([ "$TARGETARCH" = "arm64" ] && echo "linux-arm64" || echo "linux-x64") && \
     dotnet restore src/Platform.Authz.Worker/Platform.Authz.Worker.csproj -r $RID
 
 COPY src/ src/
 
-RUN --mount=type=cache,target=/root/.nuget/packages \
+RUN --mount=type=cache,id=nuget-${TARGETARCH},target=/root/.nuget/packages,sharing=locked \
     set -e && \
     RID=$([ "$TARGETARCH" = "arm64" ] && echo "linux-arm64" || echo "linux-x64") && \
     dotnet publish src/Platform.Authz.Worker/Platform.Authz.Worker.csproj \

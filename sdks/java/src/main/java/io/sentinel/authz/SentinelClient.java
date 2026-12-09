@@ -20,7 +20,9 @@ public final class SentinelClient implements AutoCloseable {
 
     private SentinelClient(SentinelClientOptions options) {
         this.defaultAppId = options.getDefaultAppId();
-        this.transport = new HttpSentinelTransport(options);
+        var telemetry = new SentinelTelemetry(options);
+        telemetry.logInitialized(options);
+        this.transport = new HttpSentinelTransport(options, telemetry);
         this.authz = new AuthzClient();
         this.policies = new PoliciesClient();
         this.tenants = new TenantsClient();

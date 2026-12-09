@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -70,10 +71,12 @@ internal sealed class HttpSentinelTransport : ISentinelTransport
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
     private readonly HttpClient _http;
     private readonly SentinelClientOptions _options;
+    private readonly SentinelSdkDiagnostics _diag;
 
     public HttpSentinelTransport(SentinelClientOptions options)
     {
         _options = options;
+        _diag = new SentinelSdkDiagnostics(options);
         _http = options.HttpMessageHandler is not null
             ? new HttpClient(options.HttpMessageHandler, disposeHandler: false)
             : new HttpClient();
@@ -83,34 +86,84 @@ internal sealed class HttpSentinelTransport : ISentinelTransport
 
     private async Task<T> SendAsync<T>(HttpMethod method, string relativePath, object? body, CancellationToken ct)
     {
-        var jsonBody = body is not null ? JsonSerializer.Serialize(body, JsonOpts) : null;
-        using var req = new HttpRequestMessage(method, relativePath.TrimStart('/'));
-        await AttachAuthHeadersAsync(req, method.Method, relativePath, jsonBody, ct);
-        if (jsonBody is not null)
-            req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-
-        using var resp = await _http.SendAsync(req, ct);
-        if (!resp.IsSuccessStatusCode)
+        var op = $"{method.Method} {relativePath}";
+        using var activity = _diag.StartSpan(method.Method.ToLowerInvariant(), relativePath);
+        var sw = Stopwatch.StartNew();
+        try
         {
-            var errText = await resp.Content.ReadAsStringAsync(ct);
-            throw SentinelErrorMapper.FromHttp(resp.StatusCode, errText);
-        }
+            var jsonBody = body is not null ? JsonSerializer.Serialize(body, JsonOpts) : null;
+            using var req = new HttpRequestMessage(method, relativePath.TrimStart('/'));
+            await AttachAuthHeadersAsync(req, method.Method, relativePath, jsonBody, ct);
+            var tp = SentinelSdkDiagnostics.CurrentTraceparent(activity);
+            if (!string.IsNullOrWhiteSpace(tp) && !req.Headers.Contains("traceparent"))
+                req.Headers.TryAddWithoutValidation("traceparent", tp);
+            _diag.LogTraceStart(op, relativePath, tp);
 
-        return (await resp.Content.ReadFromJsonAsync<T>(JsonOpts, ct))!;
+            if (jsonBody is not null)
+                req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var errText = await resp.Content.ReadAsStringAsync(ct);
+                var mapped = SentinelErrorMapper.FromHttp(resp.StatusCode, errText);
+                _diag.LogFailure(op, relativePath, sw.Elapsed.TotalMilliseconds, mapped, (int)resp.StatusCode, activity);
+                throw mapped;
+            }
+
+            var result = (await resp.Content.ReadFromJsonAsync<T>(JsonOpts, ct))!;
+            _diag.LogSuccess(op, relativePath, sw.Elapsed.TotalMilliseconds, activity);
+            return result;
+        }
+        catch (SentinelException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _diag.LogFailure(op, relativePath, sw.Elapsed.TotalMilliseconds, ex, null, activity);
+            throw;
+        }
     }
 
     private async Task<bool> SendDeleteAsync(string relativePath, CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Delete, relativePath.TrimStart('/'));
-        await AttachAuthHeadersAsync(req, "DELETE", relativePath, null, ct);
-        using var resp = await _http.SendAsync(req, ct);
-        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return false;
-        if (!resp.IsSuccessStatusCode)
+        using var activity = _diag.StartSpan("delete", relativePath);
+        var sw = Stopwatch.StartNew();
+        try
         {
-            var errText = await resp.Content.ReadAsStringAsync(ct);
-            throw SentinelErrorMapper.FromHttp(resp.StatusCode, errText);
+            using var req = new HttpRequestMessage(HttpMethod.Delete, relativePath.TrimStart('/'));
+            await AttachAuthHeadersAsync(req, "DELETE", relativePath, null, ct);
+            var tp = SentinelSdkDiagnostics.CurrentTraceparent(activity);
+            if (!string.IsNullOrWhiteSpace(tp) && !req.Headers.Contains("traceparent"))
+                req.Headers.TryAddWithoutValidation("traceparent", tp);
+            _diag.LogTraceStart("DELETE", relativePath, tp);
+
+            using var resp = await _http.SendAsync(req, ct);
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                _diag.LogSuccess("DELETE", relativePath, sw.Elapsed.TotalMilliseconds, activity);
+                return false;
+            }
+            if (!resp.IsSuccessStatusCode)
+            {
+                var errText = await resp.Content.ReadAsStringAsync(ct);
+                var mapped = SentinelErrorMapper.FromHttp(resp.StatusCode, errText);
+                _diag.LogFailure("DELETE", relativePath, sw.Elapsed.TotalMilliseconds, mapped, (int)resp.StatusCode, activity);
+                throw mapped;
+            }
+            _diag.LogSuccess("DELETE", relativePath, sw.Elapsed.TotalMilliseconds, activity);
+            return true;
         }
-        return true;
+        catch (SentinelException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _diag.LogFailure("DELETE", relativePath, sw.Elapsed.TotalMilliseconds, ex, null, activity);
+            throw;
+        }
     }
 
     private async Task AttachAuthHeadersAsync(HttpRequestMessage req, string method, string path, string? body, CancellationToken ct)

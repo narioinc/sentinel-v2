@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Platform.Authz.Contracts.Dtos;
 
 namespace Sentinel.Authz.Sdk;
@@ -100,6 +101,7 @@ public sealed class SentinelClient : ISentinelClient
     {
         ArgumentNullException.ThrowIfNull(options);
         _defaultAppId = options.DefaultAppId;
+        new SentinelSdkDiagnostics(options).LogInitialized(options);
         _transport = options.Transport == SentinelTransport.Grpc
             ? new GrpcSentinelTransport(options)
             : new HttpSentinelTransport(options);
@@ -248,7 +250,11 @@ public static class SentinelServiceCollectionExtensions
         var options = new SentinelClientOptions();
         configure(options);
         services.AddSingleton(options);
-        services.AddSingleton<ISentinelClient>(_ => new SentinelClient(options));
+        services.AddSingleton<ISentinelClient>(sp =>
+        {
+            options.Logger ??= sp.GetService<ILoggerFactory>()?.CreateLogger<SentinelClient>();
+            return new SentinelClient(options);
+        });
         return services;
     }
 }

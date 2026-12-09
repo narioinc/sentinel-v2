@@ -31,6 +31,9 @@ class SentinelClientOptions:
     oauth_client_id: Optional[str] = None
     timeout_seconds: float = 5.0
     grpc_use_tls: Optional[bool] = None
+    logger: Optional[Any] = None
+    enable_opentelemetry: bool = False
+    slow_request_threshold_ms: float = 250.0
 
 
 class SentinelError(Exception):

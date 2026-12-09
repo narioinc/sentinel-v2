@@ -1,5 +1,6 @@
 import { GrpcSentinelTransport } from "./grpcTransport.js";
 import { HttpSentinelTransport } from "./httpTransport.js";
+import { SentinelTelemetryHelper, createConsoleLogger } from "./telemetry.js";
 import {
   AppKeyPolicy,
   CanBatchRequest,
@@ -13,6 +14,7 @@ import {
 } from "./types.js";
 
 export * from "./types.js";
+export { createConsoleLogger } from "./telemetry.js";
 
 export class SentinelClient {
   private readonly transport: ISentinelTransport;
@@ -20,10 +22,12 @@ export class SentinelClient {
 
   constructor(options: SentinelClientOptions) {
     this.defaultAppId = options.defaultAppId;
+    const telemetry = new SentinelTelemetryHelper(options);
+    telemetry.logInitialized(options);
     this.transport =
       options.transport === "grpc"
-        ? new GrpcSentinelTransport(options)
-        : new HttpSentinelTransport(options);
+        ? new GrpcSentinelTransport(options, telemetry)
+        : new HttpSentinelTransport(options, telemetry);
   }
 
   private resolveAppId(appId?: string): string {

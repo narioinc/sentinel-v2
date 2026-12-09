@@ -13,6 +13,7 @@ from .models import (
     SentinelUnauthorizedError,
     SentinelValidationError,
 )
+from .telemetry import SentinelTelemetryHelper
 
 
 class GrpcSentinelTransport:
@@ -22,7 +23,7 @@ class GrpcSentinelTransport:
       python -m grpc_tools.protoc -I../proto --python_out=sentinel_authz/generated --grpc_python_out=sentinel_authz/generated ../proto/authz.proto
     """
 
-    def __init__(self, options: SentinelClientOptions):
+    def __init__(self, options: SentinelClientOptions, telemetry: Optional[SentinelTelemetryHelper] = None):
         try:
             import grpc  # type: ignore
             from .generated import authz_pb2, authz_pb2_grpc  # type: ignore
@@ -34,6 +35,7 @@ class GrpcSentinelTransport:
         self._grpc = grpc
         self._pb = authz_pb2
         self._options = options
+        self._telemetry = telemetry or SentinelTelemetryHelper(options)
 
         target = (options.grpc_endpoint or options.endpoint).replace("https://", "").replace("http://", "").rstrip("/")
         use_tls = options.grpc_use_tls if options.grpc_use_tls is not None else options.endpoint.startswith("https://")
@@ -59,20 +61,33 @@ class GrpcSentinelTransport:
         return md
 
     def _exec(self, rpc_callable: Any, req: Any) -> Any:
-        try:
-            return rpc_callable(req, metadata=self._metadata(), timeout=self._options.timeout_seconds)
-        except self._grpc.RpcError as exc:
-            code = exc.code()
-            detail = exc.details() or str(exc)
-            if code == self._grpc.StatusCode.UNAUTHENTICATED:
-                raise SentinelUnauthorizedError(detail) from exc
-            if code == self._grpc.StatusCode.PERMISSION_DENIED:
-                raise SentinelForbiddenError(detail) from exc
-            if code == self._grpc.StatusCode.NOT_FOUND:
-                raise SentinelNotFoundError(detail) from exc
-            if code == self._grpc.StatusCode.INVALID_ARGUMENT:
-                raise SentinelValidationError(detail) from exc
-            raise SentinelError(f"Sentinel gRPC {code}: {detail}") from exc
+        op = getattr(rpc_callable, "_method", b"grpc")
+        if isinstance(op, bytes):
+            op = op.decode("utf-8", errors="replace")
+        carrier: dict[str, str] = {}
+        with self._telemetry.instrument(str(op), "platform.authz.v1", carrier=carrier) as state:
+            md = self._metadata()
+            for k, v in carrier.items():
+                md.append((k.lower(), v))
+            try:
+                return rpc_callable(req, metadata=md, timeout=self._options.timeout_seconds)
+            except self._grpc.RpcError as exc:
+                code = exc.code()
+                detail = exc.details() or str(exc)
+                if code == self._grpc.StatusCode.UNAUTHENTICATED:
+                    state["status_code"] = 401
+                    raise SentinelUnauthorizedError(detail) from exc
+                if code == self._grpc.StatusCode.PERMISSION_DENIED:
+                    state["status_code"] = 403
+                    raise SentinelForbiddenError(detail) from exc
+                if code == self._grpc.StatusCode.NOT_FOUND:
+                    state["status_code"] = 404
+                    raise SentinelNotFoundError(detail) from exc
+                if code == self._grpc.StatusCode.INVALID_ARGUMENT:
+                    state["status_code"] = 422
+                    raise SentinelValidationError(detail) from exc
+                state["status_code"] = 500
+                raise SentinelError(f"Sentinel gRPC {code}: {detail}") from exc
 
     def _to_principal(self, p: dict[str, Any]) -> Any:
         return self._pb.PrincipalInput(

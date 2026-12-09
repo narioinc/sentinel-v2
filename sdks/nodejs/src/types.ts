@@ -1,4 +1,22 @@
 export type SentinelTransportMode = "http" | "grpc";
+export type SentinelLogLevel = "silent" | "error" | "warn" | "info" | "trace";
+
+export interface SentinelLogger {
+  info(message: string, meta?: Record<string, unknown>): void;
+  warn(message: string, meta?: Record<string, unknown>): void;
+  error(message: string, meta?: Record<string, unknown>): void;
+  trace(message: string, meta?: Record<string, unknown>): void;
+}
+
+export interface SentinelOtelSpan {
+  setAttribute?(key: string, value: string | number | boolean): void;
+  setStatus?(status: { code: number; message?: string }): void;
+  end?(): void;
+}
+
+export interface SentinelOtelTracer {
+  startSpan(name: string, options?: { attributes?: Record<string, string | number | boolean> }): SentinelOtelSpan;
+}
 
 export interface SentinelRequestContext {
   method: string;
@@ -32,6 +50,16 @@ export interface SentinelClientOptions {
   grpcUseTls?: boolean;
   /** Optional path to authz.proto (defaults to bundled sdks/proto/authz.proto) */
   protoPath?: string;
+  /** Optional custom structured logger (info, warn, error, trace). Defaults to console logger at `logLevel`. */
+  logger?: SentinelLogger;
+  /** Minimum log level when using the built-in console logger (default: "warn"). */
+  logLevel?: SentinelLogLevel;
+  /** Opt-in OpenTelemetry tracing (auto-discovers `@opentelemetry/api` if installed, or uses `otelTracer`). Default: false. */
+  enableOpenTelemetry?: boolean;
+  /** Optional explicit OpenTelemetry Tracer instance when `enableOpenTelemetry` is true. */
+  otelTracer?: SentinelOtelTracer;
+  /** Latency threshold in ms above which a WARN log is emitted (default: 250). */
+  slowRequestThresholdMs?: number;
 }
 
 export class SentinelError extends Error {

@@ -3,11 +3,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 use tonic::metadata::{MetadataKey, MetadataValue};
 use tonic::transport::Channel;
 use tonic::Request;
+use tracing::{error, info, info_span, trace, warn};
 
 #[allow(clippy::all, dead_code)]
 pub mod pb {
@@ -43,6 +44,11 @@ pub struct SentinelClientOptions {
     pub platform_admin_key: Option<String>,
     pub oauth_client_id: Option<String>,
     pub timeout: Duration,
+    /// Opt-in OpenTelemetry span emission via `tracing` (`sentinel.sdk.*` spans exported when
+    /// the wrapper application installs `tracing-opentelemetry`). Default: `false`.
+    pub enable_opentelemetry: bool,
+    /// Threshold above which completed Sentinel requests emit a `WARN` log (default: 250ms).
+    pub slow_request_threshold: Duration,
 }
 
 impl Default for SentinelClientOptions {
@@ -58,6 +64,8 @@ impl Default for SentinelClientOptions {
             platform_admin_key: None,
             oauth_client_id: None,
             timeout: Duration::from_secs(5),
+            enable_opentelemetry: false,
+            slow_request_threshold: Duration::from_millis(250),
         }
     }
 }
@@ -148,6 +156,14 @@ impl SentinelClient {
             .timeout(options.timeout)
             .build()
             .map_err(|e| SentinelError::Transport(e.to_string()))?;
+        info!(
+            transport = ?options.transport,
+            endpoint = %options.grpc_endpoint.as_deref().unwrap_or(&options.endpoint),
+            default_app_id = %options.default_app_id.as_deref().unwrap_or("(none)"),
+            timeout_ms = options.timeout.as_millis() as u64,
+            otel_enabled = options.enable_opentelemetry,
+            "Sentinel SDK initialized"
+        );
         Ok(Self { options, http })
     }
 
@@ -199,17 +215,44 @@ impl SentinelClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<T, SentinelError> {
+        let _span = if self.options.enable_opentelemetry {
+            Some(info_span!(
+                "sentinel.sdk.http",
+                sentinel.transport = "http",
+                sentinel.operation = %method,
+                sentinel.target = %path,
+            ))
+        } else {
+            None
+        };
+        let _entered = _span.as_ref().map(|s| s.enter());
+        let start = Instant::now();
+        trace!(transport = "http", method = %method, path = %path, "Sentinel SDK -> outgoing HTTP request");
+
         let url = format!("{}{}", self.options.endpoint.trim_end_matches('/'), path);
         let serialized = body.map(|b| b.to_string());
         let mut req = self.http.request(method.clone(), url).headers(self.http_headers(method.as_str(), path, serialized.as_deref())?);
         if let Some(b) = serialized {
             req = req.body(b);
         }
-        let resp = req.send().await.map_err(|e| SentinelError::Transport(e.to_string()))?;
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                error!(transport = "http", method = %method, path = %path, duration_ms = start.elapsed().as_secs_f64() * 1000.0, error = %e, "Sentinel SDK HTTP transport failure");
+                return Err(SentinelError::Transport(e.to_string()));
+            }
+        };
         let status = resp.status();
         let text = resp.text().await.map_err(|e| SentinelError::Transport(e.to_string()))?;
+        let duration_ms = start.elapsed().as_secs_f64() * 1000.0;
         if !status.is_success() {
-            return Err(match status.as_u16() {
+            let code = status.as_u16();
+            if (400..500).contains(&code) {
+                warn!(transport = "http", method = %method, path = %path, status_code = code, duration_ms, detail = %text, "Sentinel SDK HTTP request rejected");
+            } else {
+                error!(transport = "http", method = %method, path = %path, status_code = code, duration_ms, detail = %text, "Sentinel SDK HTTP server error");
+            }
+            return Err(match code {
                 401 => SentinelError::Unauthorized(text),
                 403 => SentinelError::Forbidden(text),
                 404 => SentinelError::NotFound(text),
@@ -217,7 +260,15 @@ impl SentinelClient {
                 c => SentinelError::Transport(format!("HTTP {c}: {text}")),
             });
         }
-        serde_json::from_str(&text).map_err(|e| SentinelError::Transport(e.to_string()))
+        if start.elapsed() >= self.options.slow_request_threshold {
+            warn!(transport = "http", method = %method, path = %path, duration_ms, threshold_ms = self.options.slow_request_threshold.as_millis() as u64, "Sentinel SDK slow HTTP request");
+        } else {
+            trace!(transport = "http", method = %method, path = %path, status = "OK", duration_ms, "Sentinel SDK <- HTTP response");
+        }
+        serde_json::from_str(&text).map_err(|e| {
+            error!(transport = "http", method = %method, path = %path, error = %e, "Sentinel SDK JSON deserialization failure");
+            SentinelError::Transport(e.to_string())
+        })
     }
 
     async fn grpc_channel(&self) -> Result<Channel, SentinelError> {
@@ -254,11 +305,26 @@ impl SentinelClient {
 
     fn map_grpc_err(status: tonic::Status) -> SentinelError {
         match status.code() {
-            tonic::Code::Unauthenticated => SentinelError::Unauthorized(status.message().to_string()),
-            tonic::Code::PermissionDenied => SentinelError::Forbidden(status.message().to_string()),
-            tonic::Code::NotFound => SentinelError::NotFound(status.message().to_string()),
-            tonic::Code::InvalidArgument => SentinelError::Validation(status.message().to_string()),
-            _ => SentinelError::Transport(status.to_string()),
+            tonic::Code::Unauthenticated => {
+                warn!(transport = "grpc", code = ?status.code(), detail = %status.message(), "Sentinel SDK gRPC unauthorized");
+                SentinelError::Unauthorized(status.message().to_string())
+            }
+            tonic::Code::PermissionDenied => {
+                warn!(transport = "grpc", code = ?status.code(), detail = %status.message(), "Sentinel SDK gRPC forbidden");
+                SentinelError::Forbidden(status.message().to_string())
+            }
+            tonic::Code::NotFound => {
+                warn!(transport = "grpc", code = ?status.code(), detail = %status.message(), "Sentinel SDK gRPC not found");
+                SentinelError::NotFound(status.message().to_string())
+            }
+            tonic::Code::InvalidArgument => {
+                warn!(transport = "grpc", code = ?status.code(), detail = %status.message(), "Sentinel SDK gRPC invalid argument");
+                SentinelError::Validation(status.message().to_string())
+            }
+            _ => {
+                error!(transport = "grpc", code = ?status.code(), detail = %status.message(), "Sentinel SDK gRPC transport failure");
+                SentinelError::Transport(status.to_string())
+            }
         }
     }
 }

@@ -62,6 +62,25 @@ public sealed class SentinelClientOptions
 
     /// <summary>Optional custom <see cref="HttpMessageHandler"/> (useful for testing or custom TLS/mTLS).</summary>
     public HttpMessageHandler? HttpMessageHandler { get; set; }
+
+    /// <summary>
+    /// Optional <see cref="Microsoft.Extensions.Logging.ILogger"/> for structured SDK diagnostics
+    /// (INFO lifecycle, WARN 4xx/slow calls, ERROR 5xx/network failures, TRACE per-call parameters &amp; latency).
+    /// Automatically resolved from DI when using <c>AddSentinelClient</c>.
+    /// </summary>
+    public Microsoft.Extensions.Logging.ILogger? Logger { get; set; }
+
+    /// <summary>
+    /// Opt-in OpenTelemetry distributed tracing via <see cref="SentinelTelemetry.ActivitySource"/>
+    /// (<c>"Sentinel.Authz.Sdk"</c>) and W3C <c>traceparent</c> propagation across HTTP and gRPC.
+    /// Zero overhead when disabled (default: <c>false</c>).
+    /// </summary>
+    public bool EnableOpenTelemetry { get; set; } = false;
+
+    /// <summary>
+    /// Threshold above which completed PDP/control-plane requests emit a WARN log for latency investigation (default: 250ms).
+    /// </summary>
+    public TimeSpan SlowRequestThreshold { get; set; } = TimeSpan.FromMilliseconds(250);
 }
 
 public sealed record StoredEntityDto(

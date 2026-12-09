@@ -19,14 +19,17 @@ import {
   SentinelUnauthorizedError,
   SentinelValidationError
 } from "./types.js";
+import { SentinelTelemetryHelper } from "./telemetry.js";
 
 export class HttpSentinelTransport implements ISentinelTransport {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly telemetry: SentinelTelemetryHelper;
 
-  constructor(private readonly options: SentinelClientOptions) {
+  constructor(private readonly options: SentinelClientOptions, telemetry?: SentinelTelemetryHelper) {
     this.baseUrl = options.endpoint.replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? 5000;
+    this.telemetry = telemetry ?? new SentinelTelemetryHelper(options);
   }
 
   private async buildHeaders(method: string, path: string, body?: string): Promise<Record<string, string>> {
@@ -46,26 +49,42 @@ export class HttpSentinelTransport implements ISentinelTransport {
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const op = `${method} ${path}`;
+    const { span, traceparent } = await this.telemetry.startSpan(method.toLowerCase(), path);
+    const start = performance.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const jsonBody = body !== undefined ? JSON.stringify(body) : undefined;
     try {
+      const headers = await this.buildHeaders(method, path, jsonBody);
+      if (traceparent && !headers["traceparent"]) headers["traceparent"] = traceparent;
+      this.telemetry.logTraceStart(op, path, traceparent);
+
       const res = await fetch(`${this.baseUrl}${path}`, {
         method,
-        headers: await this.buildHeaders(method, path, jsonBody),
+        headers,
         body: jsonBody,
         signal: controller.signal
       });
       if (!res.ok) {
         const text = await res.text().catch(() => res.statusText);
-        if (res.status === 401) throw new SentinelUnauthorizedError(text);
-        if (res.status === 403) throw new SentinelForbiddenError(text);
-        if (res.status === 404) throw new SentinelNotFoundError(text);
-        if (res.status === 400 || res.status === 422) throw new SentinelValidationError(text);
-        throw new SentinelError(`Sentinel HTTP ${res.status}: ${text}`, res.status);
+        let mapped: SentinelError;
+        if (res.status === 401) mapped = new SentinelUnauthorizedError(text);
+        else if (res.status === 403) mapped = new SentinelForbiddenError(text);
+        else if (res.status === 404) mapped = new SentinelNotFoundError(text);
+        else if (res.status === 400 || res.status === 422) mapped = new SentinelValidationError(text);
+        else mapped = new SentinelError(`Sentinel HTTP ${res.status}: ${text}`, res.status);
+        this.telemetry.logFailure(op, path, performance.now() - start, mapped, res.status, span);
+        throw mapped;
       }
-      if (res.status === 204) return undefined as T;
-      return (await res.json()) as T;
+      const result = res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+      this.telemetry.logSuccess(op, path, performance.now() - start, span);
+      return result;
+    } catch (err) {
+      if (!(err instanceof SentinelError)) {
+        this.telemetry.logFailure(op, path, performance.now() - start, err, undefined, span);
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
