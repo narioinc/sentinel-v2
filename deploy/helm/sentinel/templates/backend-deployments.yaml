@@ -77,6 +77,11 @@ spec:
         - name: pdp-api
           image: "{{ .Values.image.repositoryPrefix }}/authz-api:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: AUTHZ_SERVER_ROLE
               value: "DataPlane"
@@ -172,6 +177,11 @@ spec:
         - name: control-api
           image: "{{ .Values.image.repositoryPrefix }}/authz-api:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: AUTHZ_SERVER_ROLE
               value: "ControlPlane"
@@ -262,6 +272,11 @@ spec:
         - name: worker
           image: "{{ .Values.image.repositoryPrefix }}/authz-worker:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: Storage__Provider
               value: "Postgres"

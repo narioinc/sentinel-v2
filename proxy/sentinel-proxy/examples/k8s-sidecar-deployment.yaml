@@ -66,6 +66,11 @@ spec:
       labels:
         app: my-api
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
       # Kubernetes Native Sidecar (K8s 1.29+):
       # Starts sentinel-proxy BEFORE my-api, waits for its /readyz startup/readiness probe,
       # and keeps it alive until my-api finishes draining on shutdown.
@@ -74,6 +79,11 @@ spec:
           image: narioinc89/sentinel-proxy:2.5.0
           restartPolicy: Always
           args: ["serve", "-c", "/etc/sentinel/proxy.yaml"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: http
               containerPort: 8000
@@ -120,7 +130,12 @@ spec:
       containers:
         # Your application — binds to 127.0.0.1:8080 so it can ONLY be reached via sentinel-proxy
         - name: my-api
-          image: my-org/my-api:latest
+          image: my-org/my-api:1.0.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: BIND_ADDR
               value: "127.0.0.1:8080"

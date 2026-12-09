@@ -48,6 +48,7 @@ RUN --mount=type=cache,id=cargo-${TARGETARCH},target=/usr/local/cargo/registry,s
 FROM gcr.io/distroless/cc-debian12:nonroot
 
 COPY --from=builder /tmp/sentinel-proxy /usr/local/bin/sentinel-proxy
+USER 65532:65532
 
 EXPOSE 8000 9090
 

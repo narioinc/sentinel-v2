@@ -12,6 +12,6 @@
     <ProjectReference Include="..\Sentinel.Authz.Sdk\Sentinel.Authz.Sdk.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="HotChocolate.Execution" Version="15.1.12" />
+    <PackageReference Include="HotChocolate.Execution" Version="15.1.14" />
   </ItemGroup>
 </Project>

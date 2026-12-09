@@ -8,4 +8,5 @@ FROM nginxinc/nginx-unprivileged:1.27-alpine-slim AS final
 ENV CONTROL_API_URL=http://sentinel-control-svc:8080
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+USER 101
 EXPOSE 8080

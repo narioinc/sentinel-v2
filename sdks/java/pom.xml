@@ -12,8 +12,9 @@
     <maven.compiler.source>21</maven.compiler.source>
     <maven.compiler.target>21</maven.compiler.target>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <grpc.version>1.68.1</grpc.version>
+    <grpc.version>1.75.0</grpc.version>
     <protobuf.version>4.28.3</protobuf.version>
+    <guava.version>33.7.2-android</guava.version>
   </properties>
 
   <dependencies>
@@ -36,6 +37,11 @@
       <groupId>com.google.protobuf</groupId>
       <artifactId>protobuf-java</artifactId>
       <version>${protobuf.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.google.guava</groupId>
+      <artifactId>guava</artifactId>
+      <version>${guava.version}</version>
     </dependency>
   </dependencies>
 </project>
