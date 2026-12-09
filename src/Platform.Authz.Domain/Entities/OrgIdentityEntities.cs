@@ -58,3 +58,23 @@ public sealed record SentinelOidcProviderRecord(
     string? GroupMappingsJson,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc);
+
+public sealed record SentinelSamlProviderRecord(
+    string ProviderId,
+    string OrgId,
+    string DisplayName,
+    string ProviderType,
+    string IdpEntityId,
+    string SsoUrl,
+    string IdpCertificatePem,
+    string? SpEntityId,
+    bool Enabled,
+    bool AutoProvisionUsers,
+    string DefaultAppIdsJson,
+    string DefaultAccessPolicyIdsJson,
+    string EmailAttribute,
+    string DisplayNameAttribute,
+    string? GroupsAttribute,
+    string? GroupMappingsJson,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);

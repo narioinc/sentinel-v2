@@ -256,3 +256,25 @@ CREATE TABLE IF NOT EXISTS sentinel_oidc_providers (
     created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+
+CREATE TABLE IF NOT EXISTS sentinel_saml_providers (
+    provider_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES sentinel_organizations(org_id) ON DELETE CASCADE,
+    display_name TEXT NOT NULL,
+    provider_type TEXT NOT NULL,
+    idp_entity_id TEXT NOT NULL,
+    sso_url TEXT NOT NULL,
+    idp_certificate_pem TEXT NOT NULL,
+    sp_entity_id TEXT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    auto_provision_users BOOLEAN NOT NULL DEFAULT FALSE,
+    default_app_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    default_access_policy_ids_json JSONB NOT NULL DEFAULT '["default-policy-developer"]'::jsonb,
+    email_attribute TEXT NOT NULL DEFAULT 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress',
+    display_name_attribute TEXT NOT NULL DEFAULT 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name',
+    groups_attribute TEXT NULL,
+    group_mappings_json JSONB NULL,
+    created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

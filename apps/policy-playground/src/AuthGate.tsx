@@ -19,6 +19,7 @@ export interface PlaygroundAuthStatus {
   initialized: boolean;
   orgName?: string;
   oidcProviders: { providerId: string; displayName: string; providerType: string }[];
+  samlProviders?: { providerId: string; displayName: string; providerType: string }[];
 }
 
 export interface PlaygroundUser {
@@ -222,11 +223,16 @@ export const PlaygroundAuthGate: React.FC<Props> = ({ status, apiBase, onAuthent
                   <LogIn className="w-4 h-4" /> {busy ? "Signing In..." : "Sign In"}
                 </button>
               </form>
-              {status.oidcProviders.length > 0 && (
+              {(status.oidcProviders.length > 0 || (status.samlProviders?.length ?? 0) > 0) && (
                 <div className="pt-3 border-t border-slate-200 space-y-2">
                   {status.oidcProviders.map((p) => (
-                    <a key={p.providerId} href={`${apiBase}/api/v1/auth/oidc/${encodeURIComponent(p.providerId)}/start?returnUrl=${encodeURIComponent(window.location.pathname)}`} className="w-full py-2 px-3 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2">
-                      <Globe className="w-4 h-4 text-indigo-600" /> {p.displayName}
+                    <a key={`oidc-${p.providerId}`} href={`${apiBase}/api/v1/auth/oidc/${encodeURIComponent(p.providerId)}/start?returnUrl=${encodeURIComponent(window.location.pathname)}`} className="w-full py-2 px-3 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2">
+                      <Globe className="w-4 h-4 text-indigo-600" /> {p.displayName} (OIDC)
+                    </a>
+                  ))}
+                  {(status.samlProviders ?? []).map((p) => (
+                    <a key={`saml-${p.providerId}`} href={`${apiBase}/api/v1/auth/saml/${encodeURIComponent(p.providerId)}/start?returnUrl=${encodeURIComponent(window.location.pathname)}`} className="w-full py-2 px-3 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2">
+                      <Globe className="w-4 h-4 text-emerald-600" /> {p.displayName} (SAML 2.0)
                     </a>
                   ))}
                 </div>

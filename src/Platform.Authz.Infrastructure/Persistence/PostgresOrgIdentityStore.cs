@@ -251,6 +251,60 @@ public sealed class PostgresOrgIdentityStore(string readWriteConnStr, string rea
         return (await conn.ExecuteAsync("DELETE FROM sentinel_oidc_providers WHERE provider_id = @providerId;", new { providerId })) > 0;
     }
 
+    public async Task<SentinelSamlProviderRecord?> GetSamlProviderAsync(string providerId, CancellationToken ct = default)
+    {
+        await using var conn = OpenRo();
+        var row = await conn.QuerySingleOrDefaultAsync<SamlProviderRow>(
+            "SELECT * FROM sentinel_saml_providers WHERE provider_id = @providerId;", new { providerId });
+        return row?.ToEntity();
+    }
+
+    public async Task<IReadOnlyList<SentinelSamlProviderRecord>> ListSamlProvidersAsync(string orgId, CancellationToken ct = default)
+    {
+        await using var conn = OpenRo();
+        var rows = await conn.QueryAsync<SamlProviderRow>(
+            "SELECT * FROM sentinel_saml_providers WHERE org_id = @orgId ORDER BY display_name ASC;", new { orgId });
+        return rows.Select(r => r.ToEntity()).ToList();
+    }
+
+    public async Task UpsertSamlProviderAsync(SentinelSamlProviderRecord provider, CancellationToken ct = default)
+    {
+        await using var conn = OpenRw();
+        await conn.ExecuteAsync("""
+            INSERT INTO sentinel_saml_providers (
+              provider_id, org_id, display_name, provider_type, idp_entity_id, sso_url, idp_certificate_pem, sp_entity_id,
+              enabled, auto_provision_users, default_app_ids_json, default_access_policy_ids_json,
+              email_attribute, display_name_attribute, groups_attribute, group_mappings_json, created_at_utc, updated_at_utc
+            ) VALUES (
+              @ProviderId, @OrgId, @DisplayName, @ProviderType, @IdpEntityId, @SsoUrl, @IdpCertificatePem, @SpEntityId,
+              @Enabled, @AutoProvisionUsers, @DefaultAppIdsJson::jsonb, @DefaultAccessPolicyIdsJson::jsonb,
+              @EmailAttribute, @DisplayNameAttribute, @GroupsAttribute, @GroupMappingsJson::jsonb, @CreatedAtUtc, @UpdatedAtUtc
+            )
+            ON CONFLICT (provider_id) DO UPDATE SET
+              display_name = EXCLUDED.display_name,
+              provider_type = EXCLUDED.provider_type,
+              idp_entity_id = EXCLUDED.idp_entity_id,
+              sso_url = EXCLUDED.sso_url,
+              idp_certificate_pem = EXCLUDED.idp_certificate_pem,
+              sp_entity_id = EXCLUDED.sp_entity_id,
+              enabled = EXCLUDED.enabled,
+              auto_provision_users = EXCLUDED.auto_provision_users,
+              default_app_ids_json = EXCLUDED.default_app_ids_json,
+              default_access_policy_ids_json = EXCLUDED.default_access_policy_ids_json,
+              email_attribute = EXCLUDED.email_attribute,
+              display_name_attribute = EXCLUDED.display_name_attribute,
+              groups_attribute = EXCLUDED.groups_attribute,
+              group_mappings_json = EXCLUDED.group_mappings_json,
+              updated_at_utc = EXCLUDED.updated_at_utc;
+            """, provider);
+    }
+
+    public async Task<bool> DeleteSamlProviderAsync(string providerId, CancellationToken ct = default)
+    {
+        await using var conn = OpenRw();
+        return (await conn.ExecuteAsync("DELETE FROM sentinel_saml_providers WHERE provider_id = @providerId;", new { providerId })) > 0;
+    }
+
     // Trimmed-safe Dapper POCOs
     private sealed class OrgRow
     {
@@ -330,5 +384,32 @@ public sealed class PostgresOrgIdentityStore(string readWriteConnStr, string rea
             provider_id, org_id, display_name, provider_type, issuer_url, client_id, client_secret_protected,
             scopes, enabled, auto_provision_users, default_app_ids_json, default_access_policy_ids_json,
             group_claim_name, group_mappings_json, ToUtcOffset(created_at_utc), ToUtcOffset(updated_at_utc));
+    }
+
+    private sealed class SamlProviderRow
+    {
+        public string provider_id { get; set; } = "";
+        public string org_id { get; set; } = "";
+        public string display_name { get; set; } = "";
+        public string provider_type { get; set; } = "";
+        public string idp_entity_id { get; set; } = "";
+        public string sso_url { get; set; } = "";
+        public string idp_certificate_pem { get; set; } = "";
+        public string? sp_entity_id { get; set; }
+        public bool enabled { get; set; }
+        public bool auto_provision_users { get; set; }
+        public string default_app_ids_json { get; set; } = "[]";
+        public string default_access_policy_ids_json { get; set; } = "[]";
+        public string email_attribute { get; set; } = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress";
+        public string display_name_attribute { get; set; } = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name";
+        public string? groups_attribute { get; set; }
+        public string? group_mappings_json { get; set; }
+        public DateTime created_at_utc { get; set; }
+        public DateTime updated_at_utc { get; set; }
+        public SentinelSamlProviderRecord ToEntity() => new(
+            provider_id, org_id, display_name, provider_type, idp_entity_id, sso_url, idp_certificate_pem, sp_entity_id,
+            enabled, auto_provision_users, default_app_ids_json, default_access_policy_ids_json,
+            email_attribute, display_name_attribute, groups_attribute, group_mappings_json,
+            ToUtcOffset(created_at_utc), ToUtcOffset(updated_at_utc));
     }
 }

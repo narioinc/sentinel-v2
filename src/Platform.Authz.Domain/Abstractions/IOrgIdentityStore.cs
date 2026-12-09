@@ -38,4 +38,10 @@ public interface IOrgIdentityStore
     Task<IReadOnlyList<SentinelOidcProviderRecord>> ListOidcProvidersAsync(string orgId, CancellationToken ct = default);
     Task UpsertOidcProviderAsync(SentinelOidcProviderRecord provider, CancellationToken ct = default);
     Task<bool> DeleteOidcProviderAsync(string providerId, CancellationToken ct = default);
+
+    // Federated SAML 2.0 Providers
+    Task<SentinelSamlProviderRecord?> GetSamlProviderAsync(string providerId, CancellationToken ct = default);
+    Task<IReadOnlyList<SentinelSamlProviderRecord>> ListSamlProvidersAsync(string orgId, CancellationToken ct = default);
+    Task UpsertSamlProviderAsync(SentinelSamlProviderRecord provider, CancellationToken ct = default);
+    Task<bool> DeleteSamlProviderAsync(string providerId, CancellationToken ct = default);
 }

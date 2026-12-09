@@ -148,11 +148,18 @@ export interface PublicOidcProviderDto {
   providerType: string;
 }
 
+export interface PublicSamlProviderDto {
+  providerId: string;
+  displayName: string;
+  providerType: string;
+}
+
 export interface AuthBootstrapStatusDto {
   initialized: boolean;
   orgId?: string;
   orgName?: string;
   oidcProviders: PublicOidcProviderDto[];
+  samlProviders?: PublicSamlProviderDto[];
 }
 
 export interface AuthenticatedUserDto {

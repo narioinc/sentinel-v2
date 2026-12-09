@@ -8,11 +8,17 @@ public sealed record PublicOidcProviderDto(
     string DisplayName,
     string ProviderType);
 
+public sealed record PublicSamlProviderDto(
+    string ProviderId,
+    string DisplayName,
+    string ProviderType);
+
 public sealed record AuthBootstrapStatusDto(
     bool Initialized,
     string? OrgId,
     string? OrgName,
-    IReadOnlyList<PublicOidcProviderDto> OidcProviders);
+    IReadOnlyList<PublicOidcProviderDto> OidcProviders,
+    IReadOnlyList<PublicSamlProviderDto>? SamlProviders = null);
 
 public sealed record BootstrapOrganizationRequest(
     string OrgName,
@@ -177,4 +183,44 @@ public sealed record UpsertOidcProviderRequest(
     IReadOnlyList<string>? DefaultAppIds = null,
     IReadOnlyList<string>? DefaultAccessPolicyIds = null,
     string? GroupClaimName = null,
+    IReadOnlyDictionary<string, OidcGroupMappingDto>? GroupMappings = null);
+
+// ============================================================================
+// Federated SAML 2.0 Provider DTOs
+// ============================================================================
+public sealed record SamlProviderDto(
+    string ProviderId,
+    string OrgId,
+    string DisplayName,
+    string ProviderType, // "OktaSaml" | "EntraSaml" | "AdfsSaml" | "PingSaml" | "GenericSaml"
+    string IdpEntityId,
+    string SsoUrl,
+    bool HasCertificate,
+    string? SpEntityId,
+    bool Enabled,
+    bool AutoProvisionUsers,
+    IReadOnlyList<string> DefaultAppIds,
+    IReadOnlyList<string> DefaultAccessPolicyIds,
+    string EmailAttribute,
+    string DisplayNameAttribute,
+    string? GroupsAttribute,
+    IReadOnlyDictionary<string, OidcGroupMappingDto>? GroupMappings,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+public sealed record UpsertSamlProviderRequest(
+    string ProviderId,
+    string DisplayName,
+    string ProviderType,
+    string IdpEntityId,
+    string SsoUrl,
+    string? IdpCertificatePem = null,
+    string? SpEntityId = null,
+    bool Enabled = true,
+    bool AutoProvisionUsers = false,
+    IReadOnlyList<string>? DefaultAppIds = null,
+    IReadOnlyList<string>? DefaultAccessPolicyIds = null,
+    string EmailAttribute = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+    string DisplayNameAttribute = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+    string? GroupsAttribute = "groups",
     IReadOnlyDictionary<string, OidcGroupMappingDto>? GroupMappings = null);

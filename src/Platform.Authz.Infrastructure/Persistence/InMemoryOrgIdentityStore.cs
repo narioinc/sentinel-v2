@@ -12,6 +12,7 @@ public sealed class InMemoryOrgIdentityStore : IOrgIdentityStore
     private readonly ConcurrentDictionary<string, List<string>> _userPolicies = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SentinelAccessPolicyRecord> _accessPolicies = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SentinelOidcProviderRecord> _oidcProviders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SentinelSamlProviderRecord> _samlProviders = new(StringComparer.OrdinalIgnoreCase);
 
     public Task<SentinelOrganization?> GetPrimaryOrganizationAsync(CancellationToken ct = default) =>
         Task.FromResult(_orgs.Values.OrderBy(o => o.CreatedAtUtc).FirstOrDefault());
@@ -131,4 +132,25 @@ public sealed class InMemoryOrgIdentityStore : IOrgIdentityStore
 
     public Task<bool> DeleteOidcProviderAsync(string providerId, CancellationToken ct = default) =>
         Task.FromResult(_oidcProviders.TryRemove(providerId, out _));
+
+    public Task<SentinelSamlProviderRecord?> GetSamlProviderAsync(string providerId, CancellationToken ct = default) =>
+        Task.FromResult(_samlProviders.TryGetValue(providerId, out var p) ? p : null);
+
+    public Task<IReadOnlyList<SentinelSamlProviderRecord>> ListSamlProvidersAsync(string orgId, CancellationToken ct = default)
+    {
+        IReadOnlyList<SentinelSamlProviderRecord> list = _samlProviders.Values
+            .Where(p => string.Equals(p.OrgId, orgId, StringComparison.Ordinal))
+            .OrderBy(p => p.DisplayName)
+            .ToList();
+        return Task.FromResult(list);
+    }
+
+    public Task UpsertSamlProviderAsync(SentinelSamlProviderRecord provider, CancellationToken ct = default)
+    {
+        _samlProviders[provider.ProviderId] = provider;
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> DeleteSamlProviderAsync(string providerId, CancellationToken ct = default) =>
+        Task.FromResult(_samlProviders.TryRemove(providerId, out _));
 }

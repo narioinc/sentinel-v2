@@ -28,5 +28,7 @@
     <TrimmerRootAssembly Include="Platform.Authz.Contracts" />
     <TrimmerRootAssembly Include="Platform.Authz.Domain" />
     <TrimmerRootAssembly Include="Platform.Authz.Infrastructure" />
+    <TrimmerRootAssembly Include="System.Security.Cryptography.Xml" />
+    <TrimmerRootAssembly Include="System.Security.Cryptography" />
   </ItemGroup>
 </Project>

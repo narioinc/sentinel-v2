@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
@@ -8,15 +9,18 @@ namespace Platform.Authz.Application.Services;
 /// <summary>
 /// Manages Sentinel Organization bootstrap, unified Admin/Developer users,
 /// org-managed Sentinel Access Policies, Email/UserId + Password login,
-/// optional RFC 6238 TOTP 2FA, and Federated OIDC providers (Okta, Azure B2C, Cognito, etc.).
+/// optional RFC 6238 TOTP 2FA, and Federated OIDC/SAML 2.0 providers (Okta, Entra ID, Keycloak, etc.).
 /// </summary>
 public sealed class OrgIdentityService(
     IOrgIdentityStore store,
     IdentityCryptoAndTotpService crypto,
-    TimeProvider clock)
+    TimeProvider clock,
+    IConfiguration? configuration = null)
 {
     public const string DefaultDeveloperAccessPolicyId = "default-policy-developer";
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
+    private bool AllowInsecureIdpUrls =>
+        string.Equals(configuration?["Auth:AllowInsecureIdpUrls"], "true", StringComparison.OrdinalIgnoreCase);
 
     public async Task<AuthBootstrapStatusDto> GetBootstrapStatusAsync(CancellationToken ct = default)
     {
@@ -29,7 +33,12 @@ public sealed class OrgIdentityService(
             .Select(p => new PublicOidcProviderDto(p.ProviderId, p.DisplayName, p.ProviderType))
             .ToList();
 
-        return new AuthBootstrapStatusDto(true, org.OrgId, org.DisplayName, providers);
+        var samlProviders = (await store.ListSamlProvidersAsync(org.OrgId, ct))
+            .Where(p => p.Enabled)
+            .Select(p => new PublicSamlProviderDto(p.ProviderId, p.DisplayName, p.ProviderType))
+            .ToList();
+
+        return new AuthBootstrapStatusDto(true, org.OrgId, org.DisplayName, providers, samlProviders);
     }
 
     public async Task<LoginResponse> BootstrapOrganizationAsync(BootstrapOrganizationRequest req, CancellationToken ct = default)
@@ -556,10 +565,12 @@ public sealed class OrgIdentityService(
         return ToOidcProviderDto(record);
     }
 
-    private static void ValidateSafeOidcIssuerUrl(string rawUrl)
+    private void ValidateSafeOidcIssuerUrl(string rawUrl)
     {
         if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri))
-            throw new AuthzValidationException($"Invalid OIDC issuerUrl '{rawUrl}'.");
+            throw new AuthzValidationException($"Invalid IdP URL '{rawUrl}'.");
+        if (AllowInsecureIdpUrls && (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+            return;
         if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             throw new AuthzValidationException("OIDC issuerUrl must use https://.");
 
@@ -607,6 +618,123 @@ public sealed class OrgIdentityService(
         var p = await store.GetOidcProviderAsync(providerId, ct);
         if (p is null || !p.Enabled) return null;
         return (p, crypto.UnprotectSecret(p.ClientSecretProtected));
+    }
+
+    // --- Federated SAML 2.0 Providers (Admin Only) ---
+    public async Task<IReadOnlyList<SamlProviderDto>> ListSamlProvidersAsync(CancellationToken ct = default, string? orgId = null)
+    {
+        var org = await RequireOrgAsync(orgId, ct);
+        var list = await store.ListSamlProvidersAsync(org.OrgId, ct);
+        return list.Select(ToSamlProviderDto).ToList();
+    }
+
+    public async Task<SamlProviderDto> UpsertSamlProviderAsync(UpsertSamlProviderRequest req, CancellationToken ct = default, string? orgId = null)
+    {
+        var org = await RequireOrgAsync(orgId, ct);
+        if (string.IsNullOrWhiteSpace(req.ProviderId) || string.IsNullOrWhiteSpace(req.IdpEntityId) || string.IsNullOrWhiteSpace(req.SsoUrl))
+            throw new AuthzValidationException("providerId, idpEntityId, and ssoUrl are required.");
+
+        ValidateSafeOidcIssuerUrl(req.SsoUrl);
+
+        var normalizedProviderId = req.ProviderId.Trim().ToLowerInvariant();
+        var existing = await store.GetSamlProviderAsync(normalizedProviderId, ct);
+        if (existing is not null && !string.Equals(existing.OrgId, org.OrgId, StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"SAML provider '{normalizedProviderId}' belongs to another organization.");
+
+        var certPem = !string.IsNullOrWhiteSpace(req.IdpCertificatePem)
+            ? req.IdpCertificatePem.Trim()
+            : existing?.IdpCertificatePem;
+        if (string.IsNullOrWhiteSpace(certPem))
+            throw new AuthzValidationException("idpCertificatePem (X.509 signing certificate in PEM format) is required.");
+
+        try
+        {
+            using var _ = SamlProtocolHelper.ParseCertificatePem(certPem);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new AuthzValidationException(ex.Message);
+        }
+
+        if (req.DefaultAccessPolicyIds is { Count: > 0 })
+            await EnsureAccessPoliciesBelongToOrgAsync(org.OrgId, req.DefaultAccessPolicyIds, ct);
+
+        var now = clock.GetUtcNow();
+        var record = new SentinelSamlProviderRecord(
+            ProviderId: normalizedProviderId,
+            OrgId: org.OrgId,
+            DisplayName: string.IsNullOrWhiteSpace(req.DisplayName) ? req.ProviderId.Trim() : req.DisplayName.Trim(),
+            ProviderType: string.IsNullOrWhiteSpace(req.ProviderType) ? "GenericSaml" : req.ProviderType.Trim(),
+            IdpEntityId: req.IdpEntityId.Trim(),
+            SsoUrl: req.SsoUrl.Trim(),
+            IdpCertificatePem: certPem,
+            SpEntityId: string.IsNullOrWhiteSpace(req.SpEntityId) ? null : req.SpEntityId.Trim(),
+            Enabled: req.Enabled,
+            AutoProvisionUsers: req.AutoProvisionUsers,
+            DefaultAppIdsJson: JsonSerializer.Serialize(req.DefaultAppIds ?? [], JsonOpts),
+            DefaultAccessPolicyIdsJson: JsonSerializer.Serialize(
+                req.DefaultAccessPolicyIds is { Count: > 0 } ? req.DefaultAccessPolicyIds : [GetDefaultAccessPolicyIdForOrg(org.OrgId)], JsonOpts),
+            EmailAttribute: string.IsNullOrWhiteSpace(req.EmailAttribute)
+                ? "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
+                : req.EmailAttribute.Trim(),
+            DisplayNameAttribute: string.IsNullOrWhiteSpace(req.DisplayNameAttribute)
+                ? "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"
+                : req.DisplayNameAttribute.Trim(),
+            GroupsAttribute: string.IsNullOrWhiteSpace(req.GroupsAttribute) ? null : req.GroupsAttribute.Trim(),
+            GroupMappingsJson: req.GroupMappings is not null ? JsonSerializer.Serialize(req.GroupMappings, JsonOpts) : null,
+            CreatedAtUtc: existing?.CreatedAtUtc ?? now,
+            UpdatedAtUtc: now);
+
+        await store.UpsertSamlProviderAsync(record, ct);
+        return ToSamlProviderDto(record);
+    }
+
+    public async Task<bool> DeleteSamlProviderAsync(string providerId, CancellationToken ct = default, string? callerOrgId = null)
+    {
+        var existing = await store.GetSamlProviderAsync(providerId, ct);
+        if (existing is null) return false;
+        if (!string.IsNullOrWhiteSpace(callerOrgId) && !string.Equals(existing.OrgId, callerOrgId.Trim(), StringComparison.Ordinal))
+            throw new CrossOrgAccessException($"SAML provider '{providerId}' does not belong to your organization.");
+        return await store.DeleteSamlProviderAsync(providerId, ct);
+    }
+
+    public async Task<SentinelSamlProviderRecord?> GetSamlProviderForLoginAsync(string providerId, CancellationToken ct = default)
+    {
+        var p = await store.GetSamlProviderAsync(providerId, ct);
+        return p is not null && p.Enabled ? p : null;
+    }
+
+    public async Task<LoginResponse> CompleteSamlLoginAsync(
+        SentinelSamlProviderRecord provider,
+        ValidatedSamlAssertion assertion,
+        CancellationToken ct = default)
+    {
+        // Reuse the exact same federated JIT provisioning, group-mapping & org_id isolation pipeline as OIDC
+        var syntheticOidc = new SentinelOidcProviderRecord(
+            ProviderId: provider.ProviderId,
+            OrgId: provider.OrgId,
+            DisplayName: provider.DisplayName,
+            ProviderType: provider.ProviderType,
+            IssuerUrl: provider.IdpEntityId,
+            ClientId: provider.SpEntityId ?? provider.ProviderId,
+            ClientSecretProtected: null,
+            Scopes: "saml",
+            Enabled: provider.Enabled,
+            AutoProvisionUsers: provider.AutoProvisionUsers,
+            DefaultAppIdsJson: provider.DefaultAppIdsJson,
+            DefaultAccessPolicyIdsJson: provider.DefaultAccessPolicyIdsJson,
+            GroupClaimName: provider.GroupsAttribute,
+            GroupMappingsJson: provider.GroupMappingsJson,
+            CreatedAtUtc: provider.CreatedAtUtc,
+            UpdatedAtUtc: provider.UpdatedAtUtc);
+
+        return await CompleteFederatedLoginAsync(
+            syntheticOidc,
+            externalSubject: assertion.NameId,
+            email: assertion.Email,
+            displayName: assertion.DisplayName,
+            idpGroups: assertion.Groups,
+            ct: ct);
     }
 
     /// <summary>
@@ -760,6 +888,16 @@ public sealed class OrgIdentityService(
             JsonSerializer.Deserialize<List<string>>(p.DefaultAppIdsJson, JsonOpts) ?? [],
             JsonSerializer.Deserialize<List<string>>(p.DefaultAccessPolicyIdsJson, JsonOpts) ?? [],
             p.GroupClaimName,
+            string.IsNullOrWhiteSpace(p.GroupMappingsJson) ? null : JsonSerializer.Deserialize<Dictionary<string, OidcGroupMappingDto>>(p.GroupMappingsJson, JsonOpts),
+            p.CreatedAtUtc, p.UpdatedAtUtc);
+
+    private static SamlProviderDto ToSamlProviderDto(SentinelSamlProviderRecord p) =>
+        new(p.ProviderId, p.OrgId, p.DisplayName, p.ProviderType, p.IdpEntityId, p.SsoUrl,
+            HasCertificate: !string.IsNullOrWhiteSpace(p.IdpCertificatePem),
+            p.SpEntityId, p.Enabled, p.AutoProvisionUsers,
+            JsonSerializer.Deserialize<List<string>>(p.DefaultAppIdsJson, JsonOpts) ?? [],
+            JsonSerializer.Deserialize<List<string>>(p.DefaultAccessPolicyIdsJson, JsonOpts) ?? [],
+            p.EmailAttribute, p.DisplayNameAttribute, p.GroupsAttribute,
             string.IsNullOrWhiteSpace(p.GroupMappingsJson) ? null : JsonSerializer.Deserialize<Dictionary<string, OidcGroupMappingDto>>(p.GroupMappingsJson, JsonOpts),
             p.CreatedAtUtc, p.UpdatedAtUtc);
 

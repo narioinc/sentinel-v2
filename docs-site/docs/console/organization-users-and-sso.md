@@ -49,3 +49,20 @@ Under the **Federated OIDC SSO** sub-tab:
 1. Click **+ Add OIDC Provider** and enter a display name, **Issuer URL** (`https://...`), **Client ID**, **Client Secret**, and optional **Allowed Email Domains** (e.g. `acme.com`).
 2. Sentinel validates the OIDC discovery document (`/.well-known/openid-configuration`) with strict **SSRF protection** (blocking loopback/private-network/metadata IPs) and cryptographically verifies `id_token` signatures against the provider's JWKS (`iss`, `aud`, `exp`, `nonce`) on every login.
 3. Once enabled, users from your organization see a **Sign in with SSO** button on the login screen and are automatically matched to their organization account by verified email.
+
+
+---
+
+## Federated SAML 2.0 Enterprise SSO
+
+In addition to OIDC, Sentinel v2 supports **SP-Initiated SAML 2.0 SSO** (Okta, Microsoft Entra ID, ADFS, PingFederate, OneLogin) with full **JIT provisioning**, **group-to-role/app/policy mapping**, and **multi-organization isolation**:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/org/saml-providers` | List SAML 2.0 providers for the caller's organization (Org Admin only). |
+| `POST /api/v1/org/saml-providers` | Register a SAML 2.0 IdP (`providerId`, `idpEntityId`, HTTPS `ssoUrl`, pinned X.509 `idpCertificatePem`, attribute names, JIT & group mappings). |
+| `PUT /api/v1/org/saml-providers/{providerId}` | Update an existing SAML provider or rotate its IdP X.509 certificate. |
+| `DELETE /api/v1/org/saml-providers/{providerId}` | Remove a SAML provider. |
+| `GET /api/v1/auth/saml/{providerId}/metadata` | Download Sentinel's **SP Metadata XML** (`application/samlmetadata+xml`) for 1-click import into Okta, Entra ID, or ADFS. |
+| `GET /api/v1/auth/saml/{providerId}/start` | Initiate SP-Initiated SAML 2.0 login (Deflate + Base64 `AuthnRequest` HTTP-Redirect + signed HttpOnly state cookie). |
+| `POST /api/v1/auth/saml/{providerId}/acs` | Assertion Consumer Service (verifies XML-DSig against pinned IdP X.509 cert, blocks XXE/XSW/replay/expired/wrong-audience assertions, and issues `sentinel_session` cookie). |
