@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Stage 1: Restore, Partial IL Trim, Compressed Single-File Publish & Native .so Strip
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
+ARG BUILDARCH
 ARG TARGETARCH
 WORKDIR /src
 
@@ -34,7 +35,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
       -p:UseSystemResourceKeys=true \
       -p:DebugType=none -p:DebugSymbols=false \
       -o /out && \
-    (find /out -name "*.so" -exec strip --strip-unneeded {} + 2>/dev/null || true) && \
+    if [ "$TARGETARCH" = "$BUILDARCH" ]; then find /out -name "*.so" -exec strip --strip-unneeded {} + 2>/dev/null || true; fi && \
     rm -f /out/*.pdb /out/*.dbg /out/appsettings.Development.json
 
 # Stage 2: ~16 MB Distroless Ubuntu 24.04 Chiseled Runtime-Deps (glibc + libssl3 + non-root UID 1654)

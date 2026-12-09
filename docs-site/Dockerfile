@@ -1,4 +1,4 @@
-FROM node:22-alpine AS build
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /docs
 ENV NODE_OPTIONS="--localstorage-file=/tmp/docusaurus-ls.json"
 COPY package.json tsconfig.json docusaurus.config.ts sidebars.ts ./

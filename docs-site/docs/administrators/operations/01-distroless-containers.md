@@ -42,3 +42,21 @@ All Sentinel v2 services are packaged as minimal, hardened, non-root containers 
 Both UI containers mount a template at `/etc/nginx/templates/default.conf.template` rendered on startup via `envsubst`:
 * **`admin-portal`**: Uses `CONTROL_API_URL` to proxy `/api/`, `/swagger`, `/openapi`, and `/grpc-docs` to `control-svc:8080`.
 * **`policy-playground`**: Uses `PDP_API_URL` for `/api/v1/playground/`, `/swagger`, `/openapi`, `/grpc-docs`, and `CONTROL_API_URL` for `/api/`.
+
+---
+
+## Multi-Architecture Support (`linux/amd64` + `linux/arm64` / AWS Graviton)
+
+All 7 Sentinel v2 containers support both **`linux/amd64`** and **`linux/arm64`** (AWS Graviton2/3/4, Ampere Altra, and ARM64 Kubernetes nodes) with **zero code or Helm chart changes**:
+
+- **Native FFI Libraries Included**: `MonoCloud.Cedar` bundles `runtimes/linux-arm64/native/libcedar_dotnet_ffi.so`, and `librdkafka.redist` (`authz-worker`) bundles `runtimes/linux-arm64/native/librdkafka.so`.
+- **Fast Native Builds**: All `.NET` and Node.js UI Dockerfiles use `FROM --platform=$BUILDPLATFORM` for compilation stages, and `.github/workflows/release-images.yml` builds all 7 images natively on `ubuntu-latest` (`amd64`) and `ubuntu-24.04-arm` (`arm64`), smoke-tests Cedar evaluation on both architectures, and merges them into single OCI multi-arch manifest lists via `docker buildx imagetools create`.
+- **Publishing a Multi-Arch Release**:
+  - Push a version tag (`git tag v2.5.0 && git push origin v2.5.0`) or trigger **Release Multi-Arch Docker Images** via GitHub Actions `workflow_dispatch` (requires `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets).
+  - Or build locally with `docker buildx`:
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -f src/Platform.Authz.Api/Dockerfile \
+  -t narioinc89/authz-api:2.5.0 --push .
+```

@@ -1,0 +1,228 @@
+name: Release Multi-Arch Docker Images (amd64 + arm64)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. 2.5.0)"
+        required: true
+        default: "2.5.0"
+      push_latest:
+        description: "Also update :latest tag on Docker Hub"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  DOCKER_NAMESPACE: narioinc89
+
+jobs:
+  build-per-arch:
+    name: Build ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native linux/amd64 runners
+          - image: authz-api
+            context: .
+            dockerfile: src/Platform.Authz.Api/Dockerfile
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: authz-worker
+            context: .
+            dockerfile: src/Platform.Authz.Worker/Dockerfile
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: sentinel-proxy
+            context: .
+            dockerfile: proxy/sentinel-proxy/Dockerfile
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: admin-portal
+            context: apps/admin-portal
+            dockerfile: apps/admin-portal/Dockerfile
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: policy-playground
+            context: apps/policy-playground
+            dockerfile: apps/policy-playground/Dockerfile
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: service-admin-portal
+            context: apps/service-admin-portal
+            dockerfile: apps/service-admin-portal/Dockerfile
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: docs-site
+            context: docs-site
+            dockerfile: docs-site/Dockerfile
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+
+          # Native linux/arm64 runners (AWS Graviton / Ampere compatible — zero QEMU!)
+          - image: authz-api
+            context: .
+            dockerfile: src/Platform.Authz.Api/Dockerfile
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - image: authz-worker
+            context: .
+            dockerfile: src/Platform.Authz.Worker/Dockerfile
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - image: sentinel-proxy
+            context: .
+            dockerfile: proxy/sentinel-proxy/Dockerfile
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - image: admin-portal
+            context: apps/admin-portal
+            dockerfile: apps/admin-portal/Dockerfile
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - image: policy-playground
+            context: apps/policy-playground
+            dockerfile: apps/policy-playground/Dockerfile
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - image: service-admin-portal
+            context: apps/service-admin-portal
+            dockerfile: apps/service-admin-portal/Dockerfile
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - image: docs-site
+            context: docs-site
+            dockerfile: docs-site/Dockerfile
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build & Push native ${{ matrix.platform }} image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          push: true
+          tags: ${{ env.DOCKER_NAMESPACE }}/${{ matrix.image }}:${{ steps.meta.outputs.tag }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+
+      - name: Native Smoke Test (authz-api Cedar FFI on ${{ matrix.arch }})
+        if: matrix.image == 'authz-api'
+        run: |
+          docker pull ${{ env.DOCKER_NAMESPACE }}/authz-api:${{ steps.meta.outputs.tag }}-${{ matrix.arch }}
+          docker run -d --name sentinel-smoke -p 18080:8080 \
+            -e SeedDemoData=true \
+            -e Auth__EnableDevHeaders=true \
+            -e Auth__PlatformAdminKey=smoke-key \
+            ${{ env.DOCKER_NAMESPACE }}/authz-api:${{ steps.meta.outputs.tag }}-${{ matrix.arch }}
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:18080/healthz/live; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:18080/healthz/ready
+          # Verify MonoCloud.Cedar native libcedar_dotnet_ffi.so evaluates cleanly on this CPU architecture
+          curl -sf -X POST http://127.0.0.1:18080/api/v1/apps/app_brand_dam/authorize/can \
+            -H "Content-Type: application/json" \
+            -H "X-Platform-Admin-Key: smoke-key" \
+            -d '{"principal":{"type":"User","id":"alice"},"action":"View","resource":{"type":"Asset","id":"hero-banner-q4"}}' \
+            | grep -q '"allowed":true'
+          docker rm -f sentinel-smoke
+
+      - name: Native Smoke Test (sentinel-proxy CLI on ${{ matrix.arch }})
+        if: matrix.image == 'sentinel-proxy'
+        run: |
+          docker run --rm ${{ env.DOCKER_NAMESPACE }}/sentinel-proxy:${{ steps.meta.outputs.tag }}-${{ matrix.arch }} --version
+
+  merge-manifests:
+    name: Publish Multi-Arch Manifests
+    needs: build-per-arch
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - authz-api
+          - authz-worker
+          - sentinel-proxy
+          - admin-portal
+          - policy-playground
+          - service-admin-portal
+          - docs-site
+    steps:
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+            echo "push_latest=${{ inputs.push_latest }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "push_latest=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create & push multi-arch manifest list (amd64 + arm64)
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          IMG="${{ env.DOCKER_NAMESPACE }}/${{ matrix.image }}"
+          docker buildx imagetools create \
+            -t "${IMG}:${TAG}" \
+            "${IMG}:${TAG}-amd64" \
+            "${IMG}:${TAG}-arm64"
+          if [ "${{ steps.meta.outputs.push_latest }}" = "true" ]; then
+            docker buildx imagetools create \
+              -t "${IMG}:latest" \
+              "${IMG}:${TAG}-amd64" \
+              "${IMG}:${TAG}-arm64"
+          fi
+          docker buildx imagetools inspect "${IMG}:${TAG}"
