@@ -102,3 +102,53 @@ test("wrapResolverWithAuthz supports THROW and NULL field masking + Apollo plugi
     (err) => err instanceof SentinelGraphqlForbiddenError && err.extensions.code === "FORBIDDEN"
   );
 });
+
+test("SentinelGraphqlDataLoader chunks by maxBatchSize, supports filterAuthorized & requireCan, and fails closed on missing correlationId/context", async () => {
+  const batchSizes = [];
+  const fakeAuthorizer = {
+    async canBatch(req) {
+      batchSizes.push(req.items.length);
+      return {
+        policyVersion: 1,
+        evaluationDurationMs: 0.1,
+        // Intentionally omit correlationId for "omit-me" to test fail-closed
+        results: req.items
+          .filter((i) => i.resource.id !== "omit-me")
+          .map((item) => ({
+            correlationId: item.correlationId,
+            allowed: item.resource.id.startsWith("allow-"),
+            determiningPolicies: [],
+          })),
+      };
+    },
+  };
+
+  const loader = new SentinelGraphqlDataLoader({
+    authorizer: fakeAuthorizer,
+    principal: { type: "User", id: "alice" },
+    maxBatchSize: 5,
+  });
+
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    id: i % 2 === 0 ? `allow-${i}` : `deny-${i}`,
+  }));
+  const filtered = await loader.filterAuthorized(rows, "Read", (r) => ({ type: "Doc", id: r.id }));
+  assert.equal(filtered.length, 6);
+  assert.deepEqual(batchSizes, [5, 5, 2], "Expected 12 items chunked into 5 + 5 + 2");
+
+  // Missing correlationId in PDP response must fail closed (false)
+  assert.equal(await loader.can("Read", { type: "Doc", id: "omit-me" }), false);
+
+  // requireCan throws FORBIDDEN when denied
+  await assert.rejects(
+    () => loader.requireCan("Delete", { type: "Doc", id: "deny-1" }),
+    (err) => err instanceof SentinelGraphqlForbiddenError && err.extensions.code === "FORBIDDEN"
+  );
+
+  // Missing context.sentinelAuthz fails closed
+  const wrapped = wrapResolverWithAuthz(() => "ok", { action: "Read", resourceType: "Doc" });
+  await assert.rejects(
+    () => wrapped({}, {}, {}),
+    (err) => err instanceof SentinelGraphqlForbiddenError && err.extensions.code === "FORBIDDEN"
+  );
+});

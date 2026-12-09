@@ -104,3 +104,42 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+
+  sdk-unit-tests:
+    name: Multi-Language SDK Unit Tests (Node.js, Python, Java, Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Node.js SDK & GraphQL Package Tests
+        run: |
+          (cd sdks/nodejs && npm ci && npm test)
+          (cd sdks/nodejs-graphql && npm install --no-audit --no-fund && npm test)
+
+      - name: Python SDK Unit Tests
+        run: PYTHONPATH=sdks/python python3 -m unittest discover -s sdks/python/tests -v
+
+      - name: Java 21 SDK Unit Tests
+        run: |
+          mkdir -p /tmp/sentinel-java-test
+          javac -d /tmp/sentinel-java-test sdks/java/src/main/java/io/sentinel/authz/*.java sdks/java/src/test/java/io/sentinel/authz/SentinelClientTest.java
+          java -cp /tmp/sentinel-java-test io.sentinel.authz.SentinelClientTest
+
+      - name: Rust SDK Unit Tests
+        working-directory: sdks/rust
+        run: cargo test
