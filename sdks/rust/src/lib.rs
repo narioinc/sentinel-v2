@@ -9,6 +9,7 @@ use tonic::metadata::{MetadataKey, MetadataValue};
 use tonic::transport::Channel;
 use tonic::Request;
 
+#[allow(clippy::all, dead_code)]
 pub mod pb {
     tonic::include_proto!("platform.authz.v1");
 }

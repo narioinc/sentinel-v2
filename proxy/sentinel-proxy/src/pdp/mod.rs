@@ -2,6 +2,7 @@ pub mod embedded;
 pub mod grpc;
 pub mod http;
 
+#[allow(clippy::all, dead_code)]
 pub mod proto {
     tonic::include_proto!("platform.authz.v1");
 }
