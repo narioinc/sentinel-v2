@@ -15,6 +15,13 @@
 [![policy-playground](https://img.shields.io/docker/v/narioinc89/policy-playground?sort=semver&label=policy-playground&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/policy-playground)
 [![service-admin-portal](https://img.shields.io/docker/v/narioinc89/service-admin-portal?sort=semver&label=service-admin-portal&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/service-admin-portal)
 [![docs-site](https://img.shields.io/docker/v/narioinc89/docs-site?sort=semver&label=docs-site&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/docs-site)
+<br />
+[![.NET SDK Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=.NET%20SDK%20Tests&logo=dotnet)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![Node.js SDK Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=Node.js%20SDK%20Tests&logo=nodedotjs)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![GraphQL SDK Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=GraphQL%20SDK%20Tests&logo=graphql)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![Python SDK Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=Python%20SDK%20Tests&logo=python)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![Java 21 SDK Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=Java%2021%20SDK%20Tests&logo=openjdk)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![Rust SDK Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=Rust%20SDK%20Tests&logo=rust)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
 
 > **Live Documentation**: https://narioinc.github.io/sentinel-v2/
 
