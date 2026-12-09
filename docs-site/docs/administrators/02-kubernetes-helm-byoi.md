@@ -5,7 +5,7 @@ title: Kubernetes & BYO-Infrastructure Helm Chart
 
 # Deploying to Kubernetes (Bring-Your-Own-Infrastructure Helm Chart)
 
-Pre-built, hardened distroless container images are published on **Docker Hub** under **`narioinc89`** (configured as the default `image.repositoryPrefix` in `deploy/helm/sentinel/values.yaml`):
+Pre-built, hardened distroless container images are published on **Docker Hub** under **`narioinc89`** (configured as the default `image.repositoryPrefix` in `deploy/helm/sentinel/values.yaml`). Every image is a **multi-architecture manifest (`linux/amd64` + `linux/arm64`)**, so **AWS Graviton**, Ampere, and x86_64 Kubernetes nodes automatically pull the native binary with zero chart changes:
 
 | Component | Published Docker Hub Image | Size |
 | --- | --- | --- |

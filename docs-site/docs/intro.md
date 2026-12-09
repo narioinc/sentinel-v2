@@ -18,7 +18,7 @@ title: Sentinel Access Control (v2)
 - **Built-In Governance & Safe Rollouts** — Test candidate policies against real historical traffic (**What-If Replay**), enforce optional **4-Eyes Policy Approvals**, and roll back across your entire cluster in under `50 ms`.
 - **Compliance-Ready Auditability** — Every policy change, role grant, and allow/deny decision is recorded in a **tamper-evident SHA-256 hash chain** with one-click **NDJSON / CSV SIEM export**.
 - **Enterprise Identity Ready** — Built-in **OIDC SSO** (Okta, Microsoft Entra ID, Cognito), **TOTP 2FA**, **SCIM 2.0** user/group sync, and strict **multi-organization & multi-tenant isolation**.
-- **Zero Vendor Lock-In** — Runs in your own Kubernetes cluster or Docker environment using your existing PostgreSQL, Redis, and Kafka infrastructure (distroless, non-root containers).
+- **Zero Vendor Lock-In & Multi-Arch Ready** — Runs in your own Kubernetes cluster or Docker environment using your existing PostgreSQL, Redis, and Kafka infrastructure, with distroless non-root images built natively for both **`linux/amd64`** and **`linux/arm64` (AWS Graviton / Ampere)**.
 
 ---
 

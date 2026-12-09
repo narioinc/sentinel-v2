@@ -6,6 +6,7 @@
 
 [![CI Build & Tests](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml/badge.svg)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
 [![Docs Deploy](https://github.com/narioinc/sentinel-v2/actions/workflows/deploy-docs.yml/badge.svg)](https://narioinc.github.io/sentinel-v2/)
+[![Architectures](https://img.shields.io/badge/arch-linux%2Famd64%20%7C%20linux%2Farm64-059669?logo=arm)](https://hub.docker.com/u/narioinc89)
 <br />
 [![authz-api](https://img.shields.io/docker/v/narioinc89/authz-api?sort=semver&label=authz-api&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/authz-api)
 [![authz-worker](https://img.shields.io/docker/v/narioinc89/authz-worker?sort=semver&label=authz-worker&logo=docker&color=2496ED)](https://hub.docker.com/r/narioinc89/authz-worker)
@@ -50,6 +51,7 @@ Powered by **AWS Cedar** and **.NET 10**, Sentinel delivers sub-millisecond RBAC
   * **Docusaurus Documentation Site** (`docs-site/`) — Dedicated **Developer Integration**, **SDKs**, **Sidecar Proxy**, and **Cloud Administrator** guides.
 * **Ultra-Lean Chiseled Containers & Clustered Deployment**:
   * Distroless `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled` trimmed single-file containers + `--healthcheck` self-probe.
+  * **Multi-Architecture Distroless Containers (`linux/amd64` + `linux/arm64`)**: All 7 Docker Hub images (`narioinc89/*`) are published as unified multi-arch manifests, running natively on **AWS Graviton (ARM64)**, Ampere, and x86_64 nodes with zero Helm chart changes.
   * **BYO-Infrastructure Helm Chart** (`deploy/helm/sentinel`) with separate `adminIngress`, `playgroundIngress`, and internal `serviceAdminIngress` + **Clustered Docker Compose** (`deploy/docker-compose/docker-compose.cluster.yml` with Envoy L7 LB, optional Jaeger `otel` profile, and 3-node Apache Kafka KRaft).
 
 ## Deploy to Kubernetes with Helm (Published Docker Hub Images)
