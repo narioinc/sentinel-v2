@@ -234,7 +234,10 @@ function parseAttributesBlock(blockBody: string): SchemaAttribute[] {
 function parseBracketList(raw: string): string[] {
   return raw
     .split(",")
-    .map((s) => s.trim().replace(/^"|"$/g, ""))
+    .map((s) => {
+      const t = s.trim();
+      return t.startsWith('"') && t.endsWith('"') && t.length >= 2 ? t.slice(1, -1) : t;
+    })
     .filter(Boolean);
 }
 
