@@ -16,13 +16,29 @@ public static class SentinelFeatures
     public const string AuditHashChain = "audit-hash-chain";
     public const string ScimProvisioning = "scim-provisioning";
 
+    // Enterprise Suite (Sections 1 & 2 — BSL 1.1 -> GPLv2 after 4 years)
+    public const string AccessReviews = "access-reviews";
+    public const string PolicyTestSuites = "policy-test-suites";
+    public const string SiemWebhooks = "siem-webhooks";
+    public const string BlastRadiusAnalytics = "blast-radius-analytics";
+    public const string GitOpsSignedBundles = "gitops-signed-bundles";
+    public const string JitBreakGlass = "jit-break-glass";
+    public const string EnvPromotionPipelines = "env-promotion-pipelines";
+
     public static readonly IReadOnlyList<string> AllEnterprise =
     [
         SamlSso,
         FourEyesApproval,
         AuditReplay,
         AuditHashChain,
-        ScimProvisioning
+        ScimProvisioning,
+        AccessReviews,
+        PolicyTestSuites,
+        SiemWebhooks,
+        BlastRadiusAnalytics,
+        GitOpsSignedBundles,
+        JitBreakGlass,
+        EnvPromotionPipelines
     ];
 }
 

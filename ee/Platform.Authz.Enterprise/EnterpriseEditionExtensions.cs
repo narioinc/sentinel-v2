@@ -5,9 +5,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Platform.Authz.Domain.Abstractions;
+using Platform.Authz.Enterprise.Compliance;
 using Platform.Authz.Enterprise.Governance;
 using Platform.Authz.Enterprise.Licensing;
 using Platform.Authz.Enterprise.Saml;
+using Platform.Authz.Enterprise.Workflows;
 
 namespace Platform.Authz.Enterprise;
 
@@ -37,6 +39,8 @@ public static class EnterpriseEditionExtensions
             new EnterpriseEditionInfo(configuration, sp.GetService<TimeProvider>())));
         services.Replace(ServiceDescriptor.Singleton<ISamlCertificateValidator, EnterpriseSamlCertificateValidator>());
         services.Replace(ServiceDescriptor.Singleton<IPolicyGovernanceService, EnterpriseGovernanceService>());
+        services.AddSingleton<EnterpriseComplianceService>();
+        services.AddSingleton<EnterpriseWorkflowService>();
         return services;
     }
 
@@ -48,6 +52,7 @@ public static class EnterpriseEditionExtensions
         if (host.AppGroup is not null)
         {
             EnterpriseGovernanceAndScimEndpoints.Map(host.AppGroup, host.ApplyKeyPermission);
+            EnterpriseSuiteEndpoints.Map(host.AppGroup, host.ApplyKeyPermission);
         }
         return app;
     }

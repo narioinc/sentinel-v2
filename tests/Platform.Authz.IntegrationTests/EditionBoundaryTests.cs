@@ -54,6 +54,10 @@ public sealed class EditionBoundaryTests : IClassFixture<WebApplicationFactory<P
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/apps/app_brand_dam/approval-requests")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/apps/app_brand_dam/audit-trail/verify")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/apps/app_brand_dam/scim/v2/Users")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/apps/app_brand_dam/enterprise/access-reviews")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/apps/app_brand_dam/enterprise/break-glass")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/apps/app_brand_dam/enterprise/webhooks")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/apps/app_brand_dam/enterprise/promotions/pipeline")).StatusCode);
 
         // 4. Core OSS functionality works 100% (PDP + Control Plane direct policy activation)
         var canResp = await client.PostAsJsonAsync("/api/v1/apps/app_brand_dam/authorize/can",

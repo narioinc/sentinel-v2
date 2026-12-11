@@ -330,5 +330,6 @@ describe("Admin Portal Phase 1 Integration (Code | Visual Toggle)", () => {
 
     expect(screen.queryByText(/4-Eyes Policy Approval/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Review Diff/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Enterprise Suite/i })).not.toBeInTheDocument();
   });
 });
