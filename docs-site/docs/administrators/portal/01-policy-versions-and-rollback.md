@@ -5,6 +5,11 @@ title: Policy Versions & Instant Rollback
 
 # Admin Portal: Policy Versions, Policy Profiles & Instant Rollback
 
+:::info Edition Availability
+- **Sentinel OSS**: Immutable policy versions, Policy Profiles, instant rollback, Monaco DiffEditor, and Visual Schema/Policy views.
+- **Sentinel Enterprise (`ee/`, BSL 1.1 → GPLv2 after 4 years)**: Optional **4-Eyes Policy Approval** enforcement and **4-Eyes Visual Rule Diff**.
+:::
+
 The **Policy Versions & Rollback** workspace (`Applications` → select an app → **Policy Versions & Rollback** tab) is the primary governance interface for inspecting, comparing, publishing, and rolling back Cedar policy bundles across every registered application.
 
 ![Admin Portal — Policy Versions, Policy Profile Selector & Instant Rollback](/img/admin-policy-versions.png)

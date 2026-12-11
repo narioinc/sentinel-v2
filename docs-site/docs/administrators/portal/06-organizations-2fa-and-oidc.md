@@ -5,6 +5,11 @@ title: Organizations, 2FA, Access Policies & OIDC SSO
 
 # Organizations, Users, 2FA, Access Policies & Federated OIDC
 
+:::info Edition Availability
+- **Sentinel OSS**: Multi-org isolation, local accounts, TOTP 2FA, Sentinel Access Policies, and **Federated OIDC SSO**.
+- **Sentinel Enterprise (`ee/`, BSL 1.1 → GPLv2 after 4 years)**: **Federated SAML 2.0 SSO**.
+:::
+
 Both the **Organization Admin Portal** (`apps/admin-portal`) and **Policy Playground** (`apps/policy-playground`) are protected by Sentinel's built-in multi-organization identity and access control system.
 
 ## Self-Service Registration & Multi-Org Isolation

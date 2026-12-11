@@ -7,10 +7,14 @@ using Platform.Authz.Api.Auth;
 using Platform.Authz.Api.Endpoints;
 using Platform.Authz.Api.Grpc;
 using Platform.Authz.Application.Services;
+using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Infrastructure;
 using Platform.Authz.Infrastructure.Caching;
 using Platform.Authz.Infrastructure.Persistence;
+#if SENTINEL_ENTERPRISE
+using Platform.Authz.Enterprise;
+#endif
 
 // Built-in zero-curl CLI healthcheck mode for distroless chiseled containers
 if (args.Length > 0 && args[0] == "--healthcheck")
@@ -48,6 +52,9 @@ bool enableControlPlane = serverRole.Equals("All", StringComparison.OrdinalIgnor
                           serverRole.Equals("ControlPlane", StringComparison.OrdinalIgnoreCase);
 
 builder.Services.AddAuthzPlatformCore(builder.Configuration);
+#if SENTINEL_ENTERPRISE
+builder.Services.AddSentinelEnterprise(builder.Configuration);
+#endif
 builder.Services.AddSingleton<ReadinessGate>();
 builder.Services.AddHostedService<StartupWarmupHostedService>();
 builder.Services.AddGrpc(opts => opts.Interceptors.Add<GrpcAuthAndErrorInterceptor>());
@@ -177,6 +184,7 @@ app.UseExceptionHandler(errApp =>
             AuthzValidationException vex => (StatusCodes.Status422UnprocessableEntity, "Validation Failed", vex.Errors),
             CrossOrgAccessException => (StatusCodes.Status403Forbidden, "Cross-Organization Access Denied", (IReadOnlyList<string>)[ex.Message]),
             UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "Unauthorized", (IReadOnlyList<string>)[ex.Message]),
+            EnterpriseFeatureUnavailableException => (StatusCodes.Status402PaymentRequired, "Enterprise Feature Unavailable", (IReadOnlyList<string>)[ex.Message]),
             KeyNotFoundException => (StatusCodes.Status404NotFound, "Resource Not Found", (IReadOnlyList<string>)[ex.Message]),
             _ => (StatusCodes.Status500InternalServerError, "Internal Server Error", (IReadOnlyList<string>)[ex?.Message ?? "Unexpected error"])
         };
@@ -213,15 +221,41 @@ if (enableDocs)
     app.MapGrpcDocsEndpoints(serverRole);
 }
 
-app.MapAuthAndOrgEndpoints();
+app.MapGet("/api/v1/system/capabilities", (ISentinelEditionInfo edition) =>
+    Results.Ok(new SystemCapabilitiesDto(
+        Edition: edition.Edition,
+        LicenseStatus: edition.LicenseStatus,
+        LicensedOrg: edition.LicensedOrg,
+        LicenseExpiresAtUtc: edition.LicenseExpiresAtUtc,
+        Features: edition.EnabledFeatures)))
+    .AllowAnonymous()
+    .WithName("GetSystemCapabilities");
+
+var (authGroup, orgGroup) = app.MapAuthAndOrgEndpoints();
 
 if (enableControlPlane)
 {
     app.MapControlPlaneEndpoints();
-    app.MapGovernanceAndScimEndpoints();
     app.MapGrpcService<AuthzControlPlaneGrpcService>();
     app.MapGrpcService<AuthzAdminGrpcService>();
 }
+
+#if SENTINEL_ENTERPRISE
+var enterpriseAppGroup = enableControlPlane
+    ? app.MapGroup("/api/v1/apps/{appId}")
+        .RequireAuthorization()
+        .AddEndpointFilter(new AppScopeEndpointFilter(app.Services.GetRequiredService<IAuthzStore>()))
+    : null;
+
+app.MapSentinelEnterpriseEndpoints(new EnterpriseRouteHost(
+    AuthGroup: authGroup,
+    OrgGroup: orgGroup,
+    AppGroup: enterpriseAppGroup,
+    ApplyKeyPermission: (b, res, act, sub, adminOnly) => b.RequireKeyPermission(res, act, sub, adminOnly),
+    SetSessionCookie: AuthAndOrgEndpoints.SetSessionCookie,
+    SanitizeLocalReturnUrl: AuthAndOrgEndpoints.SanitizeLocalReturnUrl,
+    EnsureAppsBelongToOrgAsync: AuthAndOrgEndpoints.EnsureAppsBelongToOrgAsync));
+#endif
 
 if (enableDataPlane)
 {

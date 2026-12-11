@@ -8,6 +8,7 @@
     <ProjectReference Include="..\Platform.Authz.Application\Platform.Authz.Application.csproj" />
     <ProjectReference Include="..\Platform.Authz.Engines.Cedar\Platform.Authz.Engines.Cedar.csproj" />
     <ProjectReference Include="..\Platform.Authz.Infrastructure\Platform.Authz.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\ee\Platform.Authz.Enterprise\Platform.Authz.Enterprise.csproj" Condition="'$(SentinelEdition)' != 'oss'" />
     <PackageReference Include="Grpc.AspNetCore" Version="2.67.0" />
     <PackageReference Include="Grpc.AspNetCore.Server.Reflection" Version="2.67.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
@@ -28,7 +29,8 @@
     <TrimmerRootAssembly Include="Platform.Authz.Contracts" />
     <TrimmerRootAssembly Include="Platform.Authz.Domain" />
     <TrimmerRootAssembly Include="Platform.Authz.Infrastructure" />
-    <TrimmerRootAssembly Include="System.Security.Cryptography.Xml" />
+    <TrimmerRootAssembly Include="Platform.Authz.Enterprise" Condition="'$(SentinelEdition)' != 'oss'" />
+    <TrimmerRootAssembly Include="System.Security.Cryptography.Xml" Condition="'$(SentinelEdition)' != 'oss'" />
     <TrimmerRootAssembly Include="System.Security.Cryptography" />
   </ItemGroup>
 </Project>

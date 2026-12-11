@@ -6,6 +6,11 @@ sidebar_label: Tenants, Principals & API Keys
 
 # Multi-Tenant Profiles, PIP Entities, M2M/JIT Roles & API Keys
 
+:::info Edition Availability
+- **Sentinel OSS**: Sub-Tenants & N:1 Policy Profiles, PIP Entities, M2M & Temporary JIT Roles, and Scoped App API Keys.
+- **Sentinel Enterprise (`ee/`, BSL 1.1 → GPLv2 after 4 years)**: Automated **SCIM 2.0 User & Group Provisioning** (`/scim/v2/Users`, `/scim/v2/Groups`).
+:::
+
 Inside any selected application, the top sub-navigation provides three dedicated operational tabs alongside **Policy Versions & Rollback**: **Tenants & Policy Profiles**, **Principals, M2M & JIT Roles**, and **App API Keys**.
 
 ---

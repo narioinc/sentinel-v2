@@ -5,6 +5,10 @@ title: Distroless Chiseled Containers
 
 # Distroless Chiseled Containers & Image Optimization
 
+:::info Sentinel OSS Only
+All public Docker Hub images (`narioinc89/*`) are built strictly from **Sentinel Open Source Edition** (`-p:SentinelEdition=oss`). The `ee/` Enterprise directory is never copied into or compiled into public container images.
+:::
+
 All Sentinel v2 services are packaged as minimal, hardened, non-root containers optimized for fast Kubernetes HPA pull times and near-zero OS CVE surface area.
 
 ## Verified Production Image Sizes

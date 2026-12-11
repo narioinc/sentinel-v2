@@ -32,6 +32,30 @@ title: Sentinel Access Control (v2)
 
 ---
 
+## Editions & Licensing (OSS vs. Enterprise)
+
+Sentinel follows an **Open Core** model with a clean compile-time split (`-p:SentinelEdition=oss` vs `-p:SentinelEdition=ee`):
+
+- **Sentinel Open Source (OSS)** — All code outside `ee/`, **all 6 SDKs**, the **Rust Sidecar Proxy**, **Admin Console & Policy Playground** (including Visual Schema Graph, Policy Cards, Access Matrix & Rule-Match Overlay), and **all public Docker Hub images (`narioinc89/*`)**. Public Docker images are always built purely from Sentinel OSS with zero `ee/` components.
+- **Sentinel Enterprise (`ee/`)** — Licensed under **Business Source License 1.1 (BSL 1.1)** with a maximum **4-year vesting period**, after which each release automatically converts to **GNU General Public License v2.0 (GPL-2.0)** (see `ee/LICENSE-ENTERPRISE.txt`).
+
+| Capability | Sentinel OSS | Sentinel Enterprise (`ee/`, BSL 1.1 → GPLv2) |
+| --- | :---: | :---: |
+| Core Cedar PDP (`HTTP` & `gRPC`), Hot-Swap Cache, Multi-Tenant Policies | Included | Included |
+| All 6 SDKs (.NET, HotChocolate, Node/GraphQL, Java, Python, Rust) & `sentinel-proxy` | Included | Included |
+| Admin Console, Policy Playground, Visual Schema Graph, Policy Cards, Access Matrix & Rule-Match Overlay | Included | Included |
+| Local Auth, TOTP 2FA, OIDC SSO, App API Keys, M2M & Expiring JIT Roles | Included | Included |
+| Core Decision & Policy Audit Trail API | Included | Included |
+| **Federated SAML 2.0 SSO** (Okta, Entra ID, Keycloak, ADFS, Ping) | — | **Enterprise** |
+| **4-Eyes Policy Approval Workflow & 4-Eyes Visual Rule Diff** | — | **Enterprise** |
+| **What-If Historical Audit Replay** | — | **Enterprise** |
+| **Tamper-Evident SHA-256 Audit Hash Chain & SIEM Export (NDJSON/CSV)** | — | **Enterprise** |
+| **SCIM 2.0 Automated User & Group Provisioning** | — | **Enterprise** |
+
+Query `GET /api/v1/system/capabilities` on any running instance to inspect its active `edition`, `licenseStatus`, and enabled `features`.
+
+---
+
 ## How Sentinel Fits Into Your Stack
 
 ```mermaid

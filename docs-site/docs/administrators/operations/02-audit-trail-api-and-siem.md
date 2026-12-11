@@ -5,6 +5,11 @@ title: Unified Audit Trail API & SIEM
 
 # Unified Audit Trail API & SIEM Integration
 
+:::info Edition Availability
+- **Sentinel OSS**: Unified Audit Trail capture & query APIs (`GET /api/v1/admin/audit-trail`, `GET /api/v1/apps/{appId}/audit-trail`).
+- **Sentinel Enterprise (`ee/`, BSL 1.1 → GPLv2 after 4 years)**: Tamper-evident **SHA-256 Audit Hash Chain verification** (`/audit-trail/verify`) and signed **NDJSON / CSV SIEM export** (`/audit-trail/export`).
+:::
+
 Sentinel v2 captures every **policy lifecycle mutation**, **authorization evaluation decision**, and **role grant** in a unified queryable audit stream designed for compliance reporting and SIEM ingestion.
 
 ## Endpoints

@@ -5,5 +5,8 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <!-- Open Core Edition Switch: 'ee' (default, includes ee/ Enterprise project) or 'oss' (pure Open Source) -->
+    <SentinelEdition Condition="'$(SentinelEdition)' == ''">ee</SentinelEdition>
+    <DefineConstants Condition="'$(SentinelEdition)' != 'oss'">$(DefineConstants);SENTINEL_ENTERPRISE</DefineConstants>
   </PropertyGroup>
 </Project>

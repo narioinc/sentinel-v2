@@ -7,6 +7,10 @@ slug: /sdks/overview
 
 # Sentinel v2 Client SDKs
 
+:::tip Included in Sentinel OSS
+All Sentinel client SDKs (**.NET**, **HotChocolate**, **Java**, **Node.js / GraphQL**, **Python**, and **Rust**) are 100% **Sentinel Open Source Edition**.
+:::
+
 Sentinel v2 ships **5 first-class client SDKs** — **.NET**, **Java**, **Node.js / TypeScript**, **Python**, and **Rust** — with **100% consistent sub-client naming**, **1:1 HTTP ↔ gRPC parity across all 34 operations**, and **Scoped App API Key (`X-Api-Key`)** authentication enforced by fine-grained Sentinel resource/action policies.
 
 ## 1. Unified Cross-Language API Surface

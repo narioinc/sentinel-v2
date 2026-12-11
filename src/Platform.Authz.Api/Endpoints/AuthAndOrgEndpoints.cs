@@ -21,7 +21,7 @@ public static class AuthAndOrgEndpoints
     private const string OidcStateCookie = "sentinel_oidc_state";
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
 
-    public static IEndpointRouteBuilder MapAuthAndOrgEndpoints(this IEndpointRouteBuilder app)
+    public static (RouteGroupBuilder AuthGroup, RouteGroupBuilder OrgGroup) MapAuthAndOrgEndpoints(this IEndpointRouteBuilder app)
     {
         var auth = app.MapGroup("/api/v1/auth");
 
@@ -251,144 +251,6 @@ public static class AuthAndOrgEndpoints
         .AllowAnonymous()
         .WithName("CompleteFederatedOidcLogin");
 
-        // --- Federated SAML 2.0 SSO (Okta, Microsoft Entra ID, ADFS, Ping, OneLogin) ---
-        auth.MapGet("/saml/{providerId}/metadata", async (
-            string providerId,
-            HttpContext http,
-            OrgIdentityService orgIdentity,
-            CancellationToken ct) =>
-        {
-            var provider = await orgIdentity.GetSamlProviderForLoginAsync(providerId, ct);
-            if (provider is null)
-                return Results.NotFound(new { title = $"SAML provider '{providerId}' not found or disabled." });
-
-            var baseOrigin = $"{http.Request.Scheme}://{http.Request.Host}";
-            var acsUrl = $"{baseOrigin}/api/v1/auth/saml/{Uri.EscapeDataString(provider.ProviderId)}/acs";
-            var spEntityId = string.IsNullOrWhiteSpace(provider.SpEntityId)
-                ? $"{baseOrigin}/api/v1/auth/saml/{Uri.EscapeDataString(provider.ProviderId)}/metadata"
-                : provider.SpEntityId;
-
-            var xml = SamlProtocolHelper.BuildSpMetadataXml(spEntityId, acsUrl);
-            return Results.Text(xml, "application/samlmetadata+xml; charset=utf-8");
-        })
-        .AllowAnonymous()
-        .WithName("GetSamlServiceProviderMetadata");
-
-        auth.MapGet("/saml/{providerId}/start", async (
-            string providerId,
-            string? returnUrl,
-            HttpContext http,
-            OrgIdentityService orgIdentity,
-            IdentityCryptoAndTotpService crypto,
-            TimeProvider clock,
-            CancellationToken ct) =>
-        {
-            var provider = await orgIdentity.GetSamlProviderForLoginAsync(providerId, ct);
-            if (provider is null)
-                return Results.NotFound(new { title = $"SAML provider '{providerId}' not found or disabled." });
-
-            var baseOrigin = $"{http.Request.Scheme}://{http.Request.Host}";
-            var acsUrl = $"{baseOrigin}/api/v1/auth/saml/{Uri.EscapeDataString(provider.ProviderId)}/acs";
-            var spEntityId = string.IsNullOrWhiteSpace(provider.SpEntityId)
-                ? $"{baseOrigin}/api/v1/auth/saml/{Uri.EscapeDataString(provider.ProviderId)}/metadata"
-                : provider.SpEntityId;
-            var safeReturn = SanitizeLocalReturnUrl(returnUrl);
-
-            var (requestId, redirectUrl) = SamlProtocolHelper.BuildHttpRedirectAuthnRequest(
-                provider.SsoUrl, spEntityId, acsUrl, safeReturn, clock.GetUtcNow());
-
-            var statePayload = JsonSerializer.Serialize(new
-            {
-                providerId = provider.ProviderId,
-                requestId,
-                returnUrl = safeReturn
-            });
-            http.Response.Cookies.Append("sentinel_saml_state", crypto.ProtectSecret(statePayload), new CookieOptions
-            {
-                HttpOnly = true,
-                SameSite = SameSiteMode.Lax,
-                Secure = http.Request.IsHttps,
-                Path = "/api/v1/auth/saml",
-                MaxAge = TimeSpan.FromMinutes(10)
-            });
-
-            return Results.Redirect(redirectUrl);
-        })
-        .AllowAnonymous()
-        .WithName("StartFederatedSamlLogin");
-
-        auth.MapPost("/saml/{providerId}/acs", async (
-            string providerId,
-            HttpContext http,
-            OrgIdentityService orgIdentity,
-            IdentityCryptoAndTotpService crypto,
-            TimeProvider clock,
-            CancellationToken ct) =>
-        {
-            var provider = await orgIdentity.GetSamlProviderForLoginAsync(providerId, ct);
-            if (provider is null)
-                return Results.NotFound(new { title = $"SAML provider '{providerId}' not found or disabled." });
-
-            if (!http.Request.HasFormContentType)
-                return Results.BadRequest(new { title = "SAML ACS requires application/x-www-form-urlencoded body." });
-
-            var form = await http.Request.ReadFormAsync(ct);
-            var samlResponse = form["SAMLResponse"].ToString();
-            var relayState = form["RelayState"].ToString();
-
-            string? expectedRequestId = null;
-            string? savedReturnUrl = null;
-            if (http.Request.Cookies.TryGetValue("sentinel_saml_state", out var rawCookie))
-            {
-                http.Response.Cookies.Delete("sentinel_saml_state", new CookieOptions { Path = "/api/v1/auth/saml" });
-                var unprotected = crypto.UnprotectSecret(rawCookie);
-                if (!string.IsNullOrWhiteSpace(unprotected))
-                {
-                    using var doc = JsonDocument.Parse(unprotected);
-                    var cookiePid = doc.RootElement.TryGetProperty("providerId", out var pEl) ? pEl.GetString() : null;
-                    if (!string.Equals(cookiePid, provider.ProviderId, StringComparison.OrdinalIgnoreCase))
-                        return Results.Unauthorized();
-                    expectedRequestId = doc.RootElement.TryGetProperty("requestId", out var rEl) ? rEl.GetString() : null;
-                    savedReturnUrl = doc.RootElement.TryGetProperty("returnUrl", out var uEl) ? uEl.GetString() : null;
-                }
-            }
-
-            var baseOrigin = $"{http.Request.Scheme}://{http.Request.Host}";
-            var acsUrl = $"{baseOrigin}/api/v1/auth/saml/{Uri.EscapeDataString(provider.ProviderId)}/acs";
-            var spEntityId = string.IsNullOrWhiteSpace(provider.SpEntityId)
-                ? $"{baseOrigin}/api/v1/auth/saml/{Uri.EscapeDataString(provider.ProviderId)}/metadata"
-                : provider.SpEntityId;
-
-            try
-            {
-                var assertion = SamlProtocolHelper.ValidateSamlResponse(
-                    base64SamlResponse: samlResponse,
-                    providerId: provider.ProviderId,
-                    expectedIdpEntityId: provider.IdpEntityId,
-                    expectedSpEntityId: spEntityId,
-                    expectedAcsUrl: acsUrl,
-                    expectedInResponseTo: expectedRequestId,
-                    idpCertificatePem: provider.IdpCertificatePem,
-                    emailAttribute: provider.EmailAttribute,
-                    displayNameAttribute: provider.DisplayNameAttribute,
-                    groupsAttribute: provider.GroupsAttribute,
-                    nowUtc: clock.GetUtcNow());
-
-                var loginRes = await orgIdentity.CompleteSamlLoginAsync(provider, assertion, ct);
-                if (!string.IsNullOrWhiteSpace(loginRes.AccessToken))
-                    SetSessionCookie(http, loginRes.AccessToken);
-
-                return Results.Redirect(SanitizeLocalReturnUrl(savedReturnUrl ?? relayState));
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return Results.Problem(title: "SAML Authentication Failed", detail: ex.Message, statusCode: StatusCodes.Status401Unauthorized);
-            }
-        })
-        .AllowAnonymous()
-        .DisableAntiforgery()
-        .WithName("CompleteFederatedSamlLogin");
-
         // --- Authenticated Self-Service (Profile, Password, Optional 2FA) ---
         auth.MapGet("/me", async (ClaimsPrincipal user, HttpContext http, OrgIdentityService orgIdentity, CancellationToken ct) =>
         {
@@ -441,19 +303,6 @@ public static class AuthAndOrgEndpoints
 
         // --- Organization, Users, Sentinel Access Policies & Federated OIDC (Admin Only) ---
         var org = app.MapGroup("/api/v1/org").RequireAuthorization("PlatformAdminOnly");
-
-        static async Task EnsureAppsBelongToOrgAsync(IAuthzStore authzStore, string? callerOrgId, IReadOnlyList<string>? appIds, CancellationToken ct)
-        {
-            if (string.IsNullOrWhiteSpace(callerOrgId) || appIds is null || appIds.Count == 0)
-                return;
-
-            foreach (var appId in appIds.Where(a => !string.IsNullOrWhiteSpace(a)))
-            {
-                var target = await authzStore.GetAppAsync(appId.Trim(), ct);
-                if (target is not null && !string.Equals(target.OrgId, callerOrgId.Trim(), StringComparison.Ordinal))
-                    throw new CrossOrgAccessException($"Application '{appId}' does not belong to your organization.");
-            }
-        }
 
         org.MapGet("/", async (ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
             Results.Ok(await orgIdentity.GetOrganizationSummaryAsync(ct, user.FindFirst("org_id")?.Value)))
@@ -527,34 +376,23 @@ public static class AuthAndOrgEndpoints
             await orgIdentity.DeleteOidcProviderAsync(providerId, ct, user.FindFirst("org_id")?.Value) ? Results.NoContent() : Results.NotFound())
             .WithName("DeleteOidcProvider");
 
-        // Admin-managed Federated SAML 2.0 Providers (Okta, Microsoft Entra ID, ADFS, Ping, OneLogin)
-        org.MapGet("/saml-providers", async (ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
-            Results.Ok(await orgIdentity.ListSamlProvidersAsync(ct, user.FindFirst("org_id")?.Value)))
-            .WithName("ListSamlProviders");
-
-        org.MapPost("/saml-providers", async (UpsertSamlProviderRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, IAuthzStore authzStore, CancellationToken ct) =>
-        {
-            var callerOrgId = user.FindFirst("org_id")?.Value;
-            await EnsureAppsBelongToOrgAsync(authzStore, callerOrgId, req.DefaultAppIds, ct);
-            var saved = await orgIdentity.UpsertSamlProviderAsync(req, ct, callerOrgId);
-            return Results.Created($"/api/v1/org/saml-providers/{saved.ProviderId}", saved);
-        }).WithName("CreateSamlProvider");
-
-        org.MapPut("/saml-providers/{providerId}", async (string providerId, UpsertSamlProviderRequest req, ClaimsPrincipal user, OrgIdentityService orgIdentity, IAuthzStore authzStore, CancellationToken ct) =>
-        {
-            var callerOrgId = user.FindFirst("org_id")?.Value;
-            await EnsureAppsBelongToOrgAsync(authzStore, callerOrgId, req.DefaultAppIds, ct);
-            return Results.Ok(await orgIdentity.UpsertSamlProviderAsync(req with { ProviderId = providerId }, ct, callerOrgId));
-        }).WithName("UpdateSamlProvider");
-
-        org.MapDelete("/saml-providers/{providerId}", async (string providerId, ClaimsPrincipal user, OrgIdentityService orgIdentity, CancellationToken ct) =>
-            await orgIdentity.DeleteSamlProviderAsync(providerId, ct, user.FindFirst("org_id")?.Value) ? Results.NoContent() : Results.NotFound())
-            .WithName("DeleteSamlProvider");
-
-        return app;
+        return (auth, org);
     }
 
-    private static string SanitizeLocalReturnUrl(string? returnUrl)
+    internal static async Task EnsureAppsBelongToOrgAsync(IAuthzStore authzStore, string? callerOrgId, IReadOnlyList<string>? appIds, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(callerOrgId) || appIds is null || appIds.Count == 0)
+            return;
+
+        foreach (var appId in appIds.Where(a => !string.IsNullOrWhiteSpace(a)))
+        {
+            var target = await authzStore.GetAppAsync(appId.Trim(), ct);
+            if (target is not null && !string.Equals(target.OrgId, callerOrgId.Trim(), StringComparison.Ordinal))
+                throw new CrossOrgAccessException($"Application '{appId}' does not belong to your organization.");
+        }
+    }
+
+    internal static string SanitizeLocalReturnUrl(string? returnUrl)
     {
         if (string.IsNullOrWhiteSpace(returnUrl)) return "/";
         var trimmed = returnUrl.Trim();
@@ -611,7 +449,7 @@ public static class AuthAndOrgEndpoints
         return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || ip.Equals(IPAddress.IPv6Loopback);
     }
 
-    private static void SetSessionCookie(HttpContext http, string token)
+    internal static void SetSessionCookie(HttpContext http, string token)
     {
         http.Response.Cookies.Append(UserSessionAuthHandler.CookieName, token, new CookieOptions
         {

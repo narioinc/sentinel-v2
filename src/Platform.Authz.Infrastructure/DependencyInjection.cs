@@ -121,9 +121,13 @@ public static class DependencyInjection
         services.TryAddSingleton<ISentinelCallAuthenticator, BuiltInApiKeyAuthenticator>();
         services.TryAddSingleton<ISentinelCallAuthorizer, BuiltInAppKeyPolicyAuthorizer>();
 
-        // 6. Application Orchestration & System Health Services
+        // 6. Edition Defaults (OSS by default; replaced by ee/Platform.Authz.Enterprise in EE builds)
+        services.TryAddSingleton<ISentinelEditionInfo, OssEditionInfo>();
+        services.TryAddSingleton<ISamlCertificateValidator, OssSamlCertificateValidator>();
+        services.TryAddSingleton<IPolicyGovernanceService, OssNoOpGovernanceService>();
+
+        // 7. Application Orchestration & System Health Services
         services.AddSingleton<PolicyLifecycleService>();
-        services.AddSingleton<PolicyGovernanceService>();
         services.AddSingleton<PrincipalManagementService>();
         services.AddSingleton<AppKeyManagementService>();
         services.AddSingleton(_ => new IdentityCryptoAndTotpService(

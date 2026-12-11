@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Platform.Authz.Enterprise</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Platform.Authz.Contracts\Platform.Authz.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Platform.Authz.Domain\Platform.Authz.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Platform.Authz.Application\Platform.Authz.Application.csproj" />
+  </ItemGroup>
+</Project>

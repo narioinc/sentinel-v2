@@ -6,6 +6,10 @@ sidebar_label: Overview
 
 # Sentinel Sidecar Proxy (`sentinel-proxy`)
 
+:::tip Included in Sentinel OSS
+`sentinel-proxy` (REST, gRPC, and GraphQL enforcement + embedded Cedar edge mode) and its public Docker Hub image (`narioinc89/sentinel-proxy`) are 100% **Sentinel Open Source Edition**.
+:::
+
 `sentinel-proxy` is an **optional, language-agnostic, Rust-based HTTP reverse proxy** that acts as an inline **Policy Enforcement Point (PEP)** in front of any application or API that delegates authorization to Sentinel.
 
 Instead of embedding authorization middleware in every microservice, you can deploy `sentinel-proxy` beside your application (as a Kubernetes Native Sidecar or Docker Compose service) and drive all extraction and enforcement rules from a single **YAML configuration file**.

@@ -6,6 +6,11 @@ sidebar_label: Applications & Policy Versions
 
 # Applications, Policy Versions, Diffing & 4-Eyes Approval
 
+:::info Edition Availability
+- **Sentinel OSS**: Application management, immutable policy versions, instant rollback, Monaco Code & Diff Editor, and **Visual Cedar Views** (Schema Graph, Policy Cards, Access Matrix).
+- **Sentinel Enterprise (`ee/`, BSL 1.1 → GPLv2 after 4 years)**: Optional **4-Eyes Policy Approval Workflow**, **4-Eyes Visual Rule Diff**, and **What-If Historical Audit Replay**.
+:::
+
 After signing in, the default view is **Applications → Policy Versions & Rollback**. Every application registered in your organization appears in the left sidebar along with its active policy version, sub-tenant count, and 24-hour evaluation summary.
 
 ![Sentinel Applications and Cedar Policy Versions with Monaco DiffEditor](/img/console/02-policy-versions-diff.png)

@@ -6,6 +6,10 @@ sidebar_label: Policy Playground
 
 # Developer Policy Playground, Decision Tree & AI Generator
 
+:::tip Included in Sentinel OSS
+The Policy Playground, interactive Causal Decision Tree, **Visual Rule-Match Overlay**, and Natural-Language-to-Cedar generator are included in **Sentinel Open Source Edition** (and Enterprise).
+:::
+
 The **Developer Policy Playground** (`apps/policy-playground`, default `:8091`) is an interactive, stateless Cedar authoring and debugging workbench. It shares the same session authentication (including 2FA and OIDC SSO) as the Organization Admin Portal and enforces your **Sentinel Access Policy** (`playground:evaluate` and `playground:generate`).
 
 ![Developer Policy Playground with Cedar Editor and Decision Tree](/img/console/08-policy-playground.png)

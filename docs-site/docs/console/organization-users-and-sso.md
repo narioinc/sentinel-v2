@@ -6,6 +6,11 @@ sidebar_label: Org Users, Access Policies & SSO
 
 # Organization Governance: Users, Sentinel Access Policies & Federated OIDC SSO
 
+:::info Edition Availability
+- **Sentinel OSS**: Organization users, Sentinel Access Policies, TOTP 2FA, and **Federated OIDC SSO**.
+- **Sentinel Enterprise (`ee/`, BSL 1.1 → GPLv2 after 4 years)**: **Federated SAML 2.0 SSO** (`/api/v1/auth/saml/*` and `/api/v1/org/saml-providers`).
+:::
+
 Click **Organization** in the top navigation bar (`Admin` role only) to govern who belongs to your organization, what Developers are allowed to do inside Sentinel, and how corporate SSO connects.
 
 ![Organization Users, Sentinel Access Policies and Federated OIDC SSO](/img/console/06-org-users-access-policies.png)

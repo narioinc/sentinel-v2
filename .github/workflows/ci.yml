@@ -17,14 +17,19 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Restore & Test (.NET Unit + Integration)
+      - name: Restore & Test (.NET Enterprise Edition)
         run: |
-          dotnet restore rbac_v3.sln -m:1
-          dotnet test rbac_v3.sln -c Release --no-restore -m:1
+          dotnet restore rbac_v3.sln -p:SentinelEdition=ee -m:1
+          dotnet test rbac_v3.sln -c Release -p:SentinelEdition=ee --no-restore -m:1
 
-      - name: Check NuGet Vulnerable Packages (Production Assemblies)
+      - name: Restore & Test (.NET Open Source Edition — Pure OSS)
         run: |
-          for proj in src/*/*.csproj; do
+          dotnet test tests/Platform.Authz.UnitTests/Platform.Authz.UnitTests.csproj -c Release -p:SentinelEdition=oss -m:1
+          dotnet test tests/Platform.Authz.IntegrationTests/Platform.Authz.IntegrationTests.csproj -c Release -p:SentinelEdition=oss -m:1
+
+      - name: Check NuGet Vulnerable Packages (Production & EE Assemblies)
+        run: |
+          for proj in src/*/*.csproj ee/*/*.csproj; do
             VULNS=$(dotnet list "$proj" package --vulnerable --include-transitive | grep -E "^\s*>\s" || true)
             if [ -n "$VULNS" ]; then
               echo "Vulnerable NuGet packages detected in $proj:"

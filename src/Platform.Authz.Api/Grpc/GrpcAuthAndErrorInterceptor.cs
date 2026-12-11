@@ -43,6 +43,10 @@ public sealed class GrpcAuthAndErrorInterceptor : Interceptor
         {
             throw new RpcException(new Status(StatusCode.PermissionDenied, ex.Message));
         }
+        catch (EnterpriseFeatureUnavailableException ex)
+        {
+            throw new RpcException(new Status(StatusCode.Unimplemented, ex.Message));
+        }
     }
 }
 

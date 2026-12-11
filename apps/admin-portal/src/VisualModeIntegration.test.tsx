@@ -66,7 +66,7 @@ when {
   resource.isArchived == true
 };`;
 
-function createMockFetch(options?: { withPendingApproval?: boolean }) {
+function createMockFetch(options?: { withPendingApproval?: boolean; edition?: "oss" | "enterprise" }) {
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     const json = (body: unknown) =>
@@ -75,6 +75,17 @@ function createMockFetch(options?: { withPendingApproval?: boolean }) {
         headers: { "Content-Type": "application/json" }
       });
 
+    if (url.includes("/api/v1/system/capabilities")) {
+      const edition = options?.edition ?? "enterprise";
+      return json({
+        edition,
+        licenseStatus: edition === "oss" ? "oss" : "evaluation",
+        features:
+          edition === "oss"
+            ? []
+            : ["saml-sso", "four-eyes-approval", "audit-replay", "audit-hash-chain", "scim-provisioning"]
+      });
+    }
     if (url.includes("/api/v1/auth/bootstrap-status")) {
       return json({
         needsBootstrap: false,
@@ -307,5 +318,17 @@ describe("Admin Portal Phase 1 Integration (Code | Visual Toggle)", () => {
       expect(screen.getByText(/High-Risk Policy Change Detected/i)).toBeInTheDocument();
       expect(screen.getAllByText("forbid-archived-delete").length).toBeGreaterThanOrEqual(1);
     });
+  });
+
+  it("hides Enterprise 4-Eyes governance bar when connected to Sentinel OSS edition", async () => {
+    vi.stubGlobal("fetch", createMockFetch({ edition: "oss", withPendingApproval: true }));
+    renderAdminApp();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("monaco-editor")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText(/4-Eyes Policy Approval/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Review Diff/i })).not.toBeInTheDocument();
   });
 });

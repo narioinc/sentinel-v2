@@ -6,6 +6,10 @@ sidebar_label: Governance, SIEM & SCIM 2.0
 
 # 4-Eyes Policy Approval, Audit Hash Chain & SCIM 2.0
 
+:::warning Enterprise Edition (BSL 1.1 → GPLv2 after 4 years)
+All features on this page (**What-If Historical Audit Replay**, **4-Eyes Policy Approval**, **Tamper-Evident SHA-256 Audit Hash Chain & SIEM Export**, and **SCIM 2.0 Provisioning**) are part of **Sentinel Enterprise (`ee/`)**, licensed under **BSL 1.1** (converting to **GPL-2.0** after 4 years). They are excluded from public OSS Docker images (`-p:SentinelEdition=oss`) and require an Enterprise build (`-p:SentinelEdition=ee`) with a valid license key.
+:::
+
 Sentinel provides strictly additive, org-scoped enterprise governance, compliance, and identity provisioning APIs under `/api/v1/apps/{appId}` with **zero breaking changes** to existing SDKs or policy activation flows.
 
 ---

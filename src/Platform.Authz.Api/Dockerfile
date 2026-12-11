@@ -5,6 +5,7 @@ ARG BUILDARCH
 ARG TARGETARCH
 WORKDIR /src
 
+# Public Docker images always build pure Sentinel OSS (ee/ is never copied or compiled)
 COPY Directory.Build.props ./
 COPY src/Platform.Authz.Contracts/Platform.Authz.Contracts.csproj src/Platform.Authz.Contracts/
 COPY src/Platform.Authz.Domain/Platform.Authz.Domain.csproj src/Platform.Authz.Domain/
@@ -15,7 +16,7 @@ COPY src/Platform.Authz.Api/Platform.Authz.Api.csproj src/Platform.Authz.Api/
 
 RUN --mount=type=cache,id=nuget-${TARGETARCH},target=/root/.nuget/packages,sharing=locked \
     RID=$([ "$TARGETARCH" = "arm64" ] && echo "linux-arm64" || echo "linux-x64") && \
-    dotnet restore src/Platform.Authz.Api/Platform.Authz.Api.csproj -r $RID
+    dotnet restore src/Platform.Authz.Api/Platform.Authz.Api.csproj -r $RID -p:SentinelEdition=oss
 
 COPY src/ src/
 
@@ -24,6 +25,7 @@ RUN --mount=type=cache,id=nuget-${TARGETARCH},target=/root/.nuget/packages,shari
     RID=$([ "$TARGETARCH" = "arm64" ] && echo "linux-arm64" || echo "linux-x64") && \
     dotnet publish src/Platform.Authz.Api/Platform.Authz.Api.csproj \
       -c Release -r $RID --self-contained true \
+      -p:SentinelEdition=oss \
       -p:PublishTrimmed=true -p:TrimMode=partial \
       -p:JsonSerializerIsReflectionEnabledByDefault=true \
       -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true \

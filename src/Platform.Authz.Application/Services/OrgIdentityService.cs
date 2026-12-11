@@ -15,7 +15,9 @@ public sealed class OrgIdentityService(
     IOrgIdentityStore store,
     IdentityCryptoAndTotpService crypto,
     TimeProvider clock,
-    IConfiguration? configuration = null)
+    IConfiguration? configuration = null,
+    ISentinelEditionInfo? editionInfo = null,
+    ISamlCertificateValidator? samlCertificateValidator = null)
 {
     public const string DefaultDeveloperAccessPolicyId = "default-policy-developer";
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
@@ -33,10 +35,12 @@ public sealed class OrgIdentityService(
             .Select(p => new PublicOidcProviderDto(p.ProviderId, p.DisplayName, p.ProviderType))
             .ToList();
 
-        var samlProviders = (await store.ListSamlProvidersAsync(org.OrgId, ct))
-            .Where(p => p.Enabled)
-            .Select(p => new PublicSamlProviderDto(p.ProviderId, p.DisplayName, p.ProviderType))
-            .ToList();
+        var samlProviders = (editionInfo?.IsFeatureEnabled(SentinelFeatures.SamlSso) ?? false)
+            ? (await store.ListSamlProvidersAsync(org.OrgId, ct))
+                .Where(p => p.Enabled)
+                .Select(p => new PublicSamlProviderDto(p.ProviderId, p.DisplayName, p.ProviderType))
+                .ToList()
+            : [];
 
         return new AuthBootstrapStatusDto(true, org.OrgId, org.DisplayName, providers, samlProviders);
     }
@@ -649,7 +653,9 @@ public sealed class OrgIdentityService(
 
         try
         {
-            using var _ = SamlProtocolHelper.ParseCertificatePem(certPem);
+            if (samlCertificateValidator is null)
+                throw new EnterpriseFeatureUnavailableException(SentinelFeatures.SamlSso);
+            samlCertificateValidator.ValidateCertificatePem(certPem);
         }
         catch (ArgumentException ex)
         {

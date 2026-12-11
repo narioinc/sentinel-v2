@@ -5,16 +5,19 @@ using System.Security.Cryptography.X509Certificates;
 using System.Security.Cryptography.Xml;
 using System.Text;
 using System.Xml;
+using Platform.Authz.Domain.Abstractions;
 
-namespace Platform.Authz.Application.Services;
+namespace Platform.Authz.Enterprise.Saml;
 
-public sealed record ValidatedSamlAssertion(
-    string AssertionId,
-    string NameId,
-    string Email,
-    string DisplayName,
-    IReadOnlyList<string> Groups,
-    DateTimeOffset NotOnOrAfterUtc);
+public sealed class EnterpriseSamlCertificateValidator(ISentinelEditionInfo editionInfo) : ISamlCertificateValidator
+{
+    public void ValidateCertificatePem(string certificatePem)
+    {
+        if (!editionInfo.IsFeatureEnabled(SentinelFeatures.SamlSso))
+            throw new EnterpriseFeatureUnavailableException(SentinelFeatures.SamlSso);
+        using var _ = SamlProtocolHelper.ParseCertificatePem(certificatePem);
+    }
+}
 
 /// <summary>
 /// Hardened SAML 2.0 Service Provider (SP) protocol helper:

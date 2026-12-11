@@ -1,3 +1,11 @@
+export interface SystemCapabilitiesDto {
+  edition: "oss" | "enterprise" | string;
+  licenseStatus: string;
+  licensedOrg?: string | null;
+  licenseExpiresAtUtc?: string | null;
+  features: string[];
+}
+
 export interface AppMetrics24hDto {
   totalChecks: number;
   allowedCount: number;

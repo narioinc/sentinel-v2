@@ -213,7 +213,7 @@ public sealed class AuthzControlPlaneGrpcService(
     PrincipalManagementService principals,
     AppKeyManagementService keyService,
     INaturalLanguageCedarGenerator generator,
-    PolicyGovernanceService governance) : AuthzControlPlane.AuthzControlPlaneBase
+    IPolicyGovernanceService governance) : AuthzControlPlane.AuthzControlPlaneBase
 {
     // --- Policies & Bundles ---
     public override async Task<JsonRpcResponse> ListPolicies(AppScopedRequest request, ServerCallContext context)
@@ -499,13 +499,13 @@ public sealed class AuthzControlPlaneGrpcService(
             return new AuditExportResponse
             {
                 ContentType = "text/csv; charset=utf-8",
-                Payload = PolicyGovernanceService.FormatAuditAsCsv(chained)
+                Payload = governance.FormatAuditAsCsv(chained)
             };
         }
         return new AuditExportResponse
         {
             ContentType = "application/x-ndjson; charset=utf-8",
-            Payload = PolicyGovernanceService.FormatAuditAsNdjson(chained)
+            Payload = governance.FormatAuditAsNdjson(chained)
         };
     }
 }

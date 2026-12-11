@@ -35,11 +35,13 @@ public sealed class SecurityAndIsolationMatrixTests : IClassFixture<WebApplicati
     [InlineData("GET", "/api/v1/apps/app_brand_dam/role-grants")]
     [InlineData("GET", "/api/v1/apps/app_brand_dam/api-keys")]
     [InlineData("GET", "/api/v1/apps/app_brand_dam/audit-trail")]
+#if SENTINEL_ENTERPRISE
     [InlineData("GET", "/api/v1/apps/app_brand_dam/audit-trail/verify")]
     [InlineData("GET", "/api/v1/apps/app_brand_dam/governance/settings")]
     [InlineData("GET", "/api/v1/apps/app_brand_dam/approval-requests")]
     [InlineData("GET", "/api/v1/apps/app_brand_dam/scim/v2/Users")]
     [InlineData("GET", "/api/v1/apps/app_brand_dam/scim/v2/Groups")]
+#endif
     public async Task CrossOrg_OrgBAdmin_IsBlockedWith403_OnAllOrgAEndpoints(string method, string path)
     {
         using var orgB = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
@@ -80,8 +82,10 @@ public sealed class SecurityAndIsolationMatrixTests : IClassFixture<WebApplicati
     [InlineData("/api/v1/apps/app_brand_dam/entities")]
     [InlineData("/api/v1/apps/app_brand_dam/api-keys")]
     [InlineData("/api/v1/apps/app_brand_dam/audit-trail")]
+#if SENTINEL_ENTERPRISE
     [InlineData("/api/v1/apps/app_brand_dam/governance/settings")]
     [InlineData("/api/v1/apps/app_brand_dam/scim/v2/Users")]
+#endif
     public async Task AuthorizeOnlyApiKey_IsBlockedWith403_OnControlPlaneAndGovernanceEndpoints(string path)
     {
         using var admin = _factory.CreateClient();
@@ -176,8 +180,10 @@ public sealed class SecurityAndIsolationMatrixTests : IClassFixture<WebApplicati
     [InlineData("/api/v1/admin/apps")]
     [InlineData("/api/v1/org/audit-trail")]
     [InlineData("/api/v1/apps/app_brand_dam/policies")]
+#if SENTINEL_ENTERPRISE
     [InlineData("/api/v1/apps/app_brand_dam/governance/settings")]
     [InlineData("/api/v1/apps/app_brand_dam/scim/v2/Users")]
+#endif
     public async Task UnauthenticatedRequests_AreRejectedWith401(string path)
     {
         using var anon = _factory.CreateClient();

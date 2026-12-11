@@ -191,7 +191,7 @@ public static class ControlPlaneEndpoints
             ActivateVersionRequest req,
             ClaimsPrincipal user,
             PolicyLifecycleService lifecycle,
-            PolicyGovernanceService governance,
+            IPolicyGovernanceService governance,
             CancellationToken ct) =>
         {
             var govSettings = await governance.GetGovernanceSettingsAsync(appId, ct);
@@ -293,7 +293,7 @@ public static class ControlPlaneEndpoints
             ActivateVersionRequest req,
             ClaimsPrincipal user,
             PolicyLifecycleService lifecycle,
-            PolicyGovernanceService governance,
+            IPolicyGovernanceService governance,
             CancellationToken ct) =>
         {
             var govSettings = await governance.GetGovernanceSettingsAsync(appId, ct);

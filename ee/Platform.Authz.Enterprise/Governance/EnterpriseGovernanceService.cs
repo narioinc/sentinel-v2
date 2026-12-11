@@ -1,22 +1,29 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Platform.Authz.Application.Services;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
 
-namespace Platform.Authz.Application.Services;
+namespace Platform.Authz.Enterprise.Governance;
 
 /// <summary>
 /// Enterprise Governance, Audit Integrity & SCIM 2.0 Provisioning Service.
 /// Strictly additive over existing IAuthzStore & IAuthorizationEngine contracts.
 /// </summary>
-public sealed class PolicyGovernanceService(
+public sealed class EnterpriseGovernanceService(
     IAuthzStore store,
     IAuthorizationEngine engine,
     PolicyLifecycleService lifecycle,
-    IPolicySyncNotifier notifier)
+    IPolicySyncNotifier notifier,
+    ISentinelEditionInfo editionInfo) : IPolicyGovernanceService
 {
+    private void EnsureFeature(string feature)
+    {
+        if (!editionInfo.IsFeatureEnabled(feature))
+            throw new EnterpriseFeatureUnavailableException(feature);
+    }
     private const string ScimUserSchema = "urn:ietf:params:scim:schemas:core:2.0:User";
     private const string ScimGroupSchema = "urn:ietf:params:scim:schemas:core:2.0:Group";
     private const string ScimListSchema = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
@@ -33,6 +40,7 @@ public sealed class PolicyGovernanceService(
         PolicyReplayRequest request,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.AuditReplay);
         var effectivePolicyId = string.IsNullOrWhiteSpace(policyId) ? AuthzScopes.DefaultPolicyId : policyId.Trim();
         var bundle = await store.GetPolicyVersionAsync(appId, candidateVersion, ct, effectivePolicyId)
             ?? throw new KeyNotFoundException($"Policy '{effectivePolicyId}' version v{candidateVersion} not found for app '{appId}'.");
@@ -152,6 +160,7 @@ public sealed class PolicyGovernanceService(
         string actor,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.FourEyesApproval);
         var dto = new AppGovernanceSettingsDto(
             AppId: appId,
             RequireFourEyesApproval: request.RequireFourEyesApproval,
@@ -178,6 +187,7 @@ public sealed class PolicyGovernanceService(
         string requestedBy,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.FourEyesApproval);
         var effectivePolicyId = string.IsNullOrWhiteSpace(policyId) ? AuthzScopes.DefaultPolicyId : policyId.Trim();
         _ = await store.GetPolicyVersionAsync(appId, targetVersion, ct, effectivePolicyId)
             ?? throw new KeyNotFoundException($"Policy '{effectivePolicyId}' version v{targetVersion} not found for app '{appId}'.");
@@ -238,6 +248,7 @@ public sealed class PolicyGovernanceService(
         ReviewPolicyApprovalRequest request,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.FourEyesApproval);
         var existing = await GetApprovalDtoAsync(appId, approvalId, ct)
             ?? throw new KeyNotFoundException($"Approval request '{approvalId}' not found for app '{appId}'.");
 
@@ -284,6 +295,7 @@ public sealed class PolicyGovernanceService(
         ReviewPolicyApprovalRequest request,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.FourEyesApproval);
         var existing = await GetApprovalDtoAsync(appId, approvalId, ct)
             ?? throw new KeyNotFoundException($"Approval request '{approvalId}' not found for app '{appId}'.");
 
@@ -308,6 +320,7 @@ public sealed class PolicyGovernanceService(
     public async Task<(IReadOnlyList<ChainedAuditEventDto> Chained, AuditChainVerificationDto Verification)>
         BuildAndVerifyAuditChainAsync(string appId, int limit = 500, bool persistCheckpoint = true, CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.AuditHashChain);
         var audit = await store.QueryAuditTrailAsync(appId: appId, limit: Math.Clamp(limit, 1, 2000), ct: ct);
         // Order chronologically ascending so hash chain builds forward in time deterministically
         var ordered = audit.Events.OrderBy(e => e.TimestampUtc).ThenBy(e => e.EventId, StringComparer.Ordinal).ToList();
@@ -390,7 +403,13 @@ public sealed class PolicyGovernanceService(
         return (chained, verification);
     }
 
-    public static string FormatAuditAsNdjson(IReadOnlyList<ChainedAuditEventDto> events)
+    public string FormatAuditAsNdjson(IReadOnlyList<ChainedAuditEventDto> events) =>
+        FormatAuditAsNdjsonStatic(events);
+
+    public string FormatAuditAsCsv(IReadOnlyList<ChainedAuditEventDto> events) =>
+        FormatAuditAsCsvStatic(events);
+
+    public static string FormatAuditAsNdjsonStatic(IReadOnlyList<ChainedAuditEventDto> events)
     {
         var sb = new StringBuilder();
         foreach (var ev in events)
@@ -400,7 +419,7 @@ public sealed class PolicyGovernanceService(
         return sb.ToString();
     }
 
-    public static string FormatAuditAsCsv(IReadOnlyList<ChainedAuditEventDto> events)
+    public static string FormatAuditAsCsvStatic(IReadOnlyList<ChainedAuditEventDto> events)
     {
         var sb = new StringBuilder();
         sb.AppendLine("eventId,timestampUtc,appId,tenantId,category,eventType,actorOrPrincipal,action,resource,policyVersion,outcome,prevHash,recordHash");
@@ -432,6 +451,7 @@ public sealed class PolicyGovernanceService(
         string? tenantId = null,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.ScimProvisioning);
         var profiles = new Dictionary<string, ScimUserResourceDto>(StringComparer.Ordinal);
         var envelopes = await store.ListSecretsAsync($"scim/users/{appId}/", ct);
         foreach (var env in envelopes)
@@ -465,6 +485,7 @@ public sealed class PolicyGovernanceService(
         ScimCreateUserRequest req,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.ScimProvisioning);
         var userId = string.IsNullOrWhiteSpace(req.Id) ? req.UserName.Trim() : req.Id.Trim();
         var effectiveTenant = string.IsNullOrWhiteSpace(req.TenantId) ? AuthzScopes.AppLevelTenantId : req.TenantId.Trim();
 
@@ -504,6 +525,7 @@ public sealed class PolicyGovernanceService(
         string? tenantId = null,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.ScimProvisioning);
         var effectiveTenant = string.IsNullOrWhiteSpace(tenantId) ? AuthzScopes.AppLevelTenantId : tenantId.Trim();
 
         // Revoke all active role grants for this user
@@ -539,6 +561,7 @@ public sealed class PolicyGovernanceService(
         string? tenantId = null,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.ScimProvisioning);
         var roleEntities = await store.ListEntitiesAsync(appId, entityType: "Role", ct: ct, tenantId: tenantId);
         var grants = await store.ListAppRoleGrantsAsync(appId, ct, tenantId);
 
@@ -572,6 +595,7 @@ public sealed class PolicyGovernanceService(
         string actor,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.ScimProvisioning);
         var roleName = req.DisplayName.Trim();
         var effectiveTenant = string.IsNullOrWhiteSpace(req.TenantId) ? AuthzScopes.AppLevelTenantId : req.TenantId.Trim();
 
@@ -597,6 +621,7 @@ public sealed class PolicyGovernanceService(
         string actor,
         CancellationToken ct = default)
     {
+        EnsureFeature(SentinelFeatures.ScimProvisioning);
         var effectiveTenant = string.IsNullOrWhiteSpace(req.TenantId) ? AuthzScopes.AppLevelTenantId : req.TenantId.Trim();
 
         foreach (var op in req.Operations)

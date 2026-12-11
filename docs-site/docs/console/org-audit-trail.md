@@ -6,6 +6,11 @@ sidebar_label: Org Audit Trail
 
 # Organization Audit Trail Explorer & Compliance Exports
 
+:::info Edition Availability
+- **Sentinel OSS**: Organization Audit Trail Explorer & live filtering.
+- **Sentinel Enterprise (`ee/`, BSL 1.1 → GPLv2 after 4 years)**: Tamper-evident **SHA-256 Audit Hash Chain verification** and **NDJSON / CSV SIEM compliance exports**.
+:::
+
 Click **Audit Trail** in the top navigation bar (`Admin` role) to inspect every authorization evaluation, policy publication, activation/rollback, and permanent or temporary JIT role grant across all applications owned by your organization.
 
 ![Organization-Scoped Audit Trail Explorer](/img/console/07-org-audit-trail.png)

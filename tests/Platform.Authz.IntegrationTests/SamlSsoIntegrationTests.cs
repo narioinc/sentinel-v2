@@ -1,3 +1,4 @@
+#if SENTINEL_ENTERPRISE
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -230,3 +231,4 @@ public sealed class SamlSsoIntegrationTests : IClassFixture<WebApplicationFactor
         Assert.Equal(HttpStatusCode.NoContent, delResp.StatusCode);
     }
 }
+#endif

@@ -172,6 +172,7 @@ public sealed class PostgresAndRedisClusterTests : IAsyncLifetime
         Assert.Equal(2, afterRollbackB.PolicyVersion);
     }
 
+#if SENTINEL_ENTERPRISE
     [Fact]
     public async Task TwoNodeCluster_ScimProvisionAndDeprovisionOnNodeA_PropagatesToNodeB()
     {
@@ -249,4 +250,5 @@ public sealed class PostgresAndRedisClusterTests : IAsyncLifetime
         Assert.True(verifyB!.Verified);
         Assert.Equal(64, verifyB.ChainRootHash.Length);
     }
+#endif
 }
