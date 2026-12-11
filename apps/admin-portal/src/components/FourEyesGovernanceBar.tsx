@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import { CheckCircle2, GitCompare, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 
 interface GovernanceSettings {
   appId: string;
@@ -37,6 +37,7 @@ interface Props {
   isAdmin: boolean;
   apiFetch: <T = any>(path: string, init?: RequestInit) => Promise<T>;
   onApproved?: () => void;
+  onInspectDiff?: (policyId: string, targetVersion: number) => void;
 }
 
 export function FourEyesGovernanceBar({
@@ -47,6 +48,7 @@ export function FourEyesGovernanceBar({
   isAdmin,
   apiFetch,
   onApproved,
+  onInspectDiff,
 }: Props) {
   const qc = useQueryClient();
   const [reason, setReason] = useState("");
@@ -203,27 +205,39 @@ export function FourEyesGovernanceBar({
                     )}
                   </div>
                 </div>
-                {isAdmin && (
-                  <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
+                  {onInspectDiff && (
                     <button
                       type="button"
-                      disabled={isSelf || reviewMutation.isPending}
-                      title={isSelf ? "4-eyes rule: requester cannot approve own promotion" : "Approve & Activate"}
-                      onClick={() => reviewMutation.mutate({ id: req.approvalId, action: "approve" })}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
+                      onClick={() => onInspectDiff(req.policyId, req.targetVersion)}
+                      title="Open Visual Rule Diff vs Active Version"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100"
                     >
-                      <CheckCircle2 className="w-3 h-3" /> Approve
+                      <GitCompare className="w-3 h-3" /> Review Diff
                     </button>
-                    <button
-                      type="button"
-                      disabled={reviewMutation.isPending}
-                      onClick={() => reviewMutation.mutate({ id: req.approvalId, action: "reject" })}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-rose-600 text-white hover:bg-rose-700"
-                    >
-                      <XCircle className="w-3 h-3" /> Reject
-                    </button>
-                  </div>
-                )}
+                  )}
+                  {isAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isSelf || reviewMutation.isPending}
+                        title={isSelf ? "4-eyes rule: requester cannot approve own promotion" : "Approve & Activate"}
+                        onClick={() => reviewMutation.mutate({ id: req.approvalId, action: "approve" })}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reviewMutation.isPending}
+                        onClick={() => reviewMutation.mutate({ id: req.approvalId, action: "reject" })}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-rose-600 text-white hover:bg-rose-700"
+                      >
+                        <XCircle className="w-3 h-3" /> Reject
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             );
           })}

@@ -66,7 +66,7 @@ when {
   resource.isArchived == true
 };`;
 
-function createMockFetch() {
+function createMockFetch(options?: { withPendingApproval?: boolean }) {
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     const json = (body: unknown) =>
@@ -170,6 +170,30 @@ function createMockFetch() {
     if (url.includes("/policy-bundles/activations")) {
       return json([]);
     }
+    if (url.includes("/governance/settings")) {
+      return json({
+        appId: "app_brand_dam",
+        requireFourEyesApproval: Boolean(options?.withPendingApproval)
+      });
+    }
+    if (url.includes("/approval-requests")) {
+      return json(
+        options?.withPendingApproval
+          ? [
+              {
+                approvalId: "apr_v1",
+                appId: "app_brand_dam",
+                policyId: "default",
+                targetVersion: 1,
+                status: "Pending",
+                requestedBy: "other-admin",
+                requestedAtUtc: "2026-12-11T00:00:00Z",
+                reason: "Rollback to v1 for review"
+              }
+            ]
+          : []
+      );
+    }
     if (url.includes("/governance/status") || url.includes("/change-requests")) {
       return json({ fourEyesEnabled: false, pendingRequests: [] });
     }
@@ -241,21 +265,47 @@ describe("Admin Portal Phase 1 Integration (Code | Visual Toggle)", () => {
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(screen.getByText('Action::"Delete"')).toBeInTheDocument();
 
-    // 6. Select historical version v1 -> Diff mode vs Visual mode interaction
+    // 6. Select historical version v1 -> Visual Rule Diff vs Code Diff
     await user.click(screen.getByRole("button", { name: /Policies \(\.cedar\)/i }));
     await user.click(screen.getByRole("button", { name: /v1/i }));
 
-    // Clicking Diff checkbox switches to Monaco DiffEditor
+    // Enable Diff vs Active while in Visual mode -> renders Visual Rule Diff (v2 -> v1)
     const diffCheckbox = screen.getByRole("checkbox");
     await user.click(diffCheckbox);
+    await waitFor(() => {
+      expect(screen.getByText(/Visual Rule Diff: v2 \(Active\) → v1/i)).toBeInTheDocument();
+      expect(screen.getByText(/High-Risk Policy Change Detected/i)).toBeInTheDocument();
+    });
+
+    // Switching to Code with diffMode checked renders Monaco DiffEditor
+    await user.click(screen.getByRole("button", { name: /^Code$/i }));
     await waitFor(() => {
       expect(screen.getByTestId("monaco-diff-editor")).toBeInTheDocument();
     });
 
-    // Clicking Visual unchecks diff and shows v1's policy card
+    // Unchecking Diff + switching to Visual shows v1's policy card directly
+    await user.click(diffCheckbox);
     await user.click(screen.getByRole("button", { name: /^Visual$/i }));
     await waitFor(() => {
       expect(screen.getByText("v1-viewer-only")).toBeInTheDocument();
+    });
+  });
+
+  it("opens Visual Rule Diff directly when clicking Review Diff on a pending 4-Eyes approval", async () => {
+    vi.stubGlobal("fetch", createMockFetch({ withPendingApproval: true }));
+    const user = userEvent.setup();
+    renderAdminApp();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Review Diff/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: /Review Diff/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Visual Rule Diff: v2 \(Active\) → v1/i)).toBeInTheDocument();
+      expect(screen.getByText(/High-Risk Policy Change Detected/i)).toBeInTheDocument();
+      expect(screen.getAllByText("forbid-archived-delete").length).toBeGreaterThanOrEqual(1);
     });
   });
 });

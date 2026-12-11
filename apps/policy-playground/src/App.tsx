@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import Editor from "@monaco-editor/react";
 import { ReactFlow, Background, Controls, Node, Edge, Position } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Play, GitBranch, CheckCircle2, XCircle, Sparkles, ArrowRight, LogOut } from "lucide-react";
+import { Play, GitBranch, CheckCircle2, XCircle, Sparkles, ArrowRight, LogOut, LayoutList } from "lucide-react";
 import { PlaygroundAuthGate, PlaygroundAuthStatus, PlaygroundUser } from "./AuthGate";
+import { RuleMatchOverlay } from "./components/RuleMatchOverlay";
 import {
   registerCedarLanguage,
   DecisionTreeNodeDto,
@@ -257,6 +258,7 @@ export const PolicyPlaygroundApp: React.FC = () => {
   const [action, setAction] = useState(PRESETS[0].action);
 
   const [result, setResult] = useState<PlaygroundEvaluateResponse | null>(null);
+  const [resultView, setResultView] = useState<"tree" | "rule-match">("tree");
   const [selectedNode, setSelectedNode] = useState<DecisionTreeNodeDto | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -577,8 +579,32 @@ export const PolicyPlaygroundApp: React.FC = () => {
           </section>
 
           <section className="col-span-5 flex flex-col bg-slate-50">
-            <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">3. Causal Policy Decision Tree</span>
+            <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-600">3. Decision View</span>
+                <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
+                  <button
+                    onClick={() => setResultView("tree")}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold transition ${
+                      resultView === "tree"
+                        ? "bg-white text-indigo-700 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <GitBranch className="w-3 h-3" /> Decision Tree
+                  </button>
+                  <button
+                    onClick={() => setResultView("rule-match")}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold transition ${
+                      resultView === "rule-match"
+                        ? "bg-white text-indigo-700 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <LayoutList className="w-3 h-3" /> Rule Match
+                  </button>
+                </div>
+              </div>
               {result && (
                 <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${result.allowed ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
                   {result.allowed ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
@@ -586,19 +612,23 @@ export const PolicyPlaygroundApp: React.FC = () => {
                 </span>
               )}
             </div>
-            <div className="flex-1 relative">
+            <div className="flex-1 relative min-h-0">
               {result ? (
-                <ReactFlow nodes={graph.nodes} edges={graph.edges} fitView>
-                  <Background />
-                  <Controls />
-                </ReactFlow>
+                resultView === "rule-match" ? (
+                  <RuleMatchOverlay policiesText={policies} result={result} />
+                ) : (
+                  <ReactFlow nodes={graph.nodes} edges={graph.edges} fitView>
+                    <Background />
+                    <Controls />
+                  </ReactFlow>
+                )
               ) : (
                 <div className="h-full flex items-center justify-center text-xs text-slate-400 px-8 text-center">
-                  Click "Evaluate & Render Decision Tree" to inspect the causal decision graph.
+                  Click "Evaluate & Render Decision Tree" to inspect the causal decision graph and rule-match overlay.
                 </div>
               )}
             </div>
-            {selectedNode && (
+            {resultView === "tree" && selectedNode && (
               <div className="p-3 bg-white border-t border-slate-200 text-xs space-y-1 max-h-40 overflow-y-auto">
                 <div className="flex items-center justify-between font-bold">
                   <span>Selected Node: {selectedNode.nodeType} ({selectedNode.label})</span>

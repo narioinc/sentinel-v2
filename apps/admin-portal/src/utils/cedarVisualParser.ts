@@ -85,6 +85,32 @@ export interface AccessMatrixModel {
   columns: AccessMatrixColumn[];
 }
 
+export type PolicyDiffStatus = "added" | "removed" | "modified" | "unchanged";
+
+export interface PolicyFieldChange {
+  field: "effect" | "principal" | "actions" | "resource" | "conditions";
+  before: string;
+  after: string;
+}
+
+export interface PolicyDiffEntry {
+  id: string;
+  status: PolicyDiffStatus;
+  before?: ParsedCedarPolicy;
+  after?: ParsedCedarPolicy;
+  changes: PolicyFieldChange[];
+}
+
+export interface PolicyDiffSummary {
+  entries: PolicyDiffEntry[];
+  addedCount: number;
+  removedCount: number;
+  modifiedCount: number;
+  unchangedCount: number;
+  removedForbidGuardrails: string[];
+  addedWildcardPermits: string[];
+}
+
 // ---------------------------------------------------------------------------
 // Comment stripping (preserving line count for line-number accuracy)
 // ---------------------------------------------------------------------------
@@ -748,4 +774,117 @@ export function buildAccessMatrix(
   });
 
   return { rows, columns };
+}
+
+// ---------------------------------------------------------------------------
+// Policy Diff Engine (Visual Rule Diff for 4-Eyes & Version Comparison)
+// ---------------------------------------------------------------------------
+function formatConditionsSignature(pol: ParsedCedarPolicy): string {
+  if (pol.conditions.length === 0) return "(none)";
+  return pol.conditions
+    .map((c) => `${c.kind} { ${c.clauses.join(" && ")} }`)
+    .join(" ");
+}
+
+function formatActionsSignature(pol: ParsedCedarPolicy): string {
+  return pol.actions.length === 0 ? "Any Action (*)" : pol.actions.join(", ");
+}
+
+export function diffCedarPolicies(
+  basePolicies: ParsedCedarPolicy[],
+  targetPolicies: ParsedCedarPolicy[]
+): PolicyDiffSummary {
+  const baseById = new Map<string, ParsedCedarPolicy>();
+  for (const p of basePolicies) baseById.set(p.id, p);
+
+  const targetById = new Map<string, ParsedCedarPolicy>();
+  for (const p of targetPolicies) targetById.set(p.id, p);
+
+  const entries: PolicyDiffEntry[] = [];
+  const removedForbidGuardrails: string[] = [];
+  const addedWildcardPermits: string[] = [];
+
+  // Process target policies in order (added, modified, unchanged)
+  for (const after of targetPolicies) {
+    const before = baseById.get(after.id);
+    if (!before) {
+      entries.push({ id: after.id, status: "added", after, changes: [] });
+      if (
+        after.effect === "permit" &&
+        after.principalRaw.trim() === "principal" &&
+        after.conditions.length === 0
+      ) {
+        addedWildcardPermits.push(after.id);
+      }
+      continue;
+    }
+
+    const changes: PolicyFieldChange[] = [];
+    if (before.effect !== after.effect) {
+      changes.push({
+        field: "effect",
+        before: before.effect.toUpperCase(),
+        after: after.effect.toUpperCase()
+      });
+    }
+    if (before.principalLabel !== after.principalLabel) {
+      changes.push({
+        field: "principal",
+        before: before.principalLabel,
+        after: after.principalLabel
+      });
+    }
+    const beforeActions = formatActionsSignature(before);
+    const afterActions = formatActionsSignature(after);
+    if (beforeActions !== afterActions) {
+      changes.push({ field: "actions", before: beforeActions, after: afterActions });
+    }
+    if (before.resourceLabel !== after.resourceLabel) {
+      changes.push({
+        field: "resource",
+        before: before.resourceLabel,
+        after: after.resourceLabel
+      });
+    }
+    const beforeConds = formatConditionsSignature(before);
+    const afterConds = formatConditionsSignature(after);
+    if (beforeConds !== afterConds) {
+      changes.push({ field: "conditions", before: beforeConds, after: afterConds });
+    }
+
+    if (changes.length > 0) {
+      entries.push({ id: after.id, status: "modified", before, after, changes });
+    } else {
+      entries.push({ id: after.id, status: "unchanged", before, after, changes: [] });
+    }
+  }
+
+  // Removed policies
+  for (const before of basePolicies) {
+    if (!targetById.has(before.id)) {
+      entries.push({ id: before.id, status: "removed", before, changes: [] });
+      if (before.effect === "forbid") {
+        removedForbidGuardrails.push(before.id);
+      }
+    }
+  }
+
+  // Sort: removed & modified & added first, unchanged last
+  const order: Record<PolicyDiffStatus, number> = {
+    removed: 0,
+    modified: 1,
+    added: 2,
+    unchanged: 3
+  };
+  entries.sort((a, b) => order[a.status] - order[b.status]);
+
+  return {
+    entries,
+    addedCount: entries.filter((e) => e.status === "added").length,
+    removedCount: entries.filter((e) => e.status === "removed").length,
+    modifiedCount: entries.filter((e) => e.status === "modified").length,
+    unchangedCount: entries.filter((e) => e.status === "unchanged").length,
+    removedForbidGuardrails,
+    addedWildcardPermits
+  };
 }

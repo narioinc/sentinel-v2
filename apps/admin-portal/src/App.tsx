@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { SchemaGraphView } from "./components/SchemaGraphView";
 import { PolicyVisualView } from "./components/PolicyVisualView";
+import { PolicyVisualDiffView } from "./components/PolicyVisualDiffView";
 import { parseCedarPolicies, parseCedarSchema } from "./utils/cedarVisualParser";
 import { OrgAuditTrailView } from "./components/OrgAuditTrailView";
 import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
@@ -183,6 +184,11 @@ export const App: React.FC = () => {
   const parsedPolicies = useMemo(
     () => parseCedarPolicies(selectedDetail?.policies ?? ""),
     [selectedDetail?.policies]
+  );
+
+  const activePolicies = useMemo(
+    () => parseCedarPolicies(activeDetail?.policies ?? ""),
+    [activeDetail?.policies]
   );
 
   const handleJumpToCodeLine = (line: number) => {
@@ -493,6 +499,13 @@ export const App: React.FC = () => {
                         queryClient.invalidateQueries({ queryKey: ["policies", effectiveAppId] });
                         queryClient.invalidateQueries({ queryKey: ["activations", effectiveAppId] });
                       }}
+                      onInspectDiff={(polId, targetVer) => {
+                        setSelectedPolicyId(polId);
+                        setSelectedVersion(targetVer);
+                        setViewTarget("policies");
+                        setDiffMode(true);
+                        setViewMode("visual");
+                      }}
                     />
                     {/* Policy Profile Selector (shows all policies registered under this app) */}
                     <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
@@ -641,7 +654,6 @@ export const App: React.FC = () => {
                           </button>
                           <button
                             onClick={() => {
-                              setDiffMode(false);
                               setViewMode("visual");
                             }}
                             className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded transition ${
@@ -663,7 +675,6 @@ export const App: React.FC = () => {
                               checked={diffMode}
                               onChange={(e) => {
                                 setDiffMode(e.target.checked);
-                                if (e.target.checked) setViewMode("code");
                               }}
                             />
                             Diff vs Active (v{activeDetail.version})
@@ -680,13 +691,22 @@ export const App: React.FC = () => {
 
                     <div className="flex-1 min-h-[480px] flex flex-col">
                       {isViewingHistorical && diffMode && activeDetail && selectedDetail ? (
-                        <DiffEditor
-                          beforeMount={registerCedarLanguage}
-                          language="cedar"
-                          original={viewTarget === "policies" ? activeDetail.policies : activeDetail.schema}
-                          modified={viewTarget === "policies" ? selectedDetail.policies : selectedDetail.schema}
-                          options={{ readOnly: true, renderSideBySide: true, minimap: { enabled: false } }}
-                        />
+                        viewMode === "visual" && viewTarget === "policies" ? (
+                          <PolicyVisualDiffView
+                            baseVersion={activeDetail.version}
+                            targetVersion={selectedDetail.version}
+                            basePolicies={activePolicies}
+                            targetPolicies={parsedPolicies}
+                          />
+                        ) : (
+                          <DiffEditor
+                            beforeMount={registerCedarLanguage}
+                            language="cedar"
+                            original={viewTarget === "policies" ? activeDetail.policies : activeDetail.schema}
+                            modified={viewTarget === "policies" ? selectedDetail.policies : selectedDetail.schema}
+                            options={{ readOnly: true, renderSideBySide: true, minimap: { enabled: false } }}
+                          />
+                        )
                       ) : viewMode === "visual" ? (
                         viewTarget === "schema" ? (
                           <SchemaGraphView schema={parsedSchema} />

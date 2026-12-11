@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAccessMatrix,
+  diffCedarPolicies,
   parseCedarPolicies,
   parseCedarSchema
 } from "./cedarVisualParser";
@@ -341,5 +342,46 @@ describe("buildAccessMatrix", () => {
     expect(admin.Archive.status).toBe("permit-with-forbid");
     expect(admin.Archive.permits.map((p) => p.id)).toEqual(["admin-all"]);
     expect(admin.Archive.forbids.map((p) => p.id)).toEqual(["forbid-archive-cond"]);
+  });
+});
+
+describe("diffCedarPolicies", () => {
+  it("classifies added, removed, modified, unchanged rules and flags high-risk changes", () => {
+    const base = parseCedarPolicies(`
+      @id("unchanged-viewer")
+      permit (principal in Role::"Viewer", action == Action::"View", resource);
+
+      @id("editor-edit")
+      permit (principal in Role::"Editor", action == Action::"Edit", resource is Asset)
+      when { resource.status == "Draft" };
+
+      @id("forbid-archived")
+      forbid (principal, action == Action::"Delete", resource is Asset)
+      when { resource.isArchived == true };
+    `);
+
+    const target = parseCedarPolicies(`
+      @id("unchanged-viewer")
+      permit (principal in Role::"Viewer", action == Action::"View", resource);
+
+      @id("editor-edit")
+      permit (principal in Role::"Editor", action in [Action::"Edit", Action::"Publish"], resource is Asset)
+      when { resource.status == "Draft" && context.mfa == true };
+
+      @id("wildcard-emergency")
+      permit (principal, action, resource);
+    `);
+
+    const diff = diffCedarPolicies(base, target);
+    expect(diff.addedCount).toBe(1);
+    expect(diff.removedCount).toBe(1);
+    expect(diff.modifiedCount).toBe(1);
+    expect(diff.unchangedCount).toBe(1);
+    expect(diff.removedForbidGuardrails).toEqual(["forbid-archived"]);
+    expect(diff.addedWildcardPermits).toEqual(["wildcard-emergency"]);
+
+    const mod = diff.entries.find((e) => e.id === "editor-edit")!;
+    expect(mod.status).toBe("modified");
+    expect(mod.changes.map((c) => c.field)).toEqual(["actions", "conditions"]);
   });
 });
