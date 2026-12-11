@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { DiffEditor, Editor } from "@monaco-editor/react";
 import {
@@ -16,8 +16,13 @@ import {
   Key,
   Users,
   LogOut,
-  Shield
+  Shield,
+  Code2,
+  Eye
 } from "lucide-react";
+import { SchemaGraphView } from "./components/SchemaGraphView";
+import { PolicyVisualView } from "./components/PolicyVisualView";
+import { parseCedarPolicies, parseCedarSchema } from "./utils/cedarVisualParser";
 import { OrgAuditTrailView } from "./components/OrgAuditTrailView";
 import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
 import { AppApiKeysTab } from "./components/AppApiKeysTab";
@@ -92,6 +97,9 @@ export const App: React.FC = () => {
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [diffMode, setDiffMode] = useState<boolean>(true);
   const [viewTarget, setViewTarget] = useState<"policies" | "schema">("policies");
+  const [viewMode, setViewMode] = useState<"code" | "visual">("code");
+  const editorRef = useRef<any>(null);
+  const pendingJumpLineRef = useRef<number | null>(null);
 
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [newAppId, setNewAppId] = useState("");
@@ -166,6 +174,28 @@ export const App: React.FC = () => {
     enabled: !!effectiveAppId && !!targetVerNum,
     queryFn: () => apiFetch(`/api/v1/apps/${effectiveAppId}/policies/${effectivePolicyId}/versions/${targetVerNum}`)
   });
+
+  const parsedSchema = useMemo(
+    () => parseCedarSchema(selectedDetail?.schema ?? ""),
+    [selectedDetail?.schema]
+  );
+
+  const parsedPolicies = useMemo(
+    () => parseCedarPolicies(selectedDetail?.policies ?? ""),
+    [selectedDetail?.policies]
+  );
+
+  const handleJumpToCodeLine = (line: number) => {
+    setDiffMode(false);
+    setViewMode("code");
+    if (editorRef.current) {
+      editorRef.current.revealLineInCenter(line);
+      editorRef.current.setPosition({ lineNumber: line, column: 1 });
+      editorRef.current.focus();
+    } else {
+      pendingJumpLineRef.current = line;
+    }
+  };
 
   const registerAppMutation = useMutation({
     mutationFn: () =>
@@ -576,23 +606,53 @@ export const App: React.FC = () => {
 
                   <div className="col-span-8 flex flex-col">
                     <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => setViewTarget("policies")}
-                          className={`px-2.5 py-1 text-xs font-semibold rounded ${
-                            viewTarget === "policies" ? "bg-indigo-600 text-white" : "text-slate-600"
-                          }`}
-                        >
-                          Policies (.cedar)
-                        </button>
-                        <button
-                          onClick={() => setViewTarget("schema")}
-                          className={`px-2.5 py-1 text-xs font-semibold rounded ${
-                            viewTarget === "schema" ? "bg-indigo-600 text-white" : "text-slate-600"
-                          }`}
-                        >
-                          Schema (.cedarschema)
-                        </button>
+                      <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => setViewTarget("policies")}
+                            className={`px-2.5 py-1 text-xs font-semibold rounded ${
+                              viewTarget === "policies" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-200/70"
+                            }`}
+                          >
+                            Policies (.cedar)
+                          </button>
+                          <button
+                            onClick={() => setViewTarget("schema")}
+                            className={`px-2.5 py-1 text-xs font-semibold rounded ${
+                              viewTarget === "schema" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-200/70"
+                            }`}
+                          >
+                            Schema (.cedarschema)
+                          </button>
+                        </div>
+
+                        <div className="h-4 w-px bg-slate-300" />
+
+                        <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+                          <button
+                            onClick={() => setViewMode("code")}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded transition ${
+                              viewMode === "code"
+                                ? "bg-slate-900 text-white"
+                                : "text-slate-600 hover:text-slate-900"
+                            }`}
+                          >
+                            <Code2 className="w-3.5 h-3.5" /> Code
+                          </button>
+                          <button
+                            onClick={() => {
+                              setDiffMode(false);
+                              setViewMode("visual");
+                            }}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded transition ${
+                              viewMode === "visual"
+                                ? "bg-indigo-600 text-white"
+                                : "text-slate-600 hover:text-slate-900"
+                            }`}
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Visual
+                          </button>
+                        </div>
                       </div>
 
                       {isViewingHistorical && activeDetail && selectedDetail && (
@@ -601,7 +661,10 @@ export const App: React.FC = () => {
                             <input
                               type="checkbox"
                               checked={diffMode}
-                              onChange={(e) => setDiffMode(e.target.checked)}
+                              onChange={(e) => {
+                                setDiffMode(e.target.checked);
+                                if (e.target.checked) setViewMode("code");
+                              }}
                             />
                             Diff vs Active (v{activeDetail.version})
                           </label>
@@ -615,7 +678,7 @@ export const App: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="flex-1 min-h-[480px]">
+                    <div className="flex-1 min-h-[480px] flex flex-col">
                       {isViewingHistorical && diffMode && activeDetail && selectedDetail ? (
                         <DiffEditor
                           beforeMount={registerCedarLanguage}
@@ -624,9 +687,29 @@ export const App: React.FC = () => {
                           modified={viewTarget === "policies" ? selectedDetail.policies : selectedDetail.schema}
                           options={{ readOnly: true, renderSideBySide: true, minimap: { enabled: false } }}
                         />
+                      ) : viewMode === "visual" ? (
+                        viewTarget === "schema" ? (
+                          <SchemaGraphView schema={parsedSchema} />
+                        ) : (
+                          <PolicyVisualView
+                            policies={parsedPolicies}
+                            schema={parsedSchema}
+                            onJumpToLine={handleJumpToCodeLine}
+                          />
+                        )
                       ) : (
                         <Editor
                           beforeMount={registerCedarLanguage}
+                          onMount={(editor) => {
+                            editorRef.current = editor;
+                            if (pendingJumpLineRef.current !== null) {
+                              const line = pendingJumpLineRef.current;
+                              pendingJumpLineRef.current = null;
+                              editor.revealLineInCenter(line);
+                              editor.setPosition({ lineNumber: line, column: 1 });
+                              editor.focus();
+                            }
+                          }}
                           language="cedar"
                           value={
                             viewTarget === "policies"
