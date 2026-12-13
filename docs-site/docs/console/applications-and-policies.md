@@ -15,6 +15,18 @@ After signing in, the default view is **Applications → Policy Versions & Rollb
 
 ![Sentinel Applications and Cedar Policy Versions with Monaco DiffEditor](/img/console/02-policy-versions-diff.png)
 
+### Visual Cedar Views (Included in OSS & Enterprise)
+
+Toggle between **Code** and **Visual** in the policy/schema toolbar to inspect Cedar rules without parsing raw DSL text:
+
+- **Policy Cards & Access Matrix**: Breaks every `permit` and `forbid` rule into scannable **Who / Action / Resource / When-Unless** cards with 1-click **View in Code** line jumping, plus a color-coded **Access Matrix** highlighting `forbid` overrides.
+
+![Visual Policy Cards & Access Matrix](/img/console/15-visual-policy-cards.png)
+
+- **Interactive Schema Graph**: Renders entity types, attributes, `memberOf` hierarchies (including recursive hierarchies), and clickable **Trace Action** Principal → Resource flow arrows.
+
+![Interactive Cedar Schema Graph](/img/console/16-visual-schema-graph.png)
+
 ---
 
 ## 1. Registering & Selecting Applications

@@ -180,6 +180,7 @@ const sidebars: SidebarsConfig = {
         'console/organization-users-and-sso',
         'console/org-audit-trail',
         'console/policy-playground',
+        'console/enterprise-suite',
       ],
     },
   ],

@@ -51,6 +51,12 @@ Sentinel follows an **Open Core** model with a clean compile-time split (`-p:Sen
 | **What-If Historical Audit Replay** | — | **Enterprise** |
 | **Tamper-Evident SHA-256 Audit Hash Chain & SIEM Export (NDJSON/CSV)** | — | **Enterprise** |
 | **SCIM 2.0 Automated User & Group Provisioning** | — | **Enterprise** |
+| **Access Reviews & Recertification Campaigns (CSV Evidence)** | — | **Enterprise** |
+| **Policy Guardrails & Pre-Activation Cedar Test Suites** | — | **Enterprise** |
+| **Real-Time SIEM & Webhook Streaming (HMAC-SHA256)** | — | **Enterprise** |
+| **Blast-Radius & 90-Day Least-Privilege Analytics** | — | **Enterprise** |
+| **GitOps Signed Policy Bundles & `Dev → Staging → Prod` Promotion Pipelines** | — | **Enterprise** |
+| **Self-Service JIT Break-Glass Elevation Workflows (4-Eyes)** | — | **Enterprise** |
 
 Query `GET /api/v1/system/capabilities` on any running instance to inspect its active `edition`, `licenseStatus`, and enabled `features`.
 
