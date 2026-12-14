@@ -2,7 +2,7 @@
   <img src="./assets/branding/sentinel-poster.jpg" alt="Sentinel — Multi-Tenant Cedar Authorization Platform" width="100%" />
 </p>
 
-# Sentinel Access Control (v2) — Open-Source Fine-Grained Authorization Platform
+# Sentinel Access Control (v2) & Sentinel Agent Mesh — Open-Source Fine-Grained Authorization Platform
 
 [![CI Build & Tests](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml/badge.svg)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
 [![Docs Deploy](https://github.com/narioinc/sentinel-v2/actions/workflows/deploy-docs.yml/badge.svg)](https://narioinc.github.io/sentinel-v2/)
@@ -25,13 +25,22 @@
 [![Java 21 SDK Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=Java%2021%20SDK%20Tests&logo=openjdk)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
 [![Rust SDK Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=Rust%20SDK%20Tests&logo=rust)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
 
-> **Live Documentation**: https://narioinc.github.io/sentinel-v2/
+> **Live Documentation**: https://narioinc.github.io/sentinel-v2/  
+> **Sentinel Agent Mesh Docs**: https://narioinc.github.io/sentinel-v2/agent-mesh/overview
 
-**Sentinel** helps you manage who can access what across your apps, APIs, and tenants—without scattering permission `if`-statements through your codebase.
+**Sentinel** is an open-source, multi-tenant **Fine-Grained Authorization (FGA)** platform powered by **AWS Cedar** and **.NET 10** — offering **two core services** on one unified policy engine:
 
-Powered by **AWS Cedar** and **.NET 10**, Sentinel delivers sub-millisecond RBAC & ABAC checks over HTTP and gRPC, an **optional zero-code Rust sidecar proxy**, official SDKs for **5 languages** (.NET, Java, Node.js, Python, Rust), an interactive **Policy Playground**, and an **Admin Portal** with policy versioning, instant rollback, 2FA, and OIDC SSO.
+| Service | What It Protects | Key Features |
+| :--- | :--- | :--- |
+| **1. Sentinel Access Control** | **Apps, Microservices, APIs & GraphQL** | Sub-ms RBAC/ABAC/ReBAC over HTTP & gRPC, 5 official SDKs, zero-code Rust sidecar proxy (`sentinel-proxy`), Policy Playground, Visual Schema/Policy views, 2FA, OIDC/SAML SSO, and Enterprise Governance. |
+| **2. Sentinel Agent Mesh** | **AI Agents & Multi-Agent Systems (A2A & MCP)** | Zero-trust inter-agent call boundaries (`order_work`, `get_update`, `invoke_tool`), deterministic Cedar `forbid` guardrails (anti-loop, max delegation depth, cross-tenant isolation, HITL gates, 1-click Quarantine), native **MCP & A2A** parsing in `sentinel-proxy`, signed **`DelegationChain`** helpers across all 5 SDKs, dedicated **Agent Mesh** Admin UI, and zero-code integration for **Antigravity, Cline, OpenAI Codex CLI, OpenCode & Cursor**. |
 
 ## Key Capabilities
+
+* **Sentinel Agent Mesh (AI Agent-to-Agent & MCP Authorization)**:
+  * Dedicated **Agent Mesh** Control Plane API (`/api/v1/apps/{appId}/agent-mesh/...`) & Admin Console UI (Topology Graph, Agent & Identity Enrollment, Rules & Guardrails, Call Simulator, Cedar Preview & Publish, 1-Click Agent M2M Key issuance, Quarantine/Suspend, and `sentinel-proxy.yaml` export).
+  * Deterministic Cedar compiler with 6 built-in non-LLM-bypassable `forbid` guardrails (max delegation depth, self-loop & cycle blocking, cross-tenant isolation, untrusted side-effects blocking, signed delegation enforcement, default-deny unregistered agents).
+  * Native **MCP** (`tools/call`, `resources/read`, `prompts/get`) and **A2A** (`tasks/send`, `tasks/get`, `tasks/cancel`) JSON-RPC inspection + proxy-managed delegation chaining in **`sentinel-proxy`** (enabling zero-code protection for **Antigravity, Cline, Codex CLI, OpenCode & Cursor**), paired with HMAC-SHA256 **`DelegationChain`** attenuation helpers across all 5 SDKs.
 
 * **Per-Application & N:1 Multi-Tenant Cedar Policies**: Each registered application (`AppId`) owns a Cedar namespace and supports both single-policy (`default`) and **N:1 Named Policy Profiles** assigned across sub-tenants (`AppTenant`), with **fail-closed denial** for unregistered/suspended tenants and **app-level (`_app`) shared roles & entities**.
 * **Multi-Organization Identity, 2FA, Sentinel Access Policies & Federated OIDC SSO**:
