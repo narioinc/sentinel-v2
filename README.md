@@ -6,6 +6,12 @@
 
 [![CI Build & Tests](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml/badge.svg)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
 [![Docs Deploy](https://github.com/narioinc/sentinel-v2/actions/workflows/deploy-docs.yml/badge.svg)](https://narioinc.github.io/sentinel-v2/)
+[![OSS Edition Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=OSS%20Tests)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![Enterprise Edition Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=EE%20Tests)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![Agent Mesh Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=Agent%20Mesh%20(MCP%2FA2A))](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![Admin Portal Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=Admin%20Portal%20UI)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+[![sentinel-proxy Tests](https://img.shields.io/github/actions/workflow/status/narioinc/sentinel-v2/ci.yml?branch=main&label=sentinel-proxy&logo=rust)](https://github.com/narioinc/sentinel-v2/actions/workflows/ci.yml)
+<br />
 [![Architectures](https://img.shields.io/badge/arch-linux%2Famd64%20%7C%20linux%2Farm64-059669?logo=arm)](https://hub.docker.com/u/narioinc89)
 [![Docker Builds](https://img.shields.io/badge/docker%20builds-OSS%20Only-059669?logo=docker)](https://hub.docker.com/u/narioinc89)
 [![Enterprise License](https://img.shields.io/badge/ee%2F%20license-BSL%201.1%20%E2%86%92%20GPLv2%20(4y)-4f46e5)](./ee/LICENSE-ENTERPRISE.txt)
