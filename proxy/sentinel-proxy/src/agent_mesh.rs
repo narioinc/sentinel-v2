@@ -388,6 +388,7 @@ pub fn advance_delegation_hop(
 /// - If `incoming_header` is `Some`, verifies it and advances the hop for `calling_agent_id`.
 /// - If `incoming_header` is `None`, mints Hop 1 on behalf of the calling agent so downstream proxies
 ///   receive a tamper-proof signed `X-Sentinel-Delegation` header.
+#[allow(clippy::too_many_arguments)]
 pub fn proxy_verify_or_mint_delegation(
     incoming_header: Option<&str>,
     calling_agent_id: &str,
