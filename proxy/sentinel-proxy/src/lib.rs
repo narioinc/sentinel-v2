@@ -1,3 +1,4 @@
+pub mod agent_mesh;
 pub mod cli;
 pub mod config;
 pub mod extractor;

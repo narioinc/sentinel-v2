@@ -61,39 +61,46 @@ const config: Config = {
           activeBaseRegex: '^/$',
         },
         {
-          type: 'docSidebar',
-          sidebarId: 'developerSidebar',
-          label: 'Developer Guide',
+          type: 'dropdown',
+          label: 'Sentinel Access Control',
           position: 'left',
+          items: [
+            {
+              type: 'docSidebar',
+              sidebarId: 'developerSidebar',
+              label: 'Developer Guide',
+            },
+            {
+              type: 'docSidebar',
+              sidebarId: 'sdkSidebar',
+              label: 'Client SDKs (HTTP & gRPC)',
+            },
+            {
+              type: 'docSidebar',
+              sidebarId: 'proxySidebar',
+              label: 'Sidecar Proxy (sentinel-proxy)',
+            },
+            {
+              type: 'docSidebar',
+              sidebarId: 'examplesSidebar',
+              label: 'Examples & Blueprints',
+            },
+            {
+              type: 'docSidebar',
+              sidebarId: 'consoleSidebar',
+              label: 'Admin & Developer Console',
+            },
+            {
+              type: 'docSidebar',
+              sidebarId: 'adminSidebar',
+              label: 'Cloud Admin Guide',
+            },
+          ],
         },
         {
           type: 'docSidebar',
-          sidebarId: 'sdkSidebar',
-          label: 'SDKs',
-          position: 'left',
-        },
-        {
-          type: 'docSidebar',
-          sidebarId: 'proxySidebar',
-          label: 'Sidecar Proxy',
-          position: 'left',
-        },
-        {
-          type: 'docSidebar',
-          sidebarId: 'examplesSidebar',
-          label: 'Examples',
-          position: 'left',
-        },
-        {
-          type: 'docSidebar',
-          sidebarId: 'consoleSidebar',
-          label: 'Console Guide',
-          position: 'left',
-        },
-        {
-          type: 'docSidebar',
-          sidebarId: 'adminSidebar',
-          label: 'Cloud Admin Guide',
+          sidebarId: 'agentMeshSidebar',
+          label: 'Sentinel Agent Mesh',
           position: 'left',
         },
         {
@@ -132,6 +139,16 @@ const config: Config = {
             { label: 'Docker Compose Quickstart', to: '/proxy/getting-started-docker-compose' },
             { label: 'Kubernetes Native Sidecar', to: '/proxy/getting-started-kubernetes' },
             { label: 'Data Sources & Transforms', to: '/proxy/data-sources' },
+          ],
+        },
+        {
+          title: 'Sentinel Agent Mesh',
+          items: [
+            { label: 'Overview & Threat Model', to: '/agent-mesh/overview' },
+            { label: 'Quickstart & Enrollment', to: '/agent-mesh/quickstart-and-enrollment' },
+            { label: 'Existing Agents (AGY, Cline, Codex)', to: '/agent-mesh/integrating-existing-agents' },
+            { label: 'MCP & A2A Proxy Guide', to: '/agent-mesh/proxy-mcp-and-a2a' },
+            { label: 'SDK Integration (All 5 Languages)', to: '/agent-mesh/sdks/overview' },
           ],
         },
         {

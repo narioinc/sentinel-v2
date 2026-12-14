@@ -10,6 +10,9 @@ use tonic::transport::Channel;
 use tonic::Request;
 use tracing::{error, info, info_span, trace, warn};
 
+pub mod delegation;
+pub use delegation::{DelegationChain, DelegationError, DELEGATION_HEADER};
+
 #[allow(clippy::all, dead_code)]
 pub mod pb {
     tonic::include_proto!("platform.authz.v1");

@@ -24,6 +24,7 @@ import { SchemaGraphView } from "./components/SchemaGraphView";
 import { PolicyVisualView } from "./components/PolicyVisualView";
 import { PolicyVisualDiffView } from "./components/PolicyVisualDiffView";
 import { EnterpriseSuiteTab } from "./components/EnterpriseSuiteTab";
+import { AgentMeshTab } from "./components/AgentMeshTab";
 import { parseCedarPolicies, parseCedarSchema } from "./utils/cedarVisualParser";
 import { OrgAuditTrailView } from "./components/OrgAuditTrailView";
 import { TenantsAndPoliciesTab } from "./components/TenantsAndPoliciesTab";
@@ -109,7 +110,7 @@ export const App: React.FC = () => {
   const isAdmin = currentUser?.role === "Admin";
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [selectedPolicyId, setSelectedPolicyId] = useState<string>("default");
-  const [activeTab, setActiveTab] = useState<"versions" | "tenants" | "principals" | "keys" | "enterprise">("versions");
+  const [activeTab, setActiveTab] = useState<"versions" | "tenants" | "principals" | "keys" | "agent-mesh" | "enterprise">("versions");
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [diffMode, setDiffMode] = useState<boolean>(true);
   const [viewTarget, setViewTarget] = useState<"policies" | "schema">("policies");
@@ -488,6 +489,16 @@ export const App: React.FC = () => {
                   >
                     <Key className="w-3.5 h-3.5" /> App API Keys
                   </button>
+                  <button
+                    onClick={() => setActiveTab("agent-mesh")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                      activeTab === "agent-mesh"
+                        ? "bg-teal-600 text-white"
+                        : "bg-teal-50 border border-teal-200 text-teal-800 hover:bg-teal-100"
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" /> Agent Mesh
+                  </button>
                   {capabilities?.edition === "enterprise" && (capabilities.features?.length ?? 0) > 0 && (
                     <button
                       onClick={() => setActiveTab("enterprise")}
@@ -513,6 +524,10 @@ export const App: React.FC = () => {
                   enabledFeatures={capabilities?.features ?? []}
                   apiFetch={apiFetch}
                 />
+              )}
+
+              {activeTab === "agent-mesh" && (
+                <AgentMeshTab appId={currentApp.appId} apiFetch={apiFetch} />
               )}
 
               {activeTab === "keys" && (

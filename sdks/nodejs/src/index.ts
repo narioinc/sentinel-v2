@@ -14,6 +14,14 @@ import {
 } from "./types.js";
 
 export * from "./types.js";
+export {
+  DELEGATION_HEADER,
+  DelegationChain,
+  DelegationError,
+  type DelegationChainPayload,
+  type StartDelegationOptions,
+} from "./delegation.js";
+
 export { createConsoleLogger } from "./telemetry.js";
 
 export class SentinelClient {

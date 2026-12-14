@@ -236,6 +236,7 @@ var (authGroup, orgGroup) = app.MapAuthAndOrgEndpoints();
 if (enableControlPlane)
 {
     app.MapControlPlaneEndpoints();
+    app.MapAgentMeshEndpoints();
     app.MapGrpcService<AuthzControlPlaneGrpcService>();
     app.MapGrpcService<AuthzAdminGrpcService>();
 }

@@ -1,4 +1,5 @@
 from .client import SentinelClient
+from .delegation import DELEGATION_HEADER, DelegationChain, DelegationError
 from .models import (
     AppKeyPolicy,
     AppKeyPolicyStatement,
@@ -18,6 +19,9 @@ from .models import (
 
 __all__ = [
     "SentinelClient",
+    "DELEGATION_HEADER",
+    "DelegationChain",
+    "DelegationError",
     "SentinelClientOptions",
     "SentinelRequestContext",
     "Transport",

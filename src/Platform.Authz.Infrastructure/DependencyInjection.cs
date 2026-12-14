@@ -130,6 +130,7 @@ public static class DependencyInjection
         services.AddSingleton<PolicyLifecycleService>();
         services.AddSingleton<PrincipalManagementService>();
         services.AddSingleton<AppKeyManagementService>();
+        services.AddSingleton<AgentMeshService>();
         services.AddSingleton(_ => new IdentityCryptoAndTotpService(
             configuration["Auth:SessionSigningKey"] ?? configuration["Auth:PlatformAdminKey"]));
         services.AddSingleton<OrgIdentityService>();

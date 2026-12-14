@@ -8,7 +8,16 @@ title: Sentinel Access Control (v2)
 
 ![Sentinel — Multi-Tenant Cedar Authorization Platform](/img/sentinel-poster.jpg)
 
-**Sentinel** is an open-source, multi-tenant **Fine-Grained Authorization (FGA)** platform powered by **AWS Cedar**. It externalizes access control out of your application code into a fast, auditable policy engine—supporting **RBAC**, **ABAC**, **ReBAC**, and **multi-level hierarchies** in one place.
+**Sentinel** is an open-source, multi-tenant **Fine-Grained Authorization (FGA)** platform powered by **AWS Cedar**. It provides **two core services** built on one unified Cedar policy engine:
+
+---
+
+## Explore Our Two Main Services
+
+| Service | What It Protects | Start Exploring |
+| :--- | :--- | :--- |
+| **1. Sentinel Access Control** | **Applications, Microservices, APIs & GraphQL** — Multi-tenant RBAC, ABAC, ReBAC, hierarchies, SDKs, `sentinel-proxy`, Admin Console & Enterprise Governance. | [Developer Quickstart](/developers/quickstart) · [SDKs](/sdks/overview) · [Sidecar Proxy](/proxy/overview) · [Console Guide](/console/overview-and-onboarding) · [Cloud Admin](/administrators/architecture-and-clustering) |
+| **2. Sentinel Agent Mesh** | **AI Agents & Multi-Agent Systems (A2A & MCP)** — Zero-trust inter-agent call boundaries, anti-loop & delegation-depth guardrails, signed delegation chains across all 5 SDKs, and zero-code integration for **Antigravity, Cline, Codex & OpenCode**. | [Agent Mesh Overview](/agent-mesh/overview) · [Quickstart & Enrollment](/agent-mesh/quickstart-and-enrollment) · [Existing Agents](/agent-mesh/integrating-existing-agents) · [MCP & A2A Proxy](/agent-mesh/proxy-mcp-and-a2a) · [Agent Mesh UI](/agent-mesh/console-agent-mesh) |
 
 ---
 
@@ -46,6 +55,7 @@ Sentinel follows an **Open Core** model with a clean compile-time split (`-p:Sen
 | Admin Console, Policy Playground, Visual Schema Graph, Policy Cards, Access Matrix & Rule-Match Overlay | Included | Included |
 | Local Auth, TOTP 2FA, OIDC SSO, App API Keys, M2M & Expiring JIT Roles | Included | Included |
 | Core Decision & Policy Audit Trail API | Included | Included |
+| **Sentinel Agent Mesh** (Control Plane, Cedar Compiler, Admin UI, MCP/A2A Proxy & 5-SDK Delegation Chains) | Included | Included |
 | **Federated SAML 2.0 SSO** (Okta, Entra ID, Keycloak, ADFS, Ping) | — | **Enterprise** |
 | **4-Eyes Policy Approval Workflow & 4-Eyes Visual Rule Diff** | — | **Enterprise** |
 | **What-If Historical Audit Replay** | — | **Enterprise** |

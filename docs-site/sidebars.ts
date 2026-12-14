@@ -184,6 +184,45 @@ const sidebars: SidebarsConfig = {
       ],
     },
   ],
+  agentMeshSidebar: [
+    {
+      type: 'category',
+      label: 'Sentinel Agent Mesh',
+      collapsed: false,
+      items: [
+        'agent-mesh/overview',
+        'agent-mesh/quickstart-and-enrollment',
+        'agent-mesh/integrating-existing-agents',
+        'agent-mesh/proxy-mcp-and-a2a',
+        {
+          type: 'category',
+          label: 'SDK Integration (Delegation & Runtime)',
+          collapsed: false,
+          items: [
+            'agent-mesh/sdks/overview',
+            'agent-mesh/sdks/python',
+            'agent-mesh/sdks/nodejs',
+            'agent-mesh/sdks/dotnet',
+            'agent-mesh/sdks/java',
+            'agent-mesh/sdks/rust',
+          ],
+        },
+        'agent-mesh/console-agent-mesh',
+        'agent-mesh/enterprise-governance',
+        {
+          type: 'category',
+          label: 'Examples & Real-Life Walkthroughs',
+          collapsed: false,
+          items: [
+            'agent-mesh/examples/overview',
+            'agent-mesh/examples/customer-support-hitl-refund',
+            'agent-mesh/examples/autonomous-devops-release-pipeline',
+            'agent-mesh/examples/partner-fulfillment-sandbox-quarantine',
+          ],
+        },
+      ],
+    },
+  ],
 };
 
 export default sidebars;
