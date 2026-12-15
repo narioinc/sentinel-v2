@@ -79,7 +79,15 @@ async function run() {
       await page.getByTestId("sentinel-sidebar").waitFor({ state: "visible", timeout: 10000 });
     });
 
-    await step("2. Verify single theme toggle (no duplicate sidebar toggle) & Roboto font", async () => {
+    await step("2. Verify Spotlight Tour auto-launches on first landing, supports Next & Skip tour", async () => {
+      await page.getByTestId("spotlight-tour-card").waitFor({ state: "visible", timeout: 5000 });
+      await page.getByTestId("spotlight-next-btn").click();
+      await page.waitForTimeout(200);
+      await page.getByTestId("spotlight-skip-btn").click();
+      await page.getByTestId("spotlight-tour-card").waitFor({ state: "hidden", timeout: 3000 });
+    });
+
+    await step("3. Verify single theme toggle (no duplicate sidebar toggle) & Roboto font", async () => {
       assert(await page.getByTestId("topbar-theme-toggle").isVisible(), "Topbar theme toggle must be visible");
       const dupCount = await page.getByTestId("theme-toggle-button").count();
       assert(dupCount === 0, "Redundant sidebar theme toggle must not exist");

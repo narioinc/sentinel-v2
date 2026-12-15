@@ -11,10 +11,14 @@ import {
   Menu,
   ChevronRight,
   Sun,
-  Moon
+  Moon,
+  HelpCircle
 } from "lucide-react";
 import { Sidebar, AppTabId, SectionId } from "./components/Sidebar";
+import { SpotlightTour } from "./components/SpotlightTour";
 import { useTheme } from "./hooks/useTheme";
+import { useSpotlightTour } from "./tour/useSpotlightTour";
+import { TourScreenId } from "./tour/tourSteps";
 import { SchemaGraphView } from "./components/SchemaGraphView";
 import { PolicyVisualView } from "./components/PolicyVisualView";
 import { PolicyVisualDiffView } from "./components/PolicyVisualDiffView";
@@ -277,6 +281,11 @@ export const App: React.FC = () => {
   const isViewingHistorical =
     selectedDetail && activeDetail && selectedDetail.version !== activeDetail.version;
 
+  const currentTourScreen: TourScreenId =
+    section === "org" ? "org" : section === "audit" ? "audit" : activeTab;
+
+  const tour = useSpotlightTour(currentTourScreen, !!currentUser);
+
   if (loadingBootstrap || loadingMe) {
     return <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">Loading Sentinel...</div>;
   }
@@ -396,6 +405,17 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={tour.replayCurrentScreen}
+              data-testid="topbar-tour-replay"
+              className="p-2 rounded-md border border-gray-200 dark:border-[#262A33] bg-white dark:bg-[#161920] text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-gray-50 dark:hover:bg-[#1D212A] transition"
+              title="Replay guided tour for this screen"
+              aria-label="Replay guided tour for this screen"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={toggleTheme}
               data-testid="topbar-theme-toggle"
               className="p-2 rounded-md border border-gray-200 dark:border-[#262A33] bg-white dark:bg-[#161920] text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-50 dark:hover:bg-[#1D212A] transition"
@@ -429,7 +449,10 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <main className="sentinel-main-canvas sentinel-themed-surface flex-1 min-w-0 flex flex-col bg-white dark:bg-[#111318]">
+        <main
+          data-tour="main-workspace"
+          className="sentinel-main-canvas sentinel-themed-surface flex-1 min-w-0 flex flex-col bg-white dark:bg-[#111318]"
+        >
           {section === "org" && isAdmin ? (
             <OrganizationView apps={apps} apiFetch={apiFetch} />
           ) : section === "audit" && isAdmin ? (
@@ -463,7 +486,7 @@ export const App: React.FC = () => {
 
               {activeTab === "versions" && (
                 <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
-                  <div className="col-span-4 p-4 space-y-4 overflow-y-auto">
+                  <div data-tour="versions-sidebar" className="col-span-4 p-4 space-y-4 overflow-y-auto">
                     {hasFeature("four-eyes-approval") && (
                       <FourEyesGovernanceBar
                         appId={currentApp.appId}
@@ -597,7 +620,10 @@ export const App: React.FC = () => {
                   </div>
 
                   <div className="col-span-8 flex flex-col">
-                    <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                    <div
+                      data-tour="versions-toolbar"
+                      className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50"
+                    >
                       <div className="flex items-center gap-3">
                         <div className="flex items-center gap-1">
                           <button
@@ -728,7 +754,7 @@ export const App: React.FC = () => {
 
               {activeTab === "principals" && (
                 <div className="p-6 grid grid-cols-12 gap-6">
-                  <div className="col-span-5 border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
+                  <div data-tour="jit-grant-panel" className="col-span-5 border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
                     <h3 className="text-sm font-bold flex items-center gap-2">
                       <Clock className="w-4 h-4 text-indigo-600" /> Grant Short-Lived Temporary (JIT) Role
                     </h3>
@@ -943,6 +969,15 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <SpotlightTour
+        isOpen={tour.isOpen}
+        step={tour.currentStep}
+        stepIndex={tour.stepIndex}
+        totalSteps={tour.totalSteps}
+        onNext={tour.nextStep}
+        onPrev={tour.prevStep}
+        onSkipAll={tour.skipAllTours}
+      />
     </div>
   );
 };
