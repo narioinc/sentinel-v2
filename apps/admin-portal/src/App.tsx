@@ -2,24 +2,19 @@ import React, { useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { DiffEditor, Editor } from "@monaco-editor/react";
 import {
-  ShieldCheck,
-  History,
   RotateCcw,
   Plus,
   Clock,
-  KeyRound,
   AlertTriangle,
-  Layers,
-  Lock,
-  ClipboardList,
-  Building2,
-  Key,
-  Users,
-  LogOut,
-  Shield,
   Code2,
-  Eye
+  Eye,
+  Menu,
+  ChevronRight,
+  Sun,
+  Moon
 } from "lucide-react";
+import { Sidebar, AppTabId, SectionId } from "./components/Sidebar";
+import { useTheme } from "./hooks/useTheme";
 import { SchemaGraphView } from "./components/SchemaGraphView";
 import { PolicyVisualView } from "./components/PolicyVisualView";
 import { PolicyVisualDiffView } from "./components/PolicyVisualDiffView";
@@ -75,7 +70,10 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
-  const [section, setSection] = useState<"apps" | "audit" | "org">("apps");
+  const { theme, isDark, toggleTheme } = useTheme();
+  const [section, setSection] = useState<SectionId>("apps");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
 
   const { data: bootstrapStatus, isLoading: loadingBootstrap, refetch: refetchBootstrap } = useQuery<AuthBootstrapStatusDto>({
@@ -110,7 +108,7 @@ export const App: React.FC = () => {
   const isAdmin = currentUser?.role === "Admin";
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [selectedPolicyId, setSelectedPolicyId] = useState<string>("default");
-  const [activeTab, setActiveTab] = useState<"versions" | "tenants" | "principals" | "keys" | "agent-mesh" | "enterprise">("versions");
+  const [activeTab, setActiveTab] = useState<AppTabId>("versions");
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [diffMode, setDiffMode] = useState<boolean>(true);
   const [viewTarget, setViewTarget] = useState<"policies" | "schema">("policies");
@@ -298,221 +296,146 @@ export const App: React.FC = () => {
     );
   }
 
+  const activeTabLabelMap: Record<AppTabId, string> = {
+    versions: "Policy Versions",
+    tenants: "Tenants & Profiles",
+    principals: "M2M & JIT Roles",
+    keys: "API Keys",
+    "agent-mesh": "Agent Mesh",
+    enterprise: "Enterprise"
+  };
+
+  const handleSignOut = async () => {
+    await fetch(`${API_BASE}/api/v1/auth/logout`, { method: "POST", credentials: "include" });
+    queryClient.clear();
+    refetchMe();
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
-      <header className="h-14 bg-slate-900 text-white px-6 flex items-center justify-between border-b border-slate-800">
-        <div className="flex items-center gap-3">
-          <ShieldCheck className="w-6 h-6 text-emerald-400" />
-          <span className="font-bold tracking-tight text-base">Sentinel Access Control</span>
-          <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-indigo-950/80 text-indigo-300 border border-indigo-700/60">
-            <Lock className="w-3 h-3" /> {currentUser?.orgName}
-          </span>
-          <nav className="flex items-center gap-1 ml-4 bg-slate-800/80 p-1 rounded-lg border border-slate-700">
-            <button
-              onClick={() => setSection("apps")}
-              className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
-                section === "apps" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" /> Applications
-            </button>
-            {isAdmin && (
-              <>
-                <button
-                  onClick={() => setSection("org")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
-                    section === "org" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5" /> Organization &amp; Access
-                </button>
-                <button
-                  onClick={() => setSection("audit")}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded flex items-center gap-1.5 ${
-                    section === "audit" ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
-                  }`}
-                >
-                  <ClipboardList className="w-3.5 h-3.5" /> Audit Trail
-                </button>
-              </>
-            )}
-          </nav>
-        </div>
-        <div className="flex items-center gap-2">
-          {isAdmin && (
-            <button
-              onClick={() => setRegisterModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold transition"
-            >
-              <Plus className="w-4 h-4" /> Register Application
-            </button>
-          )}
-          {currentUser && (
-            <button
-              onClick={() => setSecurityModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold"
-              title="Security & 2FA Settings"
-            >
-              <Shield className={`w-3.5 h-3.5 ${currentUser.totpEnabled ? "text-emerald-400" : "text-amber-300"}`} />
-              <span>{currentUser.displayName}</span>
-              <span className="px-1.5 py-0.5 text-[10px] rounded bg-indigo-600/80 uppercase">{currentUser.role}</span>
-            </button>
-          )}
-          <button
-            onClick={async () => {
-              await fetch(`${API_BASE}/api/v1/auth/logout`, { method: "POST", credentials: "include" });
-              queryClient.clear();
-              refetchMe();
-            }}
-            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
-            title="Sign Out"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </header>
+    <div className="sentinel-shell min-h-screen flex bg-white dark:bg-[#111318] text-gray-900 dark:text-gray-100">
+      <Sidebar
+        apps={apps}
+        currentApp={currentApp}
+        section={section}
+        activeTab={activeTab}
+        isAdmin={isAdmin}
+        currentUser={currentUser ?? null}
+        capabilities={capabilities}
+        theme={theme}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileNavOpen}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+        onCloseMobile={() => setMobileNavOpen(false)}
+        onSelectApp={(appId) => {
+          setSection("apps");
+          setSelectedAppId(appId);
+          setSelectedPolicyId("default");
+          setSelectedVersion(null);
+        }}
+        onSelectAppTab={(tab) => {
+          setSection("apps");
+          setActiveTab(tab);
+        }}
+        onSelectSection={(nextSection) => setSection(nextSection)}
+        onRegisterApp={() => setRegisterModalOpen(true)}
+        onOpenSecurity={() => setSecurityModalOpen(true)}
+        onSignOut={handleSignOut}
+      />
 
-      {securityModalOpen && currentUser && (
-        <UserSecurityModal
-          user={currentUser}
-          apiFetch={apiFetch}
-          onClose={() => setSecurityModalOpen(false)}
-          onUserUpdated={() => refetchMe()}
-        />
-      )}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Clean Top Breadcrumb Bar */}
+        <header className="sentinel-topbar h-[52px] px-4 lg:px-6 bg-white dark:bg-[#13161C] border-b border-gray-200 dark:border-[#262A33] flex items-center justify-between gap-3 sticky top-0 z-30 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-1.5 rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#1D212A]"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
 
-      {section === "org" && isAdmin ? (
-        <OrganizationView apps={apps} apiFetch={apiFetch} />
-      ) : section === "audit" && isAdmin ? (
-        <OrgAuditTrailView orgName={currentUser?.orgName ?? "Organization"} apps={apps} apiFetch={apiFetch} />
-      ) : (
-      <div className="flex-1 grid grid-cols-12 divide-x divide-slate-200">
-        <aside className="col-span-3 bg-white p-4 space-y-3 overflow-y-auto">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5" /> Registered Apps ({apps.length})
-          </h2>
-          <div className="space-y-2">
-            {apps.map((app) => {
-              const selected = app.appId === effectiveAppId;
-              return (
-                <button
-                  key={app.appId}
-                  onClick={() => {
-                    setSelectedAppId(app.appId);
-                    setSelectedPolicyId("default");
-                    setSelectedVersion(null);
-                  }}
-                  className={`w-full text-left p-3 rounded-xl border transition ${
-                    selected
-                      ? "border-indigo-600 bg-indigo-50/60 shadow-xs"
-                      : "border-slate-200 hover:border-slate-300 bg-white"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-slate-900 truncate">{app.displayName}</span>
-                    <span className="shrink-0 px-2 py-0.5 text-[11px] font-mono font-bold rounded-full bg-emerald-100 text-emerald-800">
-                      v{app.activeVersion} ACTIVE
+            <nav className="flex items-center gap-1.5 text-[13px] min-w-0" aria-label="Breadcrumb">
+              <span className="text-gray-500 dark:text-gray-400 truncate max-w-[140px] sm:max-w-none">
+                {currentUser?.orgName || "Organization"}
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-gray-300 dark:text-gray-600 shrink-0" />
+              {section === "org" ? (
+                <span className="font-medium text-gray-900 dark:text-gray-100 truncate">
+                  Members &amp; Access
+                </span>
+              ) : section === "audit" ? (
+                <span className="font-medium text-gray-900 dark:text-gray-100 truncate">
+                  Audit Trail
+                </span>
+              ) : currentApp ? (
+                <>
+                  <span className="text-gray-500 dark:text-gray-400 truncate max-w-[140px] sm:max-w-[200px]">
+                    {currentApp.displayName}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-gray-300 dark:text-gray-600 shrink-0" />
+                  <span className="font-medium text-gray-900 dark:text-gray-100 truncate">
+                    {activeTabLabelMap[activeTab]}
+                  </span>
+                  <span className="hidden md:inline-flex items-center gap-1.5 ml-1.5 px-2 py-0.5 text-[11px] font-mono rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-500/30 shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    v{currentApp.activeVersion}
+                  </span>
+                  {currentApp.isRolledBack && (
+                    <span className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-full bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 border border-amber-200/80 dark:border-amber-500/30 shrink-0">
+                      <AlertTriangle className="w-3 h-3" /> Rolled back
                     </span>
-                  </div>
-                  <div className="flex items-center gap-2 mt-1 text-xs font-mono text-slate-500">
-                    <span>{app.appId}</span>
-                    <span>·</span>
-                    <span className="text-indigo-700">{app.namespace}</span>
-                  </div>
-                  {app.isRolledBack && (
-                    <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
-                      <AlertTriangle className="w-3 h-3" /> Rolled back (Latest: v{app.latestVersion})
-                    </div>
                   )}
-                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>{app.totalVersions} version(s)</span>
-                    <span>24h Checks: {app.metrics24h.totalChecks}</span>
-                  </div>
-                </button>
-              );
-            })}
+                </>
+              ) : (
+                <span className="font-medium text-gray-900 dark:text-gray-100">Applications</span>
+              )}
+            </nav>
           </div>
-        </aside>
 
-        <main className="col-span-9 flex flex-col bg-white">
-          {currentApp ? (
-            <>
-              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h1 className="text-lg font-bold text-slate-900">{currentApp.displayName}</h1>
-                    <span className="px-2 py-0.5 text-xs font-mono rounded bg-indigo-100 text-indigo-800">
-                      namespace {currentApp.namespace}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-0.5">{currentApp.description}</p>
-                </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              data-testid="topbar-theme-toggle"
+              className="p-2 rounded-md border border-gray-200 dark:border-[#262A33] bg-white dark:bg-[#161920] text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-50 dark:hover:bg-[#1D212A] transition"
+              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              aria-label={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            >
+              {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-gray-600" />}
+            </button>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setActiveTab("versions")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
-                      activeTab === "versions"
-                        ? "bg-slate-900 text-white"
-                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    <History className="w-3.5 h-3.5" /> Policy Versions & Rollback
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("tenants")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
-                      activeTab === "tenants"
-                        ? "bg-slate-900 text-white"
-                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    <Building2 className="w-3.5 h-3.5" /> Tenants &amp; Policy Profiles
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("principals")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
-                      activeTab === "principals"
-                        ? "bg-slate-900 text-white"
-                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    <KeyRound className="w-3.5 h-3.5" /> M2M & Temporary JIT Roles
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("keys")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
-                      activeTab === "keys"
-                        ? "bg-slate-900 text-white"
-                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    <Key className="w-3.5 h-3.5" /> App API Keys
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("agent-mesh")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
-                      activeTab === "agent-mesh"
-                        ? "bg-teal-600 text-white"
-                        : "bg-teal-50 border border-teal-200 text-teal-800 hover:bg-teal-100"
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5" /> Agent Mesh
-                  </button>
-                  {capabilities?.edition === "enterprise" && (capabilities.features?.length ?? 0) > 0 && (
-                    <button
-                      onClick={() => setActiveTab("enterprise")}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
-                        activeTab === "enterprise"
-                          ? "bg-indigo-600 text-white"
-                          : "bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100"
-                      }`}
-                    >
-                      <Shield className="w-3.5 h-3.5" /> Enterprise Suite
-                    </button>
-                  )}
-                </div>
-              </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setRegisterModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Register application</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {securityModalOpen && currentUser && (
+          <div className="sentinel-themed-modal">
+            <UserSecurityModal
+              user={currentUser}
+              apiFetch={apiFetch}
+              onClose={() => setSecurityModalOpen(false)}
+              onUserUpdated={() => refetchMe()}
+            />
+          </div>
+        )}
+
+        <main className="sentinel-main-canvas sentinel-themed-surface flex-1 min-w-0 flex flex-col bg-white dark:bg-[#111318]">
+          {section === "org" && isAdmin ? (
+            <OrganizationView apps={apps} apiFetch={apiFetch} />
+          ) : section === "audit" && isAdmin ? (
+            <OrgAuditTrailView orgName={currentUser?.orgName ?? "Organization"} apps={apps} apiFetch={apiFetch} />
+          ) : currentApp ? (
+            <div className="flex-1 flex flex-col bg-white dark:bg-[#111318]">
 
               {activeTab === "enterprise" && (
                 <EnterpriseSuiteTab
@@ -678,17 +601,19 @@ export const App: React.FC = () => {
                       <div className="flex items-center gap-3">
                         <div className="flex items-center gap-1">
                           <button
+                            type="button"
                             onClick={() => setViewTarget("policies")}
-                            className={`px-2.5 py-1 text-xs font-semibold rounded ${
-                              viewTarget === "policies" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-200/70"
+                            className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
+                              viewTarget === "policies" ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-200/70"
                             }`}
                           >
                             Policies (.cedar)
                           </button>
                           <button
+                            type="button"
                             onClick={() => setViewTarget("schema")}
-                            className={`px-2.5 py-1 text-xs font-semibold rounded ${
-                              viewTarget === "schema" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-200/70"
+                            className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
+                              viewTarget === "schema" ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-200/70"
                             }`}
                           >
                             Schema (.cedarschema)
@@ -699,8 +624,9 @@ export const App: React.FC = () => {
 
                         <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
                           <button
+                            type="button"
                             onClick={() => setViewMode("code")}
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded transition ${
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium rounded transition ${
                               viewMode === "code"
                                 ? "bg-slate-900 text-white"
                                 : "text-slate-600 hover:text-slate-900"
@@ -709,12 +635,11 @@ export const App: React.FC = () => {
                             <Code2 className="w-3.5 h-3.5" /> Code
                           </button>
                           <button
-                            onClick={() => {
-                              setViewMode("visual");
-                            }}
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded transition ${
+                            type="button"
+                            onClick={() => setViewMode("visual")}
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium rounded transition ${
                               viewMode === "visual"
-                                ? "bg-indigo-600 text-white"
+                                ? "bg-blue-600 text-white"
                                 : "text-slate-600 hover:text-slate-900"
                             }`}
                           >
@@ -736,8 +661,9 @@ export const App: React.FC = () => {
                             Diff vs Active (v{activeDetail.version})
                           </label>
                           <button
+                            type="button"
                             onClick={() => setRollbackModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-md shadow-xs"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-amber-600 hover:bg-amber-700 rounded-md"
                           >
                             <RotateCcw className="w-3.5 h-3.5" /> Set v{selectedDetail.version} as Active
                           </button>
@@ -746,8 +672,10 @@ export const App: React.FC = () => {
                     </div>
 
                     <div className="flex-1 min-h-[480px] flex flex-col">
-                      {isViewingHistorical && diffMode && activeDetail && selectedDetail ? (
-                        viewMode === "visual" && viewTarget === "policies" ? (
+                      {viewMode === "visual" ? (
+                        viewTarget === "schema" ? (
+                          <SchemaGraphView schema={parsedSchema} />
+                        ) : isViewingHistorical && diffMode && activeDetail && selectedDetail ? (
                           <PolicyVisualDiffView
                             baseVersion={activeDetail.version}
                             targetVersion={selectedDetail.version}
@@ -755,27 +683,25 @@ export const App: React.FC = () => {
                             targetPolicies={parsedPolicies}
                           />
                         ) : (
-                          <DiffEditor
-                            beforeMount={registerCedarLanguage}
-                            language="cedar"
-                            original={viewTarget === "policies" ? activeDetail.policies : activeDetail.schema}
-                            modified={viewTarget === "policies" ? selectedDetail.policies : selectedDetail.schema}
-                            options={{ readOnly: true, renderSideBySide: true, minimap: { enabled: false } }}
-                          />
-                        )
-                      ) : viewMode === "visual" ? (
-                        viewTarget === "schema" ? (
-                          <SchemaGraphView schema={parsedSchema} />
-                        ) : (
                           <PolicyVisualView
                             policies={parsedPolicies}
                             schema={parsedSchema}
                             onJumpToLine={handleJumpToCodeLine}
                           />
                         )
+                      ) : isViewingHistorical && diffMode && activeDetail && selectedDetail ? (
+                        <DiffEditor
+                          beforeMount={registerCedarLanguage}
+                          language="cedar"
+                          theme={isDark ? "vs-dark" : "vs"}
+                          original={viewTarget === "policies" ? activeDetail.policies : activeDetail.schema}
+                          modified={viewTarget === "policies" ? selectedDetail.policies : selectedDetail.schema}
+                          options={{ readOnly: true, renderSideBySide: true, minimap: { enabled: false } }}
+                        />
                       ) : (
                         <Editor
                           beforeMount={registerCedarLanguage}
+                          theme={isDark ? "vs-dark" : "vs"}
                           onMount={(editor) => {
                             editorRef.current = editor;
                             if (pendingJumpLineRef.current !== null) {
@@ -886,7 +812,7 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               )}
-            </>
+            </div>
           ) : (
             <div className="flex-1 flex items-center justify-center text-sm text-slate-400">
               Select or register an application to inspect policies.
@@ -894,10 +820,9 @@ export const App: React.FC = () => {
           )}
         </main>
       </div>
-      )}
 
       {rollbackModalOpen && selectedDetail && activeDetail && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="sentinel-themed-modal fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
             <h3 className="text-base font-bold">
               Activate Policy Version v{selectedDetail.version} for {currentApp?.displayName}?
@@ -931,7 +856,7 @@ export const App: React.FC = () => {
       )}
 
       {publishOpen && currentApp && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="sentinel-themed-modal fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl max-w-3xl w-full p-6 space-y-3 shadow-xl">
             <h3 className="text-base font-bold">
               Publish New Policy Bundle for {currentApp.displayName} (Server assigns v{currentApp.latestVersion + 1})
@@ -982,7 +907,7 @@ export const App: React.FC = () => {
       )}
 
       {registerModalOpen && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="sentinel-themed-modal fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl max-w-md w-full p-6 space-y-3 shadow-xl">
             <h3 className="text-base font-bold">Register New Platform Application</h3>
             <input
