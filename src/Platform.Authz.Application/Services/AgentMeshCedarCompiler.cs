@@ -1,5 +1,6 @@
 using System.Text;
 using Platform.Authz.Contracts.Dtos;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Application.Services;
 
@@ -60,11 +61,18 @@ public static class AgentMeshCedarCompiler
 
     public static CompiledAgentMesh Compile(string appNamespace, AgentMeshStateDto mesh)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.agent_mesh.compile_cedar");
         var ns = string.IsNullOrWhiteSpace(appNamespace) ? "AgentMesh" : appNamespace.Trim();
         var warnings = new List<string>();
 
         var schema = BuildSchema(ns);
         var (policies, guardrailCount) = BuildPolicies(ns, mesh, warnings);
+
+        activity?.SetTag("sentinel.namespace", ns);
+        activity?.SetTag("sentinel.agent_mesh.agent_count", mesh.Agents.Count);
+        activity?.SetTag("sentinel.agent_mesh.rule_count", mesh.Rules.Count);
+        activity?.SetTag("sentinel.agent_mesh.guardrail_count", guardrailCount);
+        activity?.SetTag("sentinel.agent_mesh.compiled_bytes", schema.Length + policies.Length);
 
         return new CompiledAgentMesh(schema, policies, guardrailCount, warnings);
     }

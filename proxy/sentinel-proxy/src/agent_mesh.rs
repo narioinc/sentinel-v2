@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tracing::{debug, info_span, warn};
 
 /// Standard HTTP header carrying the signed Sentinel Agent Mesh delegation chain.
 pub const DELEGATION_HEADER: &str = "X-Sentinel-Delegation";
@@ -133,6 +134,17 @@ pub fn parse_mcp_jsonrpc(
         .map(str::to_string);
 
     let resource_id = format!("{target_agent_id}/{interface_name}");
+    let _span = info_span!(
+        "sentinel.proxy.agent_mesh.parse_mcp",
+        agent_mesh.protocol = "mcp",
+        mcp.method = method,
+        mcp.tool_name = %interface_name,
+        sentinel.action = %action,
+        sentinel.resource_id = %resource_id
+    )
+    .entered();
+    debug!(target_agent_id, method, action = %action, resource_id = %resource_id, "Parsed MCP JSON-RPC call");
+
     Ok(ParsedAgentMeshCall {
         protocol: "mcp".to_string(),
         rpc_id,
@@ -204,6 +216,17 @@ pub fn parse_a2a_jsonrpc(
         .unwrap_or_else(|| method.replace('/', "_"));
 
     let resource_id = format!("{target_agent_id}/{skill_or_method}");
+    let _span = info_span!(
+        "sentinel.proxy.agent_mesh.parse_a2a",
+        agent_mesh.protocol = "a2a",
+        a2a.method = method,
+        a2a.skill = %skill_or_method,
+        sentinel.action = %action,
+        sentinel.resource_id = %resource_id
+    )
+    .entered();
+    debug!(target_agent_id, method, action = %action, resource_id = %resource_id, "Parsed A2A JSON-RPC call");
+
     Ok(ParsedAgentMeshCall {
         protocol: "a2a".to_string(),
         rpc_id,
@@ -219,6 +242,12 @@ pub fn parse_a2a_jsonrpc(
 
 /// Builds a spec-compliant JSON-RPC 2.0 Forbidden error payload when Sentinel denies an agent call.
 pub fn build_jsonrpc_forbidden_response(rpc_id: Option<Value>, reason: &str) -> Value {
+    warn!(
+        agent_mesh.denied_jsonrpc = true,
+        jsonrpc.error_code = JSONRPC_FORBIDDEN_CODE,
+        reason,
+        "Sentinel Agent Mesh denied MCP/A2A JSON-RPC call"
+    );
     json!({
         "jsonrpc": "2.0",
         "id": rpc_id.unwrap_or(Value::Null),
@@ -309,6 +338,7 @@ pub fn verify_delegation_token(
     let expected_sig = hmac_sha256(secret, payload_b64.as_bytes());
 
     if !constant_time_eq(&provided_sig, &expected_sig) {
+        warn!(agent_mesh.delegation.error = "invalid_signature", "Delegation token HMAC signature verification failed");
         return Err(AgentMeshError::InvalidDelegationSignature);
     }
 
@@ -319,15 +349,33 @@ pub fn verify_delegation_token(
         .map_err(|_| AgentMeshError::MalformedDelegationHeader)?;
 
     if payload.expires_at_unix > 0 && now_unix() > payload.expires_at_unix {
+        warn!(
+            agent_mesh.delegation.error = "expired",
+            agent_mesh.delegation.root_principal = %payload.root_principal,
+            "Delegation token has expired"
+        );
         return Err(AgentMeshError::DelegationExpired);
     }
 
     if payload.delegation_depth > payload.max_depth {
+        warn!(
+            agent_mesh.delegation.error = "depth_exceeded",
+            agent_mesh.delegation.depth = payload.delegation_depth,
+            agent_mesh.delegation.max_depth = payload.max_depth,
+            "Delegation chain depth exceeds max_depth"
+        );
         return Err(AgentMeshError::DelegationDepthExceeded {
             depth: payload.delegation_depth,
             max_depth: payload.max_depth,
         });
     }
+
+    debug!(
+        agent_mesh.delegation.root_principal = %payload.root_principal,
+        agent_mesh.delegation.depth = payload.delegation_depth,
+        agent_mesh.delegation.workflow_id = %payload.workflow_id,
+        "Verified Sentinel Agent Mesh delegation token"
+    );
 
     Ok(payload)
 }
@@ -399,6 +447,15 @@ pub fn proxy_verify_or_mint_delegation(
     ttl_seconds: i64,
     secret: &[u8],
 ) -> Result<(DelegationChainPayload, String), AgentMeshError> {
+    let _span = info_span!(
+        "sentinel.proxy.agent_mesh.delegation",
+        agent_mesh.caller_id = calling_agent_id,
+        sentinel.tenant_id = tenant_id,
+        agent_mesh.workflow_id = workflow_id,
+        agent_mesh.has_incoming_chain = incoming_header.is_some_and(|s| !s.trim().is_empty())
+    )
+    .entered();
+
     if let Some(raw) = incoming_header.filter(|s| !s.trim().is_empty()) {
         let verified = verify_delegation_token(raw, secret)?;
         advance_delegation_hop(&verified, calling_agent_id, None, secret)

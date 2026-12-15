@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Platform.Authz.Domain.Telemetry;
 using Platform.Authz.Api.Auth;
 using Platform.Authz.Api.Endpoints;
 using Platform.Authz.Api.Grpc;
@@ -164,11 +166,16 @@ if (otelEnabled && !string.IsNullOrWhiteSpace(otlpEndpoint))
         ?? builder.Configuration["OTEL_SERVICE_NAME"]
         ?? "sentinel-authz-api";
     builder.Services.AddOpenTelemetry()
-        .ConfigureResource(r => r.AddService(otelServiceName, serviceVersion: "2.2.2"))
+        .ConfigureResource(r => r.AddService(otelServiceName, serviceVersion: SentinelTelemetry.Version))
         .WithTracing(t => t
             .AddAspNetCoreInstrumentation()
             .AddHttpClientInstrumentation()
-            .AddSource("Sentinel.Authz", "Npgsql")
+            .AddSource(SentinelTelemetry.SourceName, "Npgsql")
+            .AddOtlpExporter(o => o.Endpoint = new Uri(otlpEndpoint)))
+        .WithMetrics(m => m
+            .AddMeter(SentinelTelemetry.SourceName)
+            .AddAspNetCoreInstrumentation()
+            .AddHttpClientInstrumentation()
             .AddOtlpExporter(o => o.Endpoint = new Uri(otlpEndpoint)));
 }
 

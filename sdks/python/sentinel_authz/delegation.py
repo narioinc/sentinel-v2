@@ -31,6 +31,24 @@ def _hmac_sha256(secret: str | bytes, payload_b64: str) -> bytes:
     return hmac.new(key, payload_b64.encode("ascii"), hashlib.sha256).digest()
 
 
+def _enrich_active_otel_span(operation: str, chain: "DelegationChain") -> None:
+    """Zero-cost optional OpenTelemetry enrichment: attaches sentinel.delegation.* tags if opentelemetry-api is active."""
+    try:
+        from opentelemetry import trace  # type: ignore[import-not-found]
+    except Exception:
+        return
+    span = trace.get_current_span()
+    if span is None or not span.is_recording():
+        return
+    span.set_attribute("sentinel.delegation.operation", operation)
+    span.set_attribute("sentinel.delegation.depth", chain.delegation_depth)
+    span.set_attribute("sentinel.delegation.max_depth", chain.max_depth)
+    span.set_attribute("sentinel.delegation.root_principal", chain.root_principal)
+    span.set_attribute("sentinel.delegation.workflow_id", chain.workflow_id)
+    span.set_attribute("sentinel.delegation.tenant_id", chain.tenant_id)
+    span.set_attribute("sentinel.delegation.hitl_approved", chain.hitl_approved)
+
+
 @dataclass(frozen=True)
 class DelegationChain:
     root_principal: str
@@ -160,7 +178,7 @@ class DelegationChain:
         if depth > max_depth:
             raise DelegationError(f"Delegation depth {depth} exceeds max_depth {max_depth}")
 
-        return cls(
+        chain = cls(
             root_principal=str(raw["root_principal"]),
             origin_role=str(raw.get("origin_role", "")),
             tenant_id=str(raw.get("tenant_id", "")),
@@ -172,6 +190,8 @@ class DelegationChain:
             hitl_approved=bool(raw.get("hitl_approved", False)),
             expires_at_unix=expires_at,
         )
+        _enrich_active_otel_span("verify", chain)
+        return chain
 
     @classmethod
     def from_headers(cls, headers: Mapping[str, str], secret: str | bytes) -> "DelegationChain":
@@ -181,6 +201,7 @@ class DelegationChain:
         raise DelegationError(f"Missing {DELEGATION_HEADER} header")
 
     def to_sentinel_context(self, *, delegation_signed: bool = True) -> dict[str, Any]:
+        _enrich_active_otel_span("to_sentinel_context", self)
         return {
             "workflow_id": self.workflow_id,
             "delegation_depth": self.delegation_depth,

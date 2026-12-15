@@ -4,6 +4,7 @@ using System.Text.Json;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Application.Services;
 
@@ -110,6 +111,12 @@ public sealed class AgentMeshService(
         string actor,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.agent_mesh.quarantine");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.agent.id", agentId);
+        activity?.SetTag("sentinel.agent.status", status);
+        activity?.SetTag("sentinel.actor", actor);
+
         var app = await RequireAppAsync(appId, ct);
         var normalized = status.Trim().ToLowerInvariant();
         if (normalized is not ("active" or "suspended"))
@@ -146,6 +153,11 @@ public sealed class AgentMeshService(
         string actor,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.agent_mesh.issue_key");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.agent.id", agentId);
+        activity?.SetTag("sentinel.actor", actor);
+
         var app = await RequireAppAsync(appId, ct);
         var stored = await LoadOrInitAsync(app.AppId, ct);
         var idx = stored.Agents.FindIndex(a => string.Equals(a.AgentId, agentId, StringComparison.Ordinal));
@@ -316,6 +328,10 @@ public sealed class AgentMeshService(
         string actor,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.agent_mesh.publish");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.actor", actor);
+
         var app = await RequireAppAsync(appId, ct);
         var stored = await LoadOrInitAsync(app.AppId, ct);
         var targetPolicyId = AuthzScopes.NormalizePolicyId(req.PolicyId ?? stored.PolicyId);
@@ -359,6 +375,9 @@ public sealed class AgentMeshService(
                     UpdatedAtUtc = now
                 }, ct);
 
+                activity?.SetTag("sentinel.policy_version", (int)published.AssignedVersion);
+                activity?.SetTag("sentinel.agent_mesh.four_eyes_pending", true);
+
                 return new PublishAgentMeshResponse(
                     AppId: app.AppId,
                     PolicyId: targetPolicyId,
@@ -379,6 +398,9 @@ public sealed class AgentMeshService(
             UpdatedAtUtc = now
         }, ct);
 
+        activity?.SetTag("sentinel.policy_version", (int)published.AssignedVersion);
+        activity?.SetTag("sentinel.agent_mesh.four_eyes_pending", false);
+
         return new PublishAgentMeshResponse(
             AppId: app.AppId,
             PolicyId: targetPolicyId,
@@ -395,6 +417,15 @@ public sealed class AgentMeshService(
         SimulateAgentCallRequest req,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.agent_mesh.simulate_call");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.agent.caller_id", req.CallingAgentId);
+        activity?.SetTag("sentinel.agent.target_id", req.TargetAgentId);
+        activity?.SetTag("sentinel.action", req.Action);
+        activity?.SetTag("sentinel.agent.delegation_depth", req.DelegationDepth);
+        activity?.SetTag("sentinel.agent.hitl_approved", req.HitlApproved);
+        activity?.SetTag("sentinel.agent.origin_role", req.OriginRole);
+
         var app = await RequireAppAsync(appId, ct);
         var stored = await LoadOrInitAsync(app.AppId, ct);
         var state = ToStateDto(app, stored);
@@ -499,6 +530,9 @@ public sealed class AgentMeshService(
         if (!string.IsNullOrWhiteSpace(explained.Summary))
             diagnostics.Add(explained.Summary);
 
+        activity?.SetTag("sentinel.decision", finalAllowed ? "ALLOW" : "DENY");
+        activity?.SetTag("sentinel.agent_mesh.cycle_blocked", cycleBlocked);
+
         return new SimulateAgentCallResponse(
             Decision: finalAllowed ? "ALLOW" : "DENY",
             CallingAgentId: req.CallingAgentId,
@@ -515,6 +549,10 @@ public sealed class AgentMeshService(
         string agentId,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.agent_mesh.export_proxy_yaml");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.agent.id", agentId);
+
         var app = await RequireAppAsync(appId, ct);
         var stored = await LoadOrInitAsync(app.AppId, ct);
         var agent = stored.Agents.FirstOrDefault(a => string.Equals(a.AgentId, agentId, StringComparison.Ordinal))

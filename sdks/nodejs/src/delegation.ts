@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { SentinelOtelSpan } from "./types.js";
 
 export const DELEGATION_HEADER = "X-Sentinel-Delegation";
 
@@ -188,7 +189,23 @@ export class DelegationChain {
     throw new DelegationError(`Missing ${DELEGATION_HEADER} header`);
   }
 
-  toSentinelContext(delegationSigned = true): Record<string, unknown> {
+  /**
+   * Attaches Sentinel Agent Mesh delegation attributes to an OpenTelemetry span
+   * (zero-cost no-op when span is undefined).
+   */
+  attachToSpan(span?: SentinelOtelSpan, operation = "delegation"): void {
+    if (!span?.setAttribute) return;
+    span.setAttribute("sentinel.delegation.operation", operation);
+    span.setAttribute("sentinel.delegation.depth", this.payload.delegation_depth);
+    span.setAttribute("sentinel.delegation.max_depth", this.payload.max_depth);
+    span.setAttribute("sentinel.delegation.root_principal", this.payload.root_principal);
+    span.setAttribute("sentinel.delegation.workflow_id", this.payload.workflow_id);
+    span.setAttribute("sentinel.delegation.tenant_id", this.payload.tenant_id);
+    span.setAttribute("sentinel.delegation.hitl_approved", this.payload.hitl_approved);
+  }
+
+  toSentinelContext(delegationSigned = true, span?: SentinelOtelSpan): Record<string, unknown> {
+    this.attachToSpan(span, "to_sentinel_context");
     return {
       workflow_id: this.payload.workflow_id,
       delegation_depth: this.payload.delegation_depth,

@@ -6,6 +6,7 @@ using Platform.Authz.Application.Services;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 using Platform.Authz.Enterprise.Compliance;
 
 namespace Platform.Authz.Enterprise.Workflows;
@@ -80,6 +81,11 @@ public sealed class EnterpriseWorkflowService(
         string actor,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.gitops.sign");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.policy_id", policyId);
+        activity?.SetTag("sentinel.policy_version", version);
+        activity?.SetTag("sentinel.actor", actor);
         EnsureFeature(SentinelFeatures.GitOpsSignedBundles);
         var effectivePolicyId = string.IsNullOrWhiteSpace(policyId) ? AuthzScopes.DefaultPolicyId : policyId.Trim();
         var bundle = await store.GetPolicyVersionAsync(appId, version, ct, effectivePolicyId)
@@ -154,7 +160,17 @@ public sealed class EnterpriseWorkflowService(
         string requestedBy,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.break_glass.request");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.principal_id", req.PrincipalId);
+        activity?.SetTag("sentinel.role_id", req.RoleId);
+        activity?.SetTag("sentinel.ee.ticket_id", req.TicketId);
+        activity?.SetTag("sentinel.ee.duration_minutes", req.DurationMinutes);
+        activity?.SetTag("sentinel.actor", requestedBy);
         EnsureFeature(SentinelFeatures.JitBreakGlass);
+        SentinelTelemetry.EnterpriseBreakGlassCounter.Add(1,
+            new KeyValuePair<string, object?>("sentinel.app_id", appId),
+            new KeyValuePair<string, object?>("sentinel.ee.action", "request"));
         if (string.IsNullOrWhiteSpace(req.PrincipalId) || string.IsNullOrWhiteSpace(req.RoleId))
             throw new AuthzValidationException("principalId and roleId are required.");
         if (string.IsNullOrWhiteSpace(req.TicketId) || string.IsNullOrWhiteSpace(req.Justification))
@@ -201,7 +217,14 @@ public sealed class EnterpriseWorkflowService(
         ReviewBreakGlassRequest req,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.break_glass.approve");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.ee.request_id", requestId);
+        activity?.SetTag("sentinel.actor", reviewer);
         EnsureFeature(SentinelFeatures.JitBreakGlass);
+        SentinelTelemetry.EnterpriseBreakGlassCounter.Add(1,
+            new KeyValuePair<string, object?>("sentinel.app_id", appId),
+            new KeyValuePair<string, object?>("sentinel.ee.action", "approve"));
         var key = $"ee/breakglass/{appId}/{requestId}";
         var existing = await ReadJsonAsync<BreakGlassRequestDto>(key, ct)
             ?? throw new KeyNotFoundException($"Break-glass request '{requestId}' not found.");
@@ -324,6 +347,11 @@ public sealed class EnterpriseWorkflowService(
         string actor,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.gitops.promote");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.policy_version", req.Version);
+        activity?.SetTag("sentinel.ee.target_env", req.ToEnvironment);
+        activity?.SetTag("sentinel.actor", actor);
         EnsureFeature(SentinelFeatures.EnvPromotionPipelines);
         var pipeline = await GetPromotionPipelineAsync(appId, ct);
         var targetStage = pipeline.Stages.FirstOrDefault(s =>

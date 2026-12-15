@@ -73,9 +73,51 @@ public sealed class CedarAuthorizationEngine(
         sw.Stop();
 
         var (allowed, reasons, errors) = UnpackResponse(bundle, resp);
+        var decisionStr = allowed ? "Allow" : "Deny";
+        var evalMs = Math.Round(sw.Elapsed.TotalMilliseconds, 3);
+
         activity?.SetTag("sentinel.policy_version", bundle.Version);
-        activity?.SetTag("sentinel.decision", allowed ? "Allow" : "Deny");
-        activity?.SetTag("sentinel.eval_ms", Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+        activity?.SetTag("sentinel.decision", decisionStr);
+        activity?.SetTag("sentinel.eval_ms", evalMs);
+
+        SentinelTelemetry.PdpDecisionsCounter.Add(1,
+            new KeyValuePair<string, object?>("sentinel.app_id", appId),
+            new KeyValuePair<string, object?>("sentinel.decision", decisionStr));
+        SentinelTelemetry.PdpEvalDurationMs.Record(evalMs,
+            new KeyValuePair<string, object?>("sentinel.app_id", appId));
+
+        // Enrich span and Agent Mesh metrics when evaluating an Agent principal or delegation context
+        var isAgentContext = string.Equals(request.Principal.Type, "Agent", StringComparison.OrdinalIgnoreCase)
+            || (request.Context is not null && (
+                request.Context.ContainsKey("delegation_depth") ||
+                request.Context.ContainsKey("origin_user") ||
+                request.Context.ContainsKey("protocol")));
+        if (isAgentContext)
+        {
+            activity?.SetTag("sentinel.agent.caller_id", request.Principal.Id);
+            string? protocol = null;
+            if (request.Context is not null)
+            {
+                if (request.Context.TryGetValue("origin_user", out var originObj) && originObj is not null)
+                    activity?.SetTag("sentinel.agent.origin_user", originObj.ToString());
+                if (request.Context.TryGetValue("protocol", out var protoObj) && protoObj is not null)
+                {
+                    protocol = protoObj.ToString();
+                    activity?.SetTag("sentinel.agent.protocol", protocol);
+                }
+                if (request.Context.TryGetValue("delegation_depth", out var depthObj) && depthObj is not null &&
+                    int.TryParse(depthObj.ToString(), out var depthVal))
+                {
+                    activity?.SetTag("sentinel.agent.delegation_depth", depthVal);
+                    SentinelTelemetry.AgentMeshDelegationDepth.Record(depthVal,
+                        new KeyValuePair<string, object?>("sentinel.app_id", appId));
+                }
+            }
+            SentinelTelemetry.AgentMeshDecisionsCounter.Add(1,
+                new KeyValuePair<string, object?>("sentinel.app_id", appId),
+                new KeyValuePair<string, object?>("sentinel.decision", decisionStr),
+                new KeyValuePair<string, object?>("sentinel.agent.protocol", protocol ?? "unknown"));
+        }
 
         auditSink.Enqueue(new AuditDecisionRecord(
             timeProvider.GetUtcNow(),

@@ -5,6 +5,7 @@ using Platform.Authz.Application.Services;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Enterprise.Governance;
 
@@ -40,6 +41,10 @@ public sealed class EnterpriseGovernanceService(
         PolicyReplayRequest request,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.audit_replay");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.policy_id", policyId);
+        activity?.SetTag("sentinel.policy_version", candidateVersion);
         EnsureFeature(SentinelFeatures.AuditReplay);
         var effectivePolicyId = string.IsNullOrWhiteSpace(policyId) ? AuthzScopes.DefaultPolicyId : policyId.Trim();
         var bundle = await store.GetPolicyVersionAsync(appId, candidateVersion, ct, effectivePolicyId)
@@ -187,6 +192,11 @@ public sealed class EnterpriseGovernanceService(
         string requestedBy,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.four_eyes.submit");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.policy_id", policyId);
+        activity?.SetTag("sentinel.policy_version", targetVersion);
+        activity?.SetTag("sentinel.actor", requestedBy);
         EnsureFeature(SentinelFeatures.FourEyesApproval);
         var effectivePolicyId = string.IsNullOrWhiteSpace(policyId) ? AuthzScopes.DefaultPolicyId : policyId.Trim();
         _ = await store.GetPolicyVersionAsync(appId, targetVersion, ct, effectivePolicyId)
@@ -248,6 +258,10 @@ public sealed class EnterpriseGovernanceService(
         ReviewPolicyApprovalRequest request,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.four_eyes.approve");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.ee.approval_id", approvalId);
+        activity?.SetTag("sentinel.actor", reviewer);
         EnsureFeature(SentinelFeatures.FourEyesApproval);
         var existing = await GetApprovalDtoAsync(appId, approvalId, ct)
             ?? throw new KeyNotFoundException($"Approval request '{approvalId}' not found for app '{appId}'.");
@@ -295,6 +309,10 @@ public sealed class EnterpriseGovernanceService(
         ReviewPolicyApprovalRequest request,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.four_eyes.reject");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.ee.approval_id", approvalId);
+        activity?.SetTag("sentinel.actor", reviewer);
         EnsureFeature(SentinelFeatures.FourEyesApproval);
         var existing = await GetApprovalDtoAsync(appId, approvalId, ct)
             ?? throw new KeyNotFoundException($"Approval request '{approvalId}' not found for app '{appId}'.");

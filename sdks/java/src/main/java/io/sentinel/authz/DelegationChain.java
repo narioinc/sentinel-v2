@@ -168,7 +168,9 @@ public final class DelegationChain {
         if (parsed.delegationDepth() > parsed.maxDepth()) {
             throw new DelegationException("Delegation depth " + parsed.delegationDepth() + " exceeds max_depth " + parsed.maxDepth());
         }
-        return new DelegationChain(parsed);
+        DelegationChain verified = new DelegationChain(parsed);
+        recordActiveOtelSpan("verify", parsed);
+        return verified;
     }
 
     public static DelegationChain fromHeaders(Map<String, String> headers, String secret) {
@@ -180,7 +182,44 @@ public final class DelegationChain {
         throw new DelegationException("Missing " + HEADER_NAME + " header");
     }
 
+    /**
+     * Attaches Sentinel Agent Mesh delegation attributes to a {@link SentinelTelemetry.SpanHandle}
+     * (zero-cost no-op when span is null).
+     */
+    public void attachToSpan(SentinelTelemetry.SpanHandle span) {
+        if (span == null) return;
+        span.setAttribute("sentinel.delegation.depth", payload.delegationDepth());
+        span.setAttribute("sentinel.delegation.max_depth", payload.maxDepth());
+        span.setAttribute("sentinel.delegation.root_principal", payload.rootPrincipal());
+        span.setAttribute("sentinel.delegation.workflow_id", payload.workflowId());
+        span.setAttribute("sentinel.delegation.tenant_id", payload.tenantId());
+        span.setAttribute("sentinel.delegation.hitl_approved", payload.hitlApproved());
+    }
+
+    private static void recordActiveOtelSpan(String operation, Payload p) {
+        try {
+            Class<?> spanCls = Class.forName("io.opentelemetry.api.trace.Span");
+            Object current = spanCls.getMethod("current").invoke(null);
+            if (current == null) return;
+            boolean recording = (Boolean) spanCls.getMethod("isRecording").invoke(current);
+            if (!recording) return;
+            var setStr = spanCls.getMethod("setAttribute", String.class, String.class);
+            var setLong = spanCls.getMethod("setAttribute", String.class, long.class);
+            var setBool = spanCls.getMethod("setAttribute", String.class, boolean.class);
+            setStr.invoke(current, "sentinel.delegation.operation", operation);
+            setLong.invoke(current, "sentinel.delegation.depth", (long) p.delegationDepth());
+            setLong.invoke(current, "sentinel.delegation.max_depth", (long) p.maxDepth());
+            setStr.invoke(current, "sentinel.delegation.root_principal", p.rootPrincipal());
+            setStr.invoke(current, "sentinel.delegation.workflow_id", p.workflowId());
+            setStr.invoke(current, "sentinel.delegation.tenant_id", p.tenantId());
+            setBool.invoke(current, "sentinel.delegation.hitl_approved", p.hitlApproved());
+        } catch (Throwable ignored) {
+            // Optional OpenTelemetry API not present on classpath — zero-cost no-op
+        }
+    }
+
     public Map<String, Object> toSentinelContext(boolean delegationSigned) {
+        recordActiveOtelSpan("to_sentinel_context", payload);
         Map<String, Object> ctx = new LinkedHashMap<>();
         ctx.put("workflow_id", payload.workflowId());
         ctx.put("delegation_depth", (long) payload.delegationDepth());

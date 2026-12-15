@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -24,6 +25,20 @@ public sealed record AgentDelegationChain(
     [property: JsonPropertyName("expires_at_unix")] long ExpiresAtUnix)
 {
     public const string HeaderName = "X-Sentinel-Delegation";
+    public const string ActivitySourceName = "Sentinel.Authz.Sdk.Delegation";
+
+    private static readonly ActivitySource DelegationActivitySource = new(ActivitySourceName, "2.5.0");
+
+    private static void TagActivity(Activity? activity, AgentDelegationChain chain)
+    {
+        if (activity is null) return;
+        activity.SetTag("sentinel.delegation.depth", chain.DelegationDepth);
+        activity.SetTag("sentinel.delegation.max_depth", chain.MaxDepth);
+        activity.SetTag("sentinel.delegation.root_principal", chain.RootPrincipal);
+        activity.SetTag("sentinel.delegation.workflow_id", chain.WorkflowId);
+        activity.SetTag("sentinel.delegation.tenant_id", chain.TenantId);
+        activity.SetTag("sentinel.delegation.hitl_approved", chain.HitlApproved);
+    }
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -154,6 +169,8 @@ public sealed record AgentDelegationChain(
         if (parsed.DelegationDepth > parsed.MaxDepth)
             throw new DelegationException($"Delegation depth {parsed.DelegationDepth} exceeds max_depth {parsed.MaxDepth}.");
 
+        using var activity = DelegationActivitySource.StartActivity("sentinel.sdk.delegation.verify");
+        TagActivity(activity, parsed);
         return parsed;
     }
 
@@ -167,8 +184,10 @@ public sealed record AgentDelegationChain(
         throw new DelegationException($"Missing {HeaderName} header.");
     }
 
-    public Dictionary<string, object?> ToSentinelContext(bool delegationSigned = true) =>
-        new()
+    public Dictionary<string, object?> ToSentinelContext(bool delegationSigned = true)
+    {
+        TagActivity(Activity.Current, this);
+        return new()
         {
             ["workflow_id"] = WorkflowId,
             ["delegation_depth"] = (long)DelegationDepth,
@@ -179,6 +198,7 @@ public sealed record AgentDelegationChain(
             ["agent_chain"] = AgentChain.ToArray(),
             ["allowed_scopes"] = AllowedScopes.ToArray()
         };
+    }
 
     private static string Base64UrlEncode(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');

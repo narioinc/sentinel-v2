@@ -47,9 +47,24 @@ import {
 
 const API_BASE = (import.meta as any).env?.VITE_API_BASE || "";
 
+function generateRandomHex(byteLen: number): string {
+  const bytes = new Uint8Array(byteLen);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < byteLen; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function generateW3cTraceparent(): string {
+  return `00-${generateRandomHex(16)}-${generateRandomHex(8)}-01`;
+}
+
 function buildAuthHeaders(extra?: HeadersInit): HeadersInit {
   const headers: Record<string, string> = {
-    "Content-Type": "application/json"
+    "Content-Type": "application/json",
+    traceparent: generateW3cTraceparent()
   };
   const bearer = sessionStorage.getItem("sentinel_bearer_token");
   if (bearer) headers["Authorization"] = `Bearer ${bearer}`;

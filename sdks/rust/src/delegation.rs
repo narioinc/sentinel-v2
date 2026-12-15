@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tracing::{debug, info_span};
 
 pub const DELEGATION_HEADER: &str = "X-Sentinel-Delegation";
 
@@ -146,6 +147,7 @@ impl DelegationChain {
     }
 
     pub fn verify_at(token: &str, secret: &[u8], now: i64) -> Result<Self, DelegationError> {
+        let _span = info_span!("sentinel.sdk.delegation.verify").entered();
         let (payload_b64, sig_b64) = token
             .trim()
             .split_once('.')
@@ -167,6 +169,12 @@ impl DelegationChain {
                 max_depth: parsed.max_depth,
             });
         }
+        debug!(
+            sentinel.delegation.depth = parsed.delegation_depth,
+            sentinel.delegation.root_principal = %parsed.root_principal,
+            sentinel.delegation.workflow_id = %parsed.workflow_id,
+            "Verified Sentinel delegation chain"
+        );
         Ok(parsed)
     }
 

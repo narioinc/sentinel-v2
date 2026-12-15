@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Platform.Authz.Contracts.Dtos;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Infrastructure.Health;
 
@@ -15,7 +16,7 @@ namespace Platform.Authz.Infrastructure.Health;
 public sealed class OtelDiagnosticsService(IConfiguration configuration)
 {
     public const string SetupDocsPath = "/docs/administrators/operations/ops-opentelemetry-jaeger";
-    public static readonly ActivitySource ActivitySource = new("Sentinel.Authz", "2.2.2");
+    public static readonly ActivitySource ActivitySource = SentinelTelemetry.ActivitySource;
 
     private static readonly DateTimeOffset StartedAt = DateTimeOffset.UtcNow;
 

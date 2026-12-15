@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -6,6 +7,7 @@ using Platform.Authz.Application.Services;
 using Platform.Authz.Contracts.Dtos;
 using Platform.Authz.Domain.Abstractions;
 using Platform.Authz.Domain.Entities;
+using Platform.Authz.Domain.Telemetry;
 
 namespace Platform.Authz.Enterprise.Compliance;
 
@@ -41,6 +43,9 @@ public sealed class EnterpriseComplianceService(
         string actor,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.access_review.create");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.actor", actor);
         EnsureFeature(SentinelFeatures.AccessReviews);
         if (string.IsNullOrWhiteSpace(req.Name))
             throw new AuthzValidationException("Campaign name is required.");
@@ -113,6 +118,12 @@ public sealed class EnterpriseComplianceService(
         string reviewer,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.access_review.decision");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.ee.campaign_id", campaignId);
+        activity?.SetTag("sentinel.ee.item_id", itemId);
+        activity?.SetTag("sentinel.ee.decision", req.Decision);
+        activity?.SetTag("sentinel.actor", reviewer);
         EnsureFeature(SentinelFeatures.AccessReviews);
         var key = $"ee/reviews/{appId}/{campaignId}";
         var campaign = await ReadJsonAsync<AccessReviewCampaignDto>(key, ct)
@@ -238,6 +249,10 @@ public sealed class EnterpriseComplianceService(
         IReadOnlyList<PolicyAssertionCaseDto>? adHocCases = null,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.policy_tests.run");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.policy_id", policyId);
+        activity?.SetTag("sentinel.policy_version", version);
         EnsureFeature(SentinelFeatures.PolicyTestSuites);
         var effectivePolicyId = string.IsNullOrWhiteSpace(policyId) ? AuthzScopes.DefaultPolicyId : policyId.Trim();
         var app = await store.GetAppAsync(appId, ct)
@@ -449,6 +464,11 @@ public sealed class EnterpriseComplianceService(
         object payload,
         CancellationToken ct)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.siem.deliver", ActivityKind.Client);
+        activity?.SetTag("sentinel.app_id", sink.AppId);
+        activity?.SetTag("sentinel.ee.webhook_id", sink.SinkId);
+        activity?.SetTag("sentinel.ee.event_type", eventType);
+
         var bodyJson = JsonSerializer.Serialize(payload, JsonOpts);
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(sink.SigningSecret));
         var sig = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(bodyJson))).ToLowerInvariant();
@@ -470,6 +490,10 @@ public sealed class EnterpriseComplianceService(
                 };
                 msg.Headers.Add("X-Sentinel-Event", eventType);
                 msg.Headers.Add("X-Sentinel-Signature-256", $"sha256={sig}");
+                if (!string.IsNullOrWhiteSpace(Activity.Current?.Id))
+                {
+                    msg.Headers.TryAddWithoutValidation("traceparent", Activity.Current.Id);
+                }
                 using var resp = await WebhookHttp.SendAsync(msg, ct);
                 record = new WebhookDeliveryRecordDto(
                     deliveryId, sink.SinkId, eventType,
@@ -484,6 +508,14 @@ public sealed class EnterpriseComplianceService(
             }
         }
 
+        activity?.SetTag("sentinel.ee.delivery_status", record.Status);
+        if (record.HttpStatusCode is not null)
+            activity?.SetTag("http.response.status_code", record.HttpStatusCode.Value);
+        SentinelTelemetry.EnterpriseSiemDeliveriesCounter.Add(1,
+            new KeyValuePair<string, object?>("sentinel.app_id", sink.AppId),
+            new KeyValuePair<string, object?>("sentinel.ee.event_type", eventType),
+            new KeyValuePair<string, object?>("sentinel.ee.delivery_status", record.Status));
+
         await SaveJsonAsync($"ee/webhook-deliveries/{sink.AppId}/{deliveryId}", record, ct);
         return record;
     }
@@ -496,6 +528,9 @@ public sealed class EnterpriseComplianceService(
         string principalId,
         CancellationToken ct = default)
     {
+        using var activity = SentinelTelemetry.ActivitySource.StartActivity("sentinel.ee.blast_radius.analyze");
+        activity?.SetTag("sentinel.app_id", appId);
+        activity?.SetTag("sentinel.principal_id", principalId);
         EnsureFeature(SentinelFeatures.BlastRadiusAnalytics);
         var now = clock.GetUtcNow();
         var grants = (await store.ListAppRoleGrantsAsync(appId, ct))
