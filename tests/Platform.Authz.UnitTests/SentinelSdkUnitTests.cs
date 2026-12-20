@@ -191,7 +191,7 @@ public sealed class SentinelSdkUnitTests
         var mode = "ok";
         var handler = new StubHandler(async _ =>
         {
-            if (mode == "slow") await Task.Delay(25);
+            if (mode == "slow") await Task.Delay(260);
             if (mode == "403") return new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("denied") };
             if (mode == "500") return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("err") };
             return JsonResponse(HttpStatusCode.OK, new CanResponse(true, "Allow", 1, [], [], 0.1));
@@ -203,7 +203,7 @@ public sealed class SentinelSdkUnitTests
             DefaultAppId = "app_demo",
             ApiKey = "snt_live_super_secret_do_not_log",
             Logger = logger,
-            SlowRequestThreshold = TimeSpan.FromMilliseconds(10),
+            SlowRequestThreshold = TimeSpan.FromMilliseconds(200),
             HttpMessageHandler = handler
         });
 
